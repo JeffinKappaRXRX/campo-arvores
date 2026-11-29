@@ -154,13 +154,17 @@
    pane:'controlRoute',color:'#e33a4f',weight:5,opacity:.95
   }).addTo(layer);
   const locations=new Map();
-  for(const {lat,lon,label} of points){
+  const colors=['#8a909a','#16864f','#cc3c53','#ffb848'];
+  for(const {lat,lon,label,pointMapped,difference} of points){
    const key=lat+':'+lon;
-   if(!locations.has(key))locations.set(key,{lat,lon,labels:new Set()});
-   locations.get(key).labels.add(label);
+   const priority=pointMapped===true?(difference>0?3:1):pointMapped===false?2:0;
+   if(!locations.has(key))locations.set(key,{lat,lon,priority,labels:new Set()});
+   const point=locations.get(key);
+   point.priority=Math.max(point.priority,priority);
+   point.labels.add(label);
   }
   for(const point of locations.values())L.circleMarker([point.lat,point.lon],{
-   pane:'controlAudit',radius:6,color:'#303044',fillColor:'#ffb848',fillOpacity:1,weight:2
+   pane:'controlAudit',radius:6,color:'#303044',fillColor:colors[point.priority],fillOpacity:1,weight:2
   }).bindTooltip([...point.labels].map(escape).join('<br>'),{direction:'top'}).addTo(layer);
   requestAnimationFrame(()=>{
    if(pendingLayer!==layer)return;

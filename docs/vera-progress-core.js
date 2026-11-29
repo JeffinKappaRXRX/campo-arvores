@@ -213,6 +213,18 @@ const CampoVeraProgress=(()=>{
   });
   return pending;
  }
+ function pruningPostId(value){
+  const digits=String(value??'').trim().replace(/^226\s*-\s*/,'').replace(/\.0+$/,'');
+  return /^\d{1,20}$/.test(digits)?digits.replace(/^0+/,''):'';
+ }
+ function pruningComparison(post,expected,trees,complete){
+  const mapped=post&&trees!==null?trees.get(post)||0:null;
+  return {
+   mapped,
+   pointMapped:mapped>0?true:mapped===0&&complete?false:null,
+   difference:mapped>0&&complete&&expected!==null?Math.max(0,expected-mapped):null
+  };
+ }
  function parkReport(coverage,feeder=''){
   const keys=['1','2','3',''];
   const empty=section=>({section,total:0,done:0,spans:0,complete:0,partial:0});
@@ -228,6 +240,6 @@ const CampoVeraProgress=(()=>{
   return [...sections.values(),total].map(group=>({...group,done:Math.min(group.done,group.total),
    pending:Math.max(0,group.total-group.done),progress:group.total?Math.min(1,group.done/group.total):null}));
  }
- return {ledger,select,annual,parkCatalogue,parkCoverage,parkReport,opportunities,pendingSpans,rangesAt,targets};
+ return {ledger,select,annual,parkCatalogue,parkCoverage,parkReport,opportunities,pendingSpans,rangesAt,pruningPostId,pruningComparison,targets};
 })();
 if(typeof module!=='undefined')module.exports=CampoVeraProgress;

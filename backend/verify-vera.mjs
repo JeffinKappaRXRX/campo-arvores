@@ -121,6 +121,23 @@ assert.equal((await call('/api/vera/progress?dataset=pruning',pruning,auth)).sta
 assert.equal((await call('/api/vera/progress?dataset=pruning',undefined,inspector)).status,403);
 assert.deepEqual((await call('/api/vera/progress?dataset=pruning',undefined,auth)).data.rows,pruning.rows);
 assert.equal((await call('/api/vera/progress?dataset=pruning',{...pruning,rows:[...pruning.rows,...pruning.rows]},auth)).status,400);
+const updateBase=sql.prepare("UPDATE vera_trees SET data=json_set(data,'$.poste',?) WHERE id=?");
+updateBase.run('226-0001','1');
+function planted(id,pole,deleted=0){
+ const date='2026-11-16T12:00:00Z';
+ sql.prepare('INSERT INTO shared_trees(id,data,version,deleted,updated_at,last_op,actor) VALUES(?,?,1,?,?,?,?)')
+  .run(id,JSON.stringify({id,pole,createdAt:date,updatedAt:date,photos:[]}),deleted,date,'op-'+id,'Inspetor');
+}
+planted('vera-1','0001');
+planted('field-at-1','226-1');
+planted('field-deleted','1',1);
+planted('field-homologation','1');
+sql.prepare("INSERT INTO campo_record_labels(tree_id,classification,revision,updated_at,actor) VALUES('field-homologation','homologacao',1,?,'admin')").run(file.modified);
+const countMapped=await call('/api/vera/progress?dataset=pruning-mapped',undefined,auth);
+assert.equal(countMapped.status,200);
+assert.equal(countMapped.data.complete,true);
+assert.deepEqual(countMapped.data.byPost,[['1',2]],'a current version replaces the historical tree and deleted or test data do not count');
+assert.equal((await call('/api/vera/progress?dataset=pruning-mapped',undefined,inspector)).status,403);
 const assignee=(await call('/api/admin/users',undefined,auth)).data.users.find(user=>user.username==='inspetor').id;
 const routeSpan=id=>({id,metres:800,feeder:'TAN-01I2',locality:'RIO BRANCO',block:'RBR111',zone:'URBANO',section:'1',line:[[-67.8,-9.9],[-67.79,-9.89]]});
 const route={id:'regular-route',assignee,name:'Teste VERA',fromNetwork:true,spans:[routeSpan('1')]};

@@ -79,17 +79,41 @@ async function veraProgressWrite(request,env,dataset){
  if(dataset===VERA_PROGRESS_DEC)return json({updatedAt,days:raw.counts.length});
  return json({updatedAt,spans:raw.coverage.length,orders:raw.orders.length});
 }
+async function veraPruningMapped(env){
+ const db=await adminDb(env),postId=CampoVeraProgress.pruningPostId;
+ const [meta,data,links]=await Promise.all([
+  veraMeta(db),controlUniverse(env),db.prepare('SELECT source_id FROM shared_merges').all()
+ ]);
+ const inactive=new Set([...data.deletedIds,...links.results.map(row=>row.source_id)]);
+ const historical=await veraParkBase(db,meta.generation),trees=new Map();
+ for(const record of historical){
+  const id='vera-'+record.id;
+  if(!inactive.has(id))trees.set(id,postId(record.poste));
+ }
+ for(const record of data.records){
+  if(inactive.has(record.id)||record.baseline||record.archiveCleanupPending||record.adminClassification==='homologacao')continue;
+  trees.set(record.id,postId(record.pole)||trees.get(record.id)||'');
+ }
+ const byPost=new Map();
+ for(const post of trees.values())if(post)byPost.set(post,(byPost.get(post)||0)+1);
+ const archiveRequired=Boolean(env.GOOGLE_SCRIPT_URL&&env.GOOGLE_SCRIPT_TOKEN);
+ return json({byPost:[...byPost],complete:!archiveRequired||data.archive.available&&!data.archive.error});
+}
 async function veraProgressAPI(request,env){
  try{
   if(!isAdministrator(request,env))throw sharedError('Acompanhamento VERA restrito ao administrador.',403);
   const scope=new URL(request.url).searchParams.get('dataset');
+  if(scope==='pruning-mapped'){
+   if(request.method!=='GET')throw sharedError('Use GET.',405);
+   return await veraPruningMapped(env);
+  }
   if(scope&&!['park','pruning'].includes(scope))throw sharedError('Base desconhecida.');
   const dataset=scope==='park'?VERA_PROGRESS_PARK:scope==='pruning'?VERA_PROGRESS_PRUNING:VERA_PROGRESS_HISTORY;
   if(request.method==='POST')return await veraProgressWrite(request,env,dataset);
   if(request.method!=='GET')throw sharedError('Use GET ou POST.',405);
   const store=env.LOGIN_GUARD;
   if(scope){
-   const result=await store.getWithMetadata(dataset,'text');
+   const result=await store.getWithMetadata(dataset,'stream');
    if(!result.value)throw sharedError(scope==='park'?'Cadastro de vãos ainda não disponível.':'Histórico MO PODA ainda não disponível.',404);
    return new Response(result.value,{headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store'}});
   }

@@ -996,6 +996,18 @@ const CampoVeraProgress=(()=>{
   });
   return pending;
  }
+ function pruningPostId(value){
+  const digits=String(value??'').trim().replace(/^226\s*-\s*/,'').replace(/\.0+$/,'');
+  return /^\d{1,20}$/.test(digits)?digits.replace(/^0+/,''):'';
+ }
+ function pruningComparison(post,expected,trees,complete){
+  const mapped=post&&trees!==null?trees.get(post)||0:null;
+  return {
+   mapped,
+   pointMapped:mapped>0?true:mapped===0&&complete?false:null,
+   difference:mapped>0&&complete&&expected!==null?Math.max(0,expected-mapped):null
+  };
+ }
  function parkReport(coverage,feeder=''){
   const keys=['1','2','3',''];
   const empty=section=>({section,total:0,done:0,spans:0,complete:0,partial:0});
@@ -1011,7 +1023,7 @@ const CampoVeraProgress=(()=>{
   return [...sections.values(),total].map(group=>({...group,done:Math.min(group.done,group.total),
    pending:Math.max(0,group.total-group.done),progress:group.total?Math.min(1,group.done/group.total):null}));
  }
- return {ledger,select,annual,parkCatalogue,parkCoverage,parkReport,opportunities,pendingSpans,rangesAt,targets};
+ return {ledger,select,annual,parkCatalogue,parkCoverage,parkReport,opportunities,pendingSpans,rangesAt,pruningPostId,pruningComparison,targets};
 })();
 if(typeof module!=='undefined')module.exports=CampoVeraProgress;
 
@@ -2855,17 +2867,41 @@ async function veraProgressWrite(request,env,dataset){
  if(dataset===VERA_PROGRESS_DEC)return json({updatedAt,days:raw.counts.length});
  return json({updatedAt,spans:raw.coverage.length,orders:raw.orders.length});
 }
+async function veraPruningMapped(env){
+ const db=await adminDb(env),postId=CampoVeraProgress.pruningPostId;
+ const [meta,data,links]=await Promise.all([
+  veraMeta(db),controlUniverse(env),db.prepare('SELECT source_id FROM shared_merges').all()
+ ]);
+ const inactive=new Set([...data.deletedIds,...links.results.map(row=>row.source_id)]);
+ const historical=await veraParkBase(db,meta.generation),trees=new Map();
+ for(const record of historical){
+  const id='vera-'+record.id;
+  if(!inactive.has(id))trees.set(id,postId(record.poste));
+ }
+ for(const record of data.records){
+  if(inactive.has(record.id)||record.baseline||record.archiveCleanupPending||record.adminClassification==='homologacao')continue;
+  trees.set(record.id,postId(record.pole)||trees.get(record.id)||'');
+ }
+ const byPost=new Map();
+ for(const post of trees.values())if(post)byPost.set(post,(byPost.get(post)||0)+1);
+ const archiveRequired=Boolean(env.GOOGLE_SCRIPT_URL&&env.GOOGLE_SCRIPT_TOKEN);
+ return json({byPost:[...byPost],complete:!archiveRequired||data.archive.available&&!data.archive.error});
+}
 async function veraProgressAPI(request,env){
  try{
   if(!isAdministrator(request,env))throw sharedError('Acompanhamento VERA restrito ao administrador.',403);
   const scope=new URL(request.url).searchParams.get('dataset');
+  if(scope==='pruning-mapped'){
+   if(request.method!=='GET')throw sharedError('Use GET.',405);
+   return await veraPruningMapped(env);
+  }
   if(scope&&!['park','pruning'].includes(scope))throw sharedError('Base desconhecida.');
   const dataset=scope==='park'?VERA_PROGRESS_PARK:scope==='pruning'?VERA_PROGRESS_PRUNING:VERA_PROGRESS_HISTORY;
   if(request.method==='POST')return await veraProgressWrite(request,env,dataset);
   if(request.method!=='GET')throw sharedError('Use GET ou POST.',405);
   const store=env.LOGIN_GUARD;
   if(scope){
-   const result=await store.getWithMetadata(dataset,'text');
+   const result=await store.getWithMetadata(dataset,'stream');
    if(!result.value)throw sharedError(scope==='park'?'Cadastro de vãos ainda não disponível.':'Histórico MO PODA ainda não disponível.',404);
    return new Response(result.value,{headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store'}});
   }
