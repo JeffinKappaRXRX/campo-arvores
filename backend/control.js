@@ -84,9 +84,9 @@ async function controlParkExportRows(env,data,params,manifest){
  const trees=core.merge(base,live.records.map(record=>core.liveTree(record,reference)),inactive,reference);
  return trees.filter(tree=>core.matches(tree,values,query)).map(tree=>{
   const field=records.get(tree.campoId||tree.raw?.id);
-  // Only rows with a VERA baseline inherit original coordinates, metadata and photo references.
+  // The map and the template use the position resolved by the park merge.
   const original=tree.raw&&!tree.campoId?null:byId.get(tree.id);
-  if(!original)return field;
+  if(!original)return {...field,lat:tree.lat,lon:tree.lon};
   const id=field?.id||'vera-'+original.id;
   const baseline=historyBaseData(original,id);
   const historicalPhoto={name:'Foto histórica VERA (miniatura)',originalUrl:original.urlFoto,veraId:thumbIds.has(veraPhotoId(original.id))?original.id:null};
