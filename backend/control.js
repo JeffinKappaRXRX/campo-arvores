@@ -203,6 +203,7 @@ async function controlAPI(request,env){try{
  if(!isAdministrator(request,env))throw sharedError('Painel restrito ao administrador.',403);
  if(new URL(request.url).pathname==='/api/control/export/photos')return await controlExportPhotos(request,env);
  if(new URL(request.url).pathname==='/api/control/edit')return await controlEditAPI(request,env,await adminDb(env));
+ if(new URL(request.url).pathname==='/api/control/vera-delete')return await controlDeleteVera(request,env,await adminDb(env));
  if(new URL(request.url).pathname==='/api/control/create')return await controlCreateAPI(request,env,await adminDb(env));
  if(new URL(request.url).pathname==='/api/control/suggestions')return await controlSuggestions(request,env,await adminDb(env));
  if(request.method!=='GET')throw sharedError('Use GET para consultar o painel.',405);

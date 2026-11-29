@@ -130,6 +130,7 @@ CP.overlay = (source,snapshot) => {
       trecho:entry.trecho||base?.trecho,chave:entry.chave||base?.chave,polo:entry.polo||base?.polo,conj:entry.conjunto||entry.conj||base?.conj,posteGIS:entry.poste||raw.pole||base?.posteGIS,
       lat:entry.lat??base?.lat,lon:entry.lon??base?.lon,altura:entry.altura??raw.height??base?.altura,dap:entry.dap??base?.dap,
       acao:entry.acao||base?.acao,motivo:entry.motivo||base?.motivo,poda:raw.poda,site:raw.treeSite};
+    if(raw.managementPosition)row.point=CP.location(Number(entry.lat),Number(entry.lon));
     return row;
   });
 };

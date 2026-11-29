@@ -4,17 +4,25 @@ window.CampoManagementEdit=(()=>{
  const dialog=document.createElement('dialog');dialog.id='managementEdit';dialog.className='tree-history-dialog';
  dialog.innerHTML='<form id="managementEditForm"><div class="dialog-head"><h2>Editar árvore e anexar fotos</h2><button type="button" id="managementEditClose">Voltar</button></div><p>Correção do mesmo cadastro. A data e o tempo do levantamento, as fotos anteriores e o histórico são preservados.</p><div id="managementEditFields" class="management-edit-fields"></div><p id="managementEditExisting"></p><label>Adicionar fotos do PC<input id="managementEditPhotos" type="file" accept="image/jpeg,image/png,image/webp" multiple></label><p class="small">Até 12 fotos no cadastro, incluindo as existentes. Arquivos de até 20 MB são convertidos em cópias JPEG de até 1.280 px; guarde os originais no PC.</p><div id="managementEditPreviews" class="management-edit-previews"></div><p id="managementEditStatus" role="status" aria-live="polite"></p><div class="selection-actions"><button id="managementEditSave" type="submit">Salvar alterações</button><button id="managementEditReload" type="button">Reabrir versão atual</button></div></form>';
  document.body.append(dialog);const $=id=>document.getElementById(id),api=(...args)=>window.CampoControl.api(...args);
- let snapshot=null,uploads=[],busy=false,serial=0,retry=null,initial={};
+ const actions=$('managementEditSave').parentElement;
+ const reposition=document.createElement('button'),remove=document.createElement('button');
+ reposition.type=remove.type='button';
+ reposition.textContent='Reposicionar no mapa';
+ remove.textContent='Excluir cadastro';
+ remove.className='danger';
+ actions.append(reposition,remove);
+ let snapshot=null,uploads=[],busy=false,picking=false,serial=0,retry=null,initial={};
+ const field=key=>dialog.querySelector('[data-edit-field="'+key+'"]');
  function disabled(value){for(const el of dialog.querySelectorAll('input,select,textarea,button'))el.disabled=value;}
  function format(r,f){const v=r[f[0]];if(v===undefined||v===null||v==='')return '';return f[2]==='distance'?String(Math.round(Number(v)*10000)/100):f[2]==='bool'?(v===true||v==='sim'?'sim':'nao'):String(v);}
  function mount(record,root){if(!window.CampoControl?.authorized()||root.querySelector('[data-management-edit]'))return;const b=document.createElement('button');b.type='button';b.dataset.managementEdit='';b.textContent='Editar árvore / anexar fotos do PC';b.onclick=()=>void open(record.id);root.append(b);}
  async function open(id,issues=[]){
-  if(busy||!window.CampoControl.authorized())return;const token=++serial;snapshot=null;uploads=[];retry=null;initial={};$('managementEditSave').textContent='Salvar alterações';$('managementEditFields').textContent='';$('managementEditPreviews').textContent='';$('managementEditPhotos').value='';$('managementEditStatus').textContent='Carregando a versão atual…';disabled(true);$('managementEditClose').disabled=false;if(!dialog.open)dialog.showModal();
+  if(busy||picking||!window.CampoControl.authorized())return;const token=++serial;snapshot=null;uploads=[];retry=null;initial={};$('managementEditSave').textContent='Salvar alterações';$('managementEditFields').textContent='';$('managementEditPreviews').textContent='';$('managementEditPhotos').value='';$('managementEditStatus').textContent='Carregando a versão atual…';disabled(true);$('managementEditClose').disabled=false;if(!dialog.open)dialog.showModal();
   try{const result=await api('/api/control/edit?id='+encodeURIComponent(id));if(token!==serial)return;snapshot=result;
    for(const f of fields){const label=document.createElement('label');label.textContent=f[1];let input;
     if(['bool','choice','site','network'].includes(f[2])){input=document.createElement('select');const options=f[2]==='network'?[['','Não informado'],['mt','MT'],['bt','BT'],['at','AT']]:f[2]==='site'?[['','Não informado'],['publico','Público — área pública'],['privado','Privado — dentro de terreno particular']]:[['','Não informado'],['sim','Sim'],['nao','Não']];for(const [v,t]of options)input.add(new Option(t,v));}
-    else{input=document.createElement(f[2]==='note'?'textarea':'input');if(input.tagName==='INPUT'){input.type=['number','distance','coordinate'].includes(f[2])?'number':'text';if(input.type==='number'){input.step='any';if(f[2]!=='coordinate')input.min='0';else{input.min=f[0]==='lat'?'-90':'-180';input.max=f[0]==='lat'?'90':'180';input.required=true;}}}input.maxLength=f[2]==='note'?5000:1000;}
-    input.dataset.editField=f[0];initial[f[0]]=format(result.record,f);input.value=initial[f[0]];label.append(input);$('managementEditFields').append(label);
+    else{input=document.createElement(f[2]==='note'?'textarea':'input');if(input.tagName==='INPUT'){input.type=['number','distance','coordinate'].includes(f[2])?'number':'text';if(input.type==='number')input.step='any';}input.maxLength=f[2]==='note'?5000:1000;}
+    input.dataset.editField=f[0];input.value=format(result.record,f);initial[f[0]]=input.value;label.append(input);$('managementEditFields').append(label);
    }
    const highlight=issues.flatMap(key=>({coordinates:['lat','lon'],trunk:['dap','circ'],photos:[],photoReview:[]})[key]||[key]);
    for(const key of highlight){
@@ -23,7 +31,10 @@ window.CampoManagementEdit=(()=>{
    }
    if(issues.includes('photos')||issues.includes('photoReview'))$('managementEditPhotos').closest('label').classList.add('quality-focus');
    else $('managementEditPhotos').closest('label').classList.remove('quality-focus');
-   $('managementEditExisting').textContent=(result.record.photos?.length||0)+' foto(s) existente(s), preservadas. Consulte-as no cadastro ou no histórico.';$('managementEditStatus').textContent='Altere os campos necessários e salve.';disabled(false);
+   const photoCount=result.record.photos?.length||0;
+   $('managementEditExisting').textContent=photoCount+' foto(s) vinculada(s)'+(result.record.photoReference?' e link da foto original':'')+'. Consulte no cadastro ou no histórico.';
+   $('managementEditStatus').textContent='Altere os campos necessários e salve.';
+   disabled(false);
   }catch(e){if(token===serial)$('managementEditStatus').textContent=e.message;}
  }
  async function photo(file){
@@ -49,6 +60,57 @@ window.CampoManagementEdit=(()=>{
    value('position').value=value('projection').value='';
   }else value('noNetwork').value='nao';
  };
+ reposition.onclick=()=>{
+  if(busy||picking||!snapshot)return;
+  const token=serial,lat=field('lat').value,lon=field('lon').value;
+  const origin=lat!==''&&lon!==''?{lat:Number(lat),lon:Number(lon)}:snapshot.record;
+  const started=window.CampoControlMap?.pickTreePosition(origin,point=>{
+   if(token!==serial||!window.CampoControl.authorized())return;
+   picking=false;
+   if(point){
+    field('lat').value=point.lat;
+    field('lon').value=point.lon;
+    $('managementEditStatus').textContent='Novo local selecionado. Clique em Salvar alterações para confirmar.';
+   }
+   dialog.showModal();
+  });
+  if(!started){
+   $('managementEditStatus').textContent='Conclua a seleção em andamento no mapa ou aguarde o mapa carregar.';
+   return;
+  }
+  picking=true;
+  dialog.close();
+  $('recordDialog')?.close();
+  window.CampoTreeHistory?.close();
+ };
+ remove.onclick=()=>{
+  if(busy||!snapshot||!window.CampoControl.authorized())return;
+  const {record,version,baselineToken}=snapshot;
+  const isVera=record.id.startsWith('vera-'),operationId=crypto.randomUUID(),token=serial;
+  const description=isVera
+   ?'A árvore será removida do parque ativo. O levantamento original e suas fotos ficarão preservados.'
+   :undefined;
+  window.CampoControl.reviewDelete([record],{description,async run(){
+   let result;
+   if(isVera){
+    result=await api('/api/control/vera-delete',{id:record.id,version,baselineToken,operationId});
+   }else{
+    const {record:latest}=await api('/api/control/tree?id='+encodeURIComponent(record.id));
+    if((latest.sharedVersion||0)!==version||!version&&latest.updatedAt!==record.updatedAt)
+     throw Error('Cadastro alterado. Reabra a versão atual antes de excluir.');
+    result=await api('/api/admin/universe/delete',{records:[{
+     id:record.id,version:latest.updatedAt,archiveVersion:latest.archiveVersion,
+     sharedVersion:latest.sharedVersion,sharedDataVersion:latest.sharedDataVersion,labelRevision:latest.adminLabelRevision
+    }]});
+   }
+   if(!result.deletedIds?.includes(record.id))throw Error('Exclusão não confirmada. Atualize a base e confira.');
+   if(token===serial){
+    dialog.close();
+    $('recordDialog')?.close();
+    window.CampoTreeHistory?.close();
+   }
+  }});
+ };
  $('managementEditForm').onsubmit=async event=>{
   event.preventDefault();if(busy||!snapshot||!window.CampoControl.authorized())return;
   const token=serial;
@@ -63,6 +125,15 @@ window.CampoManagementEdit=(()=>{
   }finally{busy=false;if(token===serial){disabled(Boolean(retry));$('managementEditClose').disabled=false;$('managementEditSave').disabled=false;$('managementEditSave').textContent=retry?'Tentar novamente':'Salvar alterações';}}
  };
  $('managementEditReload').onclick=()=>{if(snapshot&&!busy&&confirm('Reabrir descarta as alterações ainda não salvas desta tela. Continuar?'))void open(snapshot.record.id);};
- $('managementEditClose').onclick=()=>{if(!busy)dialog.close();};dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});dialog.addEventListener('close',()=>{serial++;snapshot=null;uploads=[];retry=null;$('managementEditFields').textContent='';$('managementEditPreviews').textContent='';});
- return {mount,open,close:()=>{serial++;dialog.close();}};
+ $('managementEditClose').onclick=()=>{if(!busy)dialog.close();};dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
+ function reset(){
+  serial++;snapshot=null;uploads=[];retry=null;
+  $('managementEditFields').textContent='';$('managementEditPreviews').textContent='';
+ }
+ dialog.addEventListener('close',()=>{if(!picking&&!dialog.open)reset();});
+ return {mount,open,close(){
+  reset();
+  if(picking){picking=false;window.CampoControlMap?.cancelTreePosition();}
+  if(dialog.open)dialog.close();
+ }};
 })();

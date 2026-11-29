@@ -37,3 +37,6 @@
 .control-location-actions { display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; }
 
 .export-columns{min-width:0;border:1px solid var(--line);border-radius:8px;margin:12px 0;padding:6px 12px 10px}.export-columns legend{font-size:13px;font-weight:650;padding:0 4px}.export-column-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:0 12px}.export-columns .map-check{margin:0;min-height:34px}.export-columns .map-check input{flex:none}
+
+.tree-position-picker{position:absolute;z-index:680;top:12px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;padding:8px 12px;border-radius:8px;background:#252039;color:#fff;box-shadow:0 2px 12px #0005}
+.tree-position-picker span{font-size:.9rem}

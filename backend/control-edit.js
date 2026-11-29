@@ -24,16 +24,28 @@ async function controlEditAPI(request,env,db,prepared=null){
  if(existing?.last_op===body.operationId&&!existing.deleted)return json({tree:sharedView(existing),replayed:true});
  const part=prepared||await controlEditSnapshot(db,env,body.id);
  if(part.version!==body.version||!part.row&&part.baseline.generation!==body.baselineToken||part.row?.pending)throw sharedError('Cadastro alterado. Suas alterações foram mantidas na tela; reabra a versão atual antes de salvar.',409);
- const stamp=new Date().toISOString(),checked=sharedData({...part.record,...body.values,id:body.id},actor),data={...part.record};
- for(const k of Object.keys(body.values))data[k]=checked[k];
- const audit=CampoInspectionRules.poleAudit(data);
- if(audit){
-  audit.absent=audit.expected.filter(key=>Object.hasOwn(body.values,key)?!data[key]:audit.absent.includes(key));
-  data.poleAudit=audit;
- }else delete data.poleAudit;
+ const fields=Object.keys(body.values),moves=fields.includes('lat')||fields.includes('lon');
+ const positionOnly=moves&&fields.every(key=>key==='lat'||key==='lon');
+ const stamp=new Date().toISOString(),data={...part.record};
+ const coordinates=moves?{lat:data.lat,lon:data.lon}:{
+  lat:sharedCoordinate(data.lat,90)?data.lat:0,lon:sharedCoordinate(data.lon,180)?data.lon:0
+ };
+ const checked=sharedData({id:body.id,...coordinates,...body.values},actor);
+ for(const k of fields)data[k]=checked[k];
+ if(moves)data.managementPosition=true;
+ if(body.id.startsWith('vera-')&&(data.baseline||data.veraPositionOnly)&&fields.every(key=>key==='lat'||key==='lon')){
+  data.veraPositionOnly=true;
+ }else delete data.veraPositionOnly;
+ if(!positionOnly){
+  const audit=CampoInspectionRules.poleAudit(data);
+  if(audit){
+   audit.absent=audit.expected.filter(key=>Object.hasOwn(body.values,key)?!data[key]:audit.absent.includes(key));
+   data.poleAudit=audit;
+  }else delete data.poleAudit;
+ }
  if(Object.hasOwn(body.values,'span')&&!Object.hasOwn(body.values,'spanNetwork'))delete data.spanNetwork;
  for(const k of ['sharedVersion','sharedDeleted','sharedUpdatedAt','sharedActor','deletionRequest','baselineToken','baseline'])delete data[k];
- data.updatedAt=stamp;data.lastInspector=actor;data.lastEditorUserId=env.CAMPO_USER?.id||null;data.lastEditorEmail=env.CAMPO_USER?.email||null;data.managementEdit={at:stamp,actor,fields:Object.keys(body.values)};
+ data.updatedAt=stamp;data.lastInspector=actor;data.lastEditorUserId=env.CAMPO_USER?.id||null;data.lastEditorEmail=env.CAMPO_USER?.email||null;data.managementEdit={at:stamp,actor,fields};
  for(const network of ['bt','mt','at']){
   const field=network+'Distance';
   if(!Object.hasOwn(body.values,field))continue;
@@ -55,12 +67,12 @@ async function controlEditAPI(request,env,db,prepared=null){
   seen.add(p.assetId);copies.push(p);data.photos.push({id:p.assetId,assetId:p.assetId,name:String(p.name||'Foto anexada no PC').slice(0,180),receivedAt:stamp,phase:'current'});
  }
  if(data.photos.length>12&&data.photos.length>(part.record.photos||[]).length)throw sharedError('Limite de 12 fotos atuais por cadastro. As fotos existentes foram preservadas.');
- const errors=record=>CampoInspectionRules.formMissing({
-  ...record,photos:[{original:'edição-administrativa'}]
- });
- const existingIssues=new Set(errors(part.record).map(issue=>issue.field+':'+issue.label));
- const introduced=errors(data).filter(issue=>!existingIssues.has(issue.field+':'+issue.label));
- if(introduced.length)throw sharedError('Complete: '+introduced.map(issue=>issue.label).join(', ')+'.');
+ if(!positionOnly){
+  const errors=record=>CampoInspectionRules.formMissing({...record,photos:[{original:'edição-administrativa'}]});
+  const existingIssues=new Set(errors(part.record).map(issue=>issue.field+':'+issue.label));
+  const introduced=errors(data).filter(issue=>!existingIssues.has(issue.field+':'+issue.label));
+  if(introduced.length)throw sharedError('Complete: '+introduced.map(issue=>issue.label).join(', ')+'.');
+ }
  const condition=part.archive?{sql:'NOT EXISTS(SELECT 1 FROM shared_trees WHERE id=?)',args:[body.id]}:historyCondition(part,'editing');
  const reviewGuard=prepared?" AND NOT EXISTS(SELECT 1 FROM campo_tree_corrections WHERE tree_id=? AND status='pending') AND NOT EXISTS(SELECT 1 FROM campo_record_labels WHERE tree_id=? AND classification='homologacao')":'';
  const guard=condition.sql+' AND NOT EXISTS(SELECT 1 FROM campo_admin_locks WHERE tree_id=? AND expires_at>unixepoch()*1000)'+reviewGuard;
@@ -72,6 +84,30 @@ async function controlEditAPI(request,env,db,prepared=null){
  if(!result[0].meta.changes)throw sharedError('Cadastro alterado durante a edição. Nenhuma alteração foi aplicada; reabra a versão atual.',409);
  await realtimePublish(env,'management-edit');
  return json({tree:sharedView(await sharedRead(db,body.id)),preserved:true});
+}
+
+async function controlDeleteVera(request,env,db){
+ if(request.method!=='POST')throw sharedError('Use POST.',405);
+ const {id,version,baselineToken,operationId}=await sharedBody(request,4000)||{};
+ if(!sharedId(id)||!id.startsWith('vera-')||!sharedId(operationId)||!Number.isSafeInteger(version)||version<0)
+  throw sharedError('Selecione um cadastro VERA válido.');
+ const current=await sharedRead(db,id);
+ if(current?.deleted&&current.last_op===operationId)return json({deletedIds:[id]});
+ const part=await controlEditSnapshot(db,env,id);
+ if(part.version!==version||(!part.row&&part.baseline.generation!==baselineToken)||part.row?.pending)
+  throw sharedError('Cadastro alterado. Reabra a versão atual antes de excluir.',409);
+ const condition=historyCondition(part,'deleting');
+ const guard=condition.sql+' AND NOT EXISTS(SELECT 1 FROM campo_admin_locks WHERE tree_id=? AND expires_at>unixepoch()*1000)';
+ const args=[...condition.args,id],actor=env.CAMPO_USER?.name||'Administrador',stamp=new Date().toISOString();
+ const change=part.row
+  ?db.prepare('UPDATE shared_trees SET deleted=1,version=version+1,updated_at=?,last_op=?,actor=? WHERE id=? AND '+guard)
+   .bind(stamp,operationId,actor,id,...args)
+  :db.prepare('INSERT OR IGNORE INTO shared_trees(id,data,version,deleted,updated_at,last_op,actor) SELECT ?,?,1,1,?,?,? WHERE '+guard)
+   .bind(id,part.baseline.data,stamp,operationId,actor,...args);
+ const [result]=await db.batch([change,...historyBaselineStatements(db,part.baseline,operationId,id)]);
+ if(!result.meta.changes)throw sharedError('Cadastro alterado durante a exclusão. Atualize e confira novamente.',409);
+ await realtimePublish(env,'admin-delete');
+ return json({deletedIds:[id]});
 }
 
 async function controlCreateAPI(request,env,db){

@@ -2,7 +2,7 @@
 (()=>{
  const $=id=>document.getElementById(id),escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  let map=null,background=null,trees=null,network=null,selection=null,locationPin=null,worker=null,config=null,ready=false,paused=false,importing=false,requestId=0,searchId=0,timer=null,lastData=null,treeSignature='',fitted=false,layerVisibility={},queryController=null,lastNetworkQuery='',lastTreeData=null,treeController=null,treeRequest=0,treeQuery='',visibleNetwork=[],routeLayer=null,routePreview=null,routePreviewFeatures=[],contextLayer=null,filterPair=null,attribute=null,restoring=false,centralWorker=null,centralLayer=null,centralSignature="",centralEpoch=0;
- let outletPicker=null,locationTreeLayer=null,auditLocation=null,routeDrawnFeatures=[],centralFeatures=[];
+ let outletPicker=null,locationTreeLayer=null,auditLocation=null,routeDrawnFeatures=[],centralFeatures=[],treePositionPick=null;
  let cycleActive=false,unifiedRequest=0;const unifiedPending=new Map(),centralPending=new Map(),readyWaiters=new Set();
  const status=text=>$('networkStatus').textContent=text;
  const api=(path,body,signal)=>window.CampoControl.api(path,body,signal);
@@ -81,6 +81,65 @@
    $('mapFrame').scrollIntoView({block:'center'});
   });
  }
+ function finishTreePosition(point=null){
+  if(!treePositionPick)return;
+  const pick=treePositionPick;
+  treePositionPick=null;
+  pick.controls.remove();
+  pick.markers.remove();
+  map.getContainer().removeEventListener('click',pick.click,true);
+  map.getContainer().style.cursor='';
+  pick.done(point);
+ }
+ function pickTreePosition(record,done){
+  if(!allowed()||!map||treePositionPick||!canPlacePoint())return false;
+  window.CampoGestaoLocalizar?.cancelPicking();
+  window.CampoGestaoCadastroMapa?.cancel();
+  location.hash='mapa';
+  fitted=true;
+  const frame=$('mapFrame'),controls=document.createElement('div');
+  controls.className='tree-position-picker';
+  controls.innerHTML='<span role="status">Clique no novo local da árvore.</span><button type="button" disabled>Usar este ponto</button><button type="button">Cancelar</button>';
+  const [use,cancel]=controls.querySelectorAll('button'),label=controls.querySelector('span');
+  const markers=L.layerGroup().addTo(map);
+  let point=null,preview=null;
+  const click=event=>{
+   if(event.target.closest?.('.leaflet-control,.leaflet-popup')||map.dragging?.moved?.())return;
+   event.preventDefault();
+   event.stopImmediatePropagation();
+   const {lat,lng:lon}=map.mouseEventToLatLng(event);
+   point={lat:Number(lat.toFixed(7)),lon:Number(lon.toFixed(7))};
+   if(preview)preview.setLatLng([lat,lon]);
+   else preview=L.circleMarker([lat,lon],{pane:'controlPhotos',radius:9,color:'#fff',fillColor:'#008662',fillOpacity:1,interactive:false}).addTo(markers);
+   label.textContent='Novo ponto · '+point.lat+', '+point.lon;
+   use.disabled=false;
+  };
+  use.onclick=()=>finishTreePosition(point);
+  cancel.onclick=()=>finishTreePosition();
+  treePositionPick={controls,markers,click,done};
+  map.closePopup();
+  map.getContainer().style.cursor='crosshair';
+  map.getContainer().addEventListener('click',click,true);
+  frame.append(controls);
+  requestAnimationFrame(()=>{
+   if(treePositionPick?.controls!==controls)return;
+   map.invalidateSize({pan:false});
+   if(record.lat!=null&&record.lon!=null&&Number.isFinite(Number(record.lat))&&Number.isFinite(Number(record.lon))){
+    const original=[Number(record.lat),Number(record.lon)];
+    L.circleMarker(original,{pane:'controlPhotos',radius:8,color:'#ffc64d',fillOpacity:.2,interactive:false})
+     .bindTooltip('Posição atual',{direction:'top',permanent:true}).addTo(markers);
+    map.setView(original,Math.max(map.getZoom(),19),{animate:false});
+   }
+   frame.scrollIntoView({block:'center'});
+   cancel.focus({preventScroll:true});
+  });
+  return true;
+ }
+ function canPlacePoint(){
+  return !treePositionPick&&!outletPicker&&!window.CampoRoutePlanner?.picking()&&!window.CampoCycle?.drawing();
+ }
+ window.addEventListener('hashchange',()=>{if(location.hash!=='#mapa')finishTreePosition();});
+ document.addEventListener('keydown',event=>{if(event.key==='Escape'&&treePositionPick){event.preventDefault();finishTreePosition();}});
  function clearAuditLocation(){
   auditLocation?.remove();
   auditLocation=null;
@@ -222,7 +281,7 @@
   if(!on)syncTreeVisibility();
   lastNetworkQuery='';centralSignature='';setTimeout(()=>{map.invalidateSize();networkView();},0);
  }
- function stop(){clearAuditLocation();if(isFullscreen())void fullscreen(false);outletPicker=null;routeDrawnFeatures=[];routePreviewFeatures=[];if(map)map.getContainer().style.cursor='';window.CampoCycle?.stop();stopCentral();window.CampoRoutePlanner?.stop();window.CampoParque?.stop();treeController?.abort();treeRequest++;treeQuery='';lastTreeData=null;release();trees?.clearLayers();network?.clearLayers();drawContext(null);lastData=null;treeSignature='';if(selection){map?.removeLayer(selection);selection=null;}if(locationPin){map?.removeLayer(locationPin);locationPin=null;}queryController?.abort();}
+ function stop(){finishTreePosition();clearAuditLocation();if(isFullscreen())void fullscreen(false);outletPicker=null;routeDrawnFeatures=[];routePreviewFeatures=[];if(map)map.getContainer().style.cursor='';window.CampoCycle?.stop();stopCentral();window.CampoRoutePlanner?.stop();window.CampoParque?.stop();treeController?.abort();treeRequest++;treeQuery='';lastTreeData=null;release();trees?.clearLayers();network?.clearLayers();drawContext(null);lastData=null;treeSignature='';if(selection){map?.removeLayer(selection);selection=null;}if(locationPin){map?.removeLayer(locationPin);locationPin=null;}queryController?.abort();}
  function unifiedNetwork(bounds,zoom,feeders){
   if(!allowed()||!ready||!worker)return Promise.reject(Error('Rede local ainda não disponível. Use a opção de instalar ou atualizar a rede.'));
   const visibleLayers=Object.keys(layerVisibility).filter(k=>layerVisibility[k]&&(!$("networkScale").checked||window.CampoGestaoLayers.inScale(k,zoom)));
@@ -357,5 +416,5 @@
  function routeOverlay(spans,covered,focus,buffer=0,outlet=null){
   routeOverlayGroups([{spans,covered,buffer,outlet}],focus);
  }
- window.CampoControlMap={inspectionPole,resize:()=>map?.invalidateSize(),onAvailable(callback){if(map)callback(map);},canPlacePoint:()=>!outletPicker&&!window.CampoRoutePlanner?.picking()&&!window.CampoCycle?.drawing(),pickOutlet(callback){if(!map)return false;outletPicker=callback;map.getContainer().style.cursor=callback?'crosshair':'';if(callback)$('mapFrame').scrollIntoView({block:'center'});return true;},routeCatalogue:()=>api('/api/routes/geometry?catalog=1'),routeBounds(){const b=map?.getBounds();return b?{west:b.getWest(),south:b.getSouth(),east:b.getEast(),north:b.getNorth()}:null;},routeNetwork,importRouteReference:file=>routeNetwork({file},'route-reference'),refreshNetwork:networkView,setRouteFilter,routeOverlay,routeOverlayGroups,unifiedNetwork,cycleMode,start,paint,refresh:focus=>refreshTrees(true,Boolean(focus)),appendParams,locate,locateInspection,locateAudit,stop,liveTotal:()=>lastTreeData?lastTreeData.available:null,repaintTrees:()=>{if(lastTreeData)paintTrees(lastTreeData.map);}};
+ window.CampoControlMap={inspectionPole,resize:()=>map?.invalidateSize(),onAvailable(callback){if(map)callback(map);},canPlacePoint,pickTreePosition,cancelTreePosition:()=>finishTreePosition(),pickOutlet(callback){if(!map||callback&&treePositionPick)return false;outletPicker=callback;map.getContainer().style.cursor=callback?'crosshair':'';if(callback)$('mapFrame').scrollIntoView({block:'center'});return true;},routeCatalogue:()=>api('/api/routes/geometry?catalog=1'),routeBounds(){const b=map?.getBounds();return b?{west:b.getWest(),south:b.getSouth(),east:b.getEast(),north:b.getNorth()}:null;},routeNetwork,importRouteReference:file=>routeNetwork({file},'route-reference'),refreshNetwork:networkView,setRouteFilter,routeOverlay,routeOverlayGroups,unifiedNetwork,cycleMode,start,paint,refresh:focus=>refreshTrees(true,Boolean(focus)),appendParams,locate,locateInspection,locateAudit,stop,liveTotal:()=>lastTreeData?lastTreeData.available:null,repaintTrees:()=>{if(lastTreeData)paintTrees(lastTreeData.map);}};
 })();

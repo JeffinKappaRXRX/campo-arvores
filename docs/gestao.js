@@ -192,7 +192,20 @@
  function queueLiveRefresh(){clearTimeout(liveRefreshTimer);liveRefreshTimer=setTimeout(()=>{if(!authorized||document.hidden||!navigator.onLine)return;if(actionBusy){queueLiveRefresh();return;}void load();void auxiliary();void window.CampoParque?.refresh();},250);}
  function connectLive(){if(!authorized||document.hidden||!navigator.onLine||typeof WebSocket!=='function')return;stopLive();const generation=liveGeneration,scheme=location.protocol==='https:'?'wss:':'ws:',socket=new WebSocket(scheme+'//'+location.host+'/api/control/live');liveSocket=socket;socket.onopen=()=>{if(generation!==liveGeneration)return;liveRetryTimer=null;$('live').textContent='Tempo real conectado';$('live').classList.remove('offline');};socket.onmessage=event=>{if(generation!==liveGeneration)return;try{const data=JSON.parse(event.data);if(data.type==='change'){queueLiveRefresh();if(data.kind?.startsWith('route-'))window.CampoRoutePlanner?.refresh?.();if(data.kind==='tree-corrections')void window.CampoQualityAdmin?.refresh();}}catch{}};socket.onerror=()=>{};socket.onclose=()=>{if(generation!==liveGeneration)return;liveSocket=null;if(!authorized||document.hidden||!navigator.onLine)return;$('live').textContent='Tempo real reconectando · contingência ativa';liveRetryTimer=setTimeout(connectLive,3000);};}
  async function poll(){if(!authorized||pollBusy||document.hidden)return;if(!navigator.onLine){$('live').textContent='Offline · última consulta mantida';$('live').classList.add('offline');return;}window.CampoRoutePlanner?.poll?.();if(loadController)return;if(lastDataAt&&liveSocket?.readyState===1&&Date.now()-lastRevisionCheck<60000){if(Date.now()-lastDataAt>=30000)await presence();return;}pollBusy=true;try{const d=await api('/api/control/revision');lastRevisionCheck=Date.now();if(d.revision!==revision||Date.now()-lastDataAt>=60000){revision=d.revision;await load();await auxiliary();}else if(Date.now()-lastDataAt>=30000)await presence();}catch(e){feedback(e.message+' A contingência tentará novamente em 10 s.');}finally{pollBusy=false;}}
- function reviewDelete(list){if(!authorized||actionBusy||!list.length)return;deleteSnapshot=structuredClone(list);$('deleteReview').innerHTML=table(['Árvore / poste','ID do cadastro','Classificação','Criado'],list.map(r=>[esc(r.species||'Árvore')+'<small>'+esc(r.pole||'Poste sem ID')+'</small>',esc(r.id),esc(r.adminClassification==='homologacao'?'Homologação':r.adminClassification==='producao'?'PRODUÇÃO':'Sem classificação'),esc(stamp(r.createdAt))]));$('deleteReviewed').checked=false;$('deleteConfirmation').value='';$('deleteFeedback').textContent='';$('confirmDelete').disabled=true;$('deleteDialog').showModal();}
+ function reviewDelete(list,options={}){
+  const dialog=$('deleteDialog');
+  if(!authorized||actionBusy||!list.length||dialog.open)return;
+  deleteSnapshot={list:structuredClone(list),run:options.run};
+  $('deleteReview').innerHTML=table(['Árvore / poste','ID do cadastro','Classificação','Data do levantamento'],list.map(r=>[
+   esc(r.species||r.suggestedSpecies||'Árvore')+'<small>'+esc(r.pole||'Poste sem ID')+'</small>',esc(r.externalId||r.id),
+   esc(r.adminClassification==='homologacao'?'Homologação':r.adminClassification==='producao'?'PRODUÇÃO':'Sem classificação'),
+   esc(r.createdAt?stamp(r.createdAt):r.sourceDate||r.sourceYear||'—')
+  ]));
+  $('deleteDescription').textContent=options.description||'Os cadastros abaixo sairão do mapa. Se houver arquivos no Drive, as pastas e fotos irão para a lixeira e as linhas sairão do Excel consolidado. O histórico de auditoria será mantido.';
+  $('deleteReviewed').checked=false;$('deleteConfirmation').value='';$('deleteFeedback').textContent='';
+  $('confirmDelete').disabled=true;
+  dialog.showModal();
+ }
  async function changeSelected(kind,chosen=null,confirmed=false){if(!authorized||actionBusy)return;const list=chosen||[...selected.values()];if(!list.length)return;if(kind==='delete'&&!confirmed){reviewDelete(list);return;}if(kind!=='delete'&&!confirm('Classificar '+list.length+' cadastros como '+(kind==='producao'?'produção':'homologação')+'?'))return;actionBusy=true;paintSelection();let done=0;try{for(let i=0;i<list.length;i+=20){const batch=list.slice(i,i+20),data=kind==='delete'?await api('/api/admin/universe/delete',{records:batch.map(r=>({id:r.id,version:r.updatedAt,archiveVersion:r.archiveVersion,sharedVersion:r.sharedVersion,sharedDataVersion:r.sharedDataVersion,labelRevision:r.adminLabelRevision}))}):await api('/api/admin/universe/labels',{classification:kind,records:batch.map(r=>({id:r.id,labelRevision:r.adminLabelRevision}))});if(kind==='delete'&&batch.some(r=>!data.deletedIds?.includes(r.id)))throw Error('Exclusão não confirmada. Atualize antes de repetir.');for(const r of batch)selected.delete(r.id);done+=batch.length;void window.CampoControlMap?.refresh?.();$('recordActionStatus').textContent=done+' de '+list.length+' confirmados.';}await load(true);void auxiliary();}catch(e){$('recordActionStatus').textContent=done+' confirmado(s). Operação interrompida: '+e.message;}finally{actionBusy=false;paintSelection();}}
  $('loginForm').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{await api('/api/auth/login',{username:$('username').value,password:$('password').value});sessionStorage.removeItem('campo-admin-session');await session();}catch(error){$('authStatus').textContent=error.message;}finally{$('password').value='';$('password').type='password';b.disabled=false;}};
  $('recoveryForm').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;try{const d=await api('/api/admin/login',{password:$('recoveryPassword').value});sessionStorage.setItem('campo-admin-session',d.token);await session();}catch(error){$('authStatus').textContent=error.message;}finally{$('recoveryPassword').value='';$('recoveryPassword').type='password';b.disabled=false;}};
@@ -209,9 +222,33 @@
  $('exportAllBases').onclick=()=>void exportAllBases();
  $('exportVeraZip').onclick=exportVeraZip;
  $('auditCase').onchange=()=>{auditOffset=0;void audit();};$('auditPrevious').onclick=()=>{auditOffset=Math.max(0,auditOffset-100);void audit();};$('auditNext').onclick=()=>{if(auditNext!==null){auditOffset=auditNext;void audit();}};
- const checkDelete=()=>{$('confirmDelete').disabled=!$('deleteReviewed').checked||$('deleteConfirmation').value!=='EXCLUIR';};$('deleteReviewed').onchange=checkDelete;$('deleteConfirmation').oninput=checkDelete;$('cancelDelete').onclick=()=>$('deleteDialog').close();$('deleteDialog').addEventListener('close',()=>{deleteSnapshot=null;$('deleteConfirmation').value='';});$('deleteForm').onsubmit=async e=>{e.preventDefault();if(!deleteSnapshot||$('confirmDelete').disabled)return;const snapshot=deleteSnapshot;$('confirmDelete').disabled=true;$('deleteDialog').close();await changeSelected('delete',snapshot,true);};$('closeRecord').onclick=()=>$('recordDialog').close();$('recordDialog').addEventListener('close',()=>{photoSerial++;$('recordPhotos').textContent='';});$('closePhoto').onclick=()=>$('photoDialog').close();$('photoDialog').addEventListener('close',()=>$('largePhoto').removeAttribute('src'));$('largePhoto').onclick=()=>$('largePhoto').classList.toggle('zoomed');
+ const deleteDialog=$('deleteDialog');
+ let confirmingDelete=false;
+ const checkDelete=()=>{$('confirmDelete').disabled=confirmingDelete||!$('deleteReviewed').checked||$('deleteConfirmation').value!=='EXCLUIR';};
+ $('deleteReviewed').onchange=checkDelete;
+ $('deleteConfirmation').oninput=checkDelete;
+ $('cancelDelete').onclick=()=>{if(!confirmingDelete)deleteDialog.close();};
+ deleteDialog.addEventListener('cancel',event=>{if(confirmingDelete)event.preventDefault();});
+ deleteDialog.addEventListener('close',()=>{if(!deleteDialog.open){deleteSnapshot=null;$('deleteConfirmation').value='';}});
+ $('deleteForm').onsubmit=async event=>{
+  event.preventDefault();
+  if(!authorized||!deleteSnapshot||$('confirmDelete').disabled)return;
+  const {list,run}=deleteSnapshot;
+  if(!run){deleteDialog.close();await changeSelected('delete',list,true);return;}
+  confirmingDelete=true;checkDelete();$('cancelDelete').disabled=true;
+  $('deleteFeedback').textContent='Excluindo cadastro…';
+  try{
+   await run();
+   list.forEach(record=>selected.delete(record.id));
+   deleteDialog.close();
+   $('recordActionStatus').textContent='Cadastro excluído.';
+   void load(true);void auxiliary();void window.CampoParque?.refresh();void window.CampoQualityAdmin?.refresh();
+  }catch(e){$('deleteFeedback').textContent=e.message;}
+  finally{confirmingDelete=false;$('cancelDelete').disabled=false;checkDelete();}
+ };
+ $('closeRecord').onclick=()=>$('recordDialog').close();$('recordDialog').addEventListener('close',()=>{photoSerial++;$('recordPhotos').textContent='';});$('closePhoto').onclick=()=>$('photoDialog').close();$('photoDialog').addEventListener('close',()=>$('largePhoto').removeAttribute('src'));$('largePhoto').onclick=()=>$('largePhoto').classList.toggle('zoomed');
  const dark=localStorage.getItem('campo-theme')==='dark';document.documentElement.classList.toggle('dark',dark);$('theme').onclick=()=>{const on=document.documentElement.classList.toggle('dark');localStorage.setItem('campo-theme',on?'dark':'light');};
  document.querySelectorAll('nav a').forEach(a=>a.onclick=()=>{document.querySelectorAll('nav a').forEach(n=>n.classList.toggle('active',n===a));});
- window.CampoControl={api,load,openRecord,updateBusy:()=>actionBusy||exporting,mapParams:()=>params(),clearFilters:()=>{for(const id of filterKeys){if(multiKeys.includes(id))marcaMulti(id,[]);else $(id).value='';}$('query').value='';aplicaFiltros();},authorized:()=>authorized,filters:()=>({feeder:marcados('feeder').length===1?marcados('feeder')[0]:'',feeders:marcados('feeder')}),search:query=>{$('query').value=query;page=0;return load();}};
+ window.CampoControl={api,load,openRecord,reviewDelete,updateBusy:()=>actionBusy||exporting,mapParams:()=>params(),clearFilters:()=>{for(const id of filterKeys){if(multiKeys.includes(id))marcaMulti(id,[]);else $(id).value='';}$('query').value='';aplicaFiltros();},authorized:()=>authorized,filters:()=>({feeder:marcados('feeder').length===1?marcados('feeder')[0]:'',feeders:marcados('feeder')}),search:query=>{$('query').value=query;page=0;return load();}};
  setInterval(()=>void poll(),10000);document.addEventListener('visibilitychange',()=>{if(document.hidden)stopLive();else if(authorized){connectLive();void poll();}else void session();});window.addEventListener('online',()=>{connectLive();void poll();});window.addEventListener('offline',()=>{stopLive();$('live').textContent='Offline · última consulta mantida';$('live').classList.add('offline');});void session();
 })();

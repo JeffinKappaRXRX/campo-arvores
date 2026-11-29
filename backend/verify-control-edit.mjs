@@ -35,6 +35,43 @@ snap=(await call('/api/control/edit?id=legacy')).data;archive={...archive,note:'
 const legacyBody={id:'legacy',version:0,baselineToken:snap.baselineToken,operationId:'legacy-edit',values:{species:'Ipê'}};assert.equal((await call('/api/control/edit',legacyBody)).status,409);
 snap=(await call('/api/control/edit?id=legacy')).data;result=await call('/api/control/edit',{...legacyBody,baselineToken:snap.baselineToken});assert.equal(result.status,200,JSON.stringify(result.data));assert.equal(result.data.tree.photos[0].assetId,'p0');assert.equal(JSON.parse(sql.prepare('SELECT data FROM shared_baselines WHERE tree_id=?').get('legacy').data).note,archive.note);
 await call('/api/admin/users',{name:'Inspector',email:'inspector@example.test',username:'inspector',password:'Inspector-password-123',role:'inspector',blocked:false});const inspector=await call('/api/auth/login',{username:'inspector',password:'Inspector-password-123'}),inspectorCookie=inspector.response.headers.getSetCookie().find(v=>v.startsWith('__Host-campo-session=')).split(';')[0];assert.equal((await call('/api/control/edit?id=tree1',undefined,inspectorCookie)).status,403);assert.equal((await call('/api/control/edit',body,inspectorCookie)).status,403);
+const tree2025={id:'old25',lat:-9.81,lon:-67.82,ano:2025,data:'2025-05-02',especies:'Oiti',
+ altura:12,poste:'P-19',vao:'VAO-25',observacao:'Levantamento original',classe:'ALTO',prioridade:42,
+ urlFoto:'https://energisa-my.sharepoint.com/foto-original'};
+for(const tree of [tree2025,{...tree2025,id:'unpositioned',lat:null,lon:null},{...tree2025,id:'remove25'}]){
+ sql.prepare('INSERT INTO vera_trees VALUES(?,?,?)').run('g1',tree.id,JSON.stringify(tree));
+ sql.prepare('INSERT INTO vera_thumbs VALUES(?,?)').run(tree.id,image);
+}
+snap=(await call('/api/control/edit?id=vera-old25')).data;
+const movement={id:snap.record.id,version:snap.version,baselineToken:snap.baselineToken,operationId:'move-2025',values:{lat:-9.812,lon:-67.822}};
+result=await call('/api/control/edit',movement);
+assert.equal(result.status,200,JSON.stringify(result.data));
+for(const key of ['id','sourceDate','sourceYear','species','height','pole','span','note','photos','photoReference'])
+ assert.deepEqual(result.data.tree[key],snap.record[key],key+' stays identical');
+assert.equal(result.data.tree.veraPositionOnly,true);
+assert.equal((await call('/api/shared/photo?id=vera-old25&asset='+snap.record.photos[0].assetId)).data.image,image);
+const overlay=(await call('/api/vera/live')).data.records.find(r=>r.id===movement.id);
+assert.equal(overlay.lat,movement.values.lat);
+assert.equal(overlay.managementPosition,true);
+assert.equal(overlay.veraPositionOnly,true);
+snap=(await call('/api/control/edit?id=vera-unpositioned')).data;
+assert.equal(snap.record.lat,null);
+result=await call('/api/control/edit',{id:snap.record.id,version:0,baselineToken:snap.baselineToken,operationId:'fix-no-position',values:{note:'Conferido'}});
+assert.equal(result.status,200);
+assert.equal(result.data.tree.lat,null);
+const removeSnap=(await call('/api/control/edit?id=vera-remove25')).data;
+const removal={id:removeSnap.record.id,version:0,baselineToken:removeSnap.baselineToken,operationId:'delete-2025'};
+assert.equal((await call('/api/control/vera-delete',removal,inspectorCookie)).status,403);
+assert.equal((await call('/api/control/vera-delete',{...removal,baselineToken:'stale'})).status,409);
+race=()=>sql.prepare('INSERT INTO campo_admin_locks VALUES(?,?,?)').run(removal.id,'race-delete',Date.now()+60000);
+assert.equal((await call('/api/control/vera-delete',removal)).status,409);
+sql.prepare('DELETE FROM campo_admin_locks WHERE tree_id=?').run(removal.id);
+assert.deepEqual((await call('/api/control/vera-delete',removal)).data.deletedIds,[removal.id]);
+assert.deepEqual((await call('/api/control/vera-delete',removal)).data.deletedIds,[removal.id]);
+assert.equal(sql.prepare('SELECT deleted FROM shared_trees WHERE id=?').get(removal.id).deleted,1);
+assert.ok((await call('/api/vera/live')).data.deleted.includes(removal.id));
+assert.equal(sql.prepare('SELECT image FROM shared_photos WHERE tree_id=?').get(removal.id).image,image);
+assert.equal(sql.prepare('SELECT data FROM vera_trees WHERE id=?').get('remove25').data,JSON.stringify({...tree2025,id:'remove25'}));
 const desktopPhotos=await Promise.all([1,2,3].map(async n=>{
  const buffer=Buffer.from([255,216,255,n]),assetId='desktop-photo-'+n;
  const sha256=Buffer.from(await crypto.subtle.digest('SHA-256',buffer)).toString('hex');
