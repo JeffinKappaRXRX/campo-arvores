@@ -35,6 +35,8 @@
  <div class="route-buttons"><button type="button" id="routePick" aria-pressed="false">Selecionar vãos no mapa</button><label>Importar GeoJSON <input id="routeImport" type="file" accept=".json,.geojson,application/geo+json"></label></div>
  <div class="route-buttons"><button type="button" id="routeOutlet">Marcar saída da subestação no mapa</button><span id="routeOutletStatus">Saída ainda não vinculada</span></div>
  <label><span><input type="checkbox" name="homologation"> Rota de homologação</span></label>
+ <label><span><input type="checkbox" name="reinspection"> Autorizar reinspeção de correção</span></label>
+ <label id="routeReinspectionReason" hidden>Motivo da reinspeção<input name="reinspectionReason" maxlength="480"></label>
  <ol id="routeDraftList" class="route-list"></ol><p id="routePlanned"></p><div id="routeRoad" class="route-buttons" hidden><a id="routeNavigateNext" target="_blank" rel="noopener noreferrer">Google Maps · ir ao primeiro ponto</a><a id="routeRoadTrip" target="_blank" rel="noopener noreferrer">Google Maps · trajeto por ruas</a><small>A rede destacada é o serviço. O Google Maps calcula o deslocamento viário em separado.</small></div>
  <div class="route-grid"><label>Nome da rota<input name="name" maxlength="100" required></label><label>Inspetor<select name="assignee" required></select></label><label>Buffer por lado (m)<input name="buffer" type="number" min="5" max="200" value="30" required></label><label>Início previsto<input type="date" name="planStart"></label><label>Capacidade diária de rede (km)<input type="number" name="planCapacity" min="0.1" max="250" step="0.001"></label></div><p id="routeDeadline" role="status"></p>
  <div id="routeMissingData" class="route-grid" hidden>
@@ -60,6 +62,11 @@
  </div><div id="routeKpiTable" class="route-kpi-scroll" aria-live="polite"></div>`;
  panel.after(kpis);
  const form=$('routePlanForm'),search=$('routeNetworkForm'),status=$('routePlannerStatus'),searchStatus=$('routeNetworkStatus');
+ const reinspectionField=$('routeReinspectionReason');
+ form.elements.reinspection.onchange=()=>{
+  reinspectionField.hidden=!form.elements.reinspection.checked;
+  form.elements.reinspectionReason.required=form.elements.reinspection.checked;
+ };
  let draft=[],candidates=[],filterKeys=[],previewComplete=false,extent=null,filterTimer,filterRequest=0,feedersList=new Set(),historyCapacity=false,draftId=null,filteredDraft=false,job=null,publishing=false,selecting=false,snapshot={routes:[],visits:[]},sgm=null,withdrawRoute=null,withdrawing=false;
  let teamByAccount=new Map(),publishedGroups=[],selectedPublished=new Set(),shownPublished=[];
  const blockMode=$('routeSelectByBlock'),blockChoices=$('routeBlockChoices'),blockStatus=$('routeBlockStatus');
@@ -344,6 +351,26 @@
   if(publishing||pendingBlocks.size)return;
   if(!draft.length&&!job){status.textContent='Selecione pelo menos um vão.';return;}
   if(!job){
+   const reinspect=form.elements.reinspection.checked,homologation=form.elements.homologation.checked;
+   const reinspectionReason=form.elements.reinspectionReason.value.trim();
+   if(reinspect&&(!reinspectionReason||homologation)){status.textContent='Informe o motivo e desmarque a homologação para despachar reinspeção.';return;}
+   if(reinspect&&!confirm('Autorizar a reinspeção de correção para os vãos selecionados neste despacho?'))return;
+   if(!reinspect&&!homologation){
+    publishing=true;$('routeAssign').disabled=true;
+    status.textContent='Conferindo vãos já vistoriados…';
+    try{
+     const checkedDraft=draft;
+     const {completed}=await api('/api/routes/inspection-check',{ids:checkedDraft.map(span=>span.id)});
+     if(draft!==checkedDraft){status.textContent='O recorte mudou. Confira os vãos e atribua novamente.';return;}
+     const done=new Set(completed);
+     if(done.size){
+      if(done.size===draft.length){status.textContent='O recorte já está vistoriado. Ajuste o filtro ou autorize a reinspeção de correção.';return;}
+      if(!confirm(done.size+' vão(s) já vistoriados. Publicar somente os vãos com saldo?')){status.textContent='Despacho cancelado. Você pode ajustar o recorte.';return;}
+      draft=draft.filter(span=>!done.has(span.id));draftId=null;paintDraft();
+     }
+    }catch(error){status.textContent=error.message;return;}
+    finally{publishing=false;$('routeAssign').disabled=false;}
+   }
    const keyGroups=M.keySections(draft,outlet);
    const known=new Set(keyGroups.flatMap(key=>key.segments.flatMap(segment=>segment.ids)));
    const plan=selectedPlan();
@@ -359,7 +386,9 @@
    if(gaps.length)notices.push('Há '+gaps.length+' intervalo(s) sem continuidade entre vãos. Use as ruas para se deslocar entre eles.');
    if(notices.length&&!confirm(notices.join(' ')+' Publicar?'))return;
    draftId??=crypto.randomUUID();
-   const fields=Object.fromEntries(new FormData(form));delete fields.planStart;delete fields.planCapacity;
+   const fields=Object.fromEntries(new FormData(form));
+   delete fields.planStart;delete fields.planCapacity;delete fields.reinspection;delete fields.reinspectionReason;
+   if(reinspect)Object.assign(fields,{reinspectionReason,reinspectionConfirmed:true});
    job={index:0,parts:parts.map((spans,i)=>{
     const suffix=' ('+(i+1)+'/'+parts.length+')';
     return {...fields,homologation:fields.homologation==='on',...(outlet?{outlet}:{}),plan,name:parts.length===1?fields.name:fields.name.slice(0,100-suffix.length)+suffix,
@@ -378,7 +407,7 @@
     if(job!==batch)return;
     batch.index++;checkpoint();
    }
-   resetBlocks();draft=[];outlet=null;$('routeOutletStatus').textContent='Saída ainda não vinculada';job=null;checkpoint();draftId=null;filteredDraft=false;form.reset();form.elements.planStart.value=today();historyCapacity=false;paintDraft();
+   resetBlocks();draft=[];outlet=null;$('routeOutletStatus').textContent='Saída ainda não vinculada';job=null;checkpoint();draftId=null;filteredDraft=false;form.reset();form.elements.reinspection.onchange();form.elements.planStart.value=today();historyCapacity=false;paintDraft();
    status.textContent='Rota disponível para o inspetor em Minhas rotas.';
    try{await refresh();}catch{status.textContent+=' Use Atualizar para recarregar a lista de rotas.';}
   }catch(error){
@@ -648,6 +677,15 @@
    }).catch(e=>{status.textContent=e.message;});
    return true;
   },
+  planOpportunity(spans){
+   if(job||publishing){status.textContent='Conclua a atribuição em andamento antes de usar outro recorte.';return;}
+   if(draft.length&&!confirm('Trocar os vãos do rascunho pelo saldo selecionado?'))return;
+   resetBlocks();draft=[];outlet=null;draftId=null;filteredDraft=false;
+   $('routeOutletStatus').textContent='Saída ainda não vinculada';
+   add(spans);
+   $('routePlan').open=true;panel.scrollIntoView({block:'start'});
+   status.textContent='Vãos pendentes carregados. Confira o recorte e selecione o inspetor.';
+  },
   feeders(values){
    for(const value of values)if(value)feedersList.add(value);
    $('routeFeederSuggestions').replaceChildren(...[...feedersList].sort().map(f=>new Option(f,f)));
@@ -662,6 +700,6 @@
    }catch{}
    load();
   },
-  stop(){lastRouteLoad=lastRosterLoad=0;selecting=false;clearTimeout(filterTimer);job=null;checkpoint();filteredDraft=false;draft=[];draftId=null;snapshot={routes:[],visits:[]};shownPublished=[];selectedPublished.clear();teamByAccount.clear();sgm=null;form.reset();form.elements.planStart.value=today();historyCapacity=false;blockMode.checked=false;resetBlocks();search.reset();clearNetwork();paintDraft();paint();$('routePick').setAttribute('aria-pressed','false');$('routePick').textContent='Selecionar vãos no mapa';}
+  stop(){lastRouteLoad=lastRosterLoad=0;selecting=false;clearTimeout(filterTimer);job=null;checkpoint();filteredDraft=false;draft=[];draftId=null;snapshot={routes:[],visits:[]};shownPublished=[];selectedPublished.clear();teamByAccount.clear();sgm=null;form.reset();form.elements.reinspection.onchange();form.elements.planStart.value=today();historyCapacity=false;blockMode.checked=false;resetBlocks();search.reset();clearNetwork();paintDraft();paint();$('routePick').setAttribute('aria-pressed','false');$('routePick').textContent='Selecionar vãos no mapa';}
  };
 })();

@@ -122,7 +122,8 @@ assert.equal(new URL(M.streetDirections(spans[4].line[1],spans[0].line[0],[spans
   json:(data,status=200)=>Response.json(data,{status}),adminDb:async()=>db,isAdministrator:r=>r.headers.get('X-Test-Role')==='admin',
    sharedBody:r=>r.json(),sharedError:(message,status=400)=>Object.assign(Error(message),{status}),centralMissingTable:error=>/no such table/.test(error.message),
    campoPasswordRateLimit:async()=>{},checkCampoPassword:async(password,row)=>password==='admin-pass'&&row?.password_hash==='hash',realtimePublish:async()=>{}});
- vm.runInContext(fs.readFileSync('docs/route-core.js','utf8')+'\n'+fs.readFileSync('backend/routes.js','utf8'),ctx);
+ vm.runInContext(['docs/route-core.js','docs/vera-progress-core.js','backend/vera-progress.js','backend/routes.js']
+  .map(file=>fs.readFileSync(file,'utf8')).join('\n'),ctx);
  const env={CAMPO_USER:{id:'operator'},LOGIN_GUARD:{get:async(_key,type)=>type==='json'?{parts:2,size:2}:new Uint8Array([31]).buffer}};
  const request=(path,body,admin=false,identity=env)=>ctx.routeAPI(new Request('https://example.test'+path,{method:body?'POST':'GET',headers:admin?{'X-Test-Role':'admin'}:{},body:body?JSON.stringify(body):null}),identity);
  const plan={start:'2026-11-20',metresPerDay:9000,source:'manual'};

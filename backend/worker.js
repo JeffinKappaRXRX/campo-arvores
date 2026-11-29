@@ -782,6 +782,240 @@ const CampoRoutes=(()=>{
 if(typeof module!=='undefined')module.exports=CampoRoutes;
 
 'use strict';
+const CampoVeraProgress=(()=>{
+ const FULL=10000;
+ const targets=[[2026,269000],[2027,368600],[2028,368600]];
+ const dayPattern=/^(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+ const upper=value=>String(value||'').trim().toUpperCase();
+ const key=(feeder,block)=>feeder+' / '+block;
+ function combineOrders(history,sgm){
+  const byId=new Map((history.orders||[]).map(order=>[order.id,order]));
+  for(const order of sgm.orders||[]){
+   const old=byId.get(order.id);
+   byId.set(order.id,old?{...order,inspector:order.inspector||old.inspector,team:order.team||old.team}:order);
+  }
+  return [...byId.values()];
+ }
+ function ledger(history={},sgm={},snapshot={}){
+  const meta=new Map(),events=[];
+  function add(row,source,canonical=true,start=0,end=FULL){
+   const [day,rawId,metres,feeder,block,section,zone,order]=row;
+   const id=String(rawId??'').trim();
+   if(!dayPattern.test(day)||!id||!(metres>0)||!Number.isInteger(start)||!Number.isInteger(end)||start<0||end>FULL||start>=end)return;
+   if(!meta.has(id)||canonical)meta.set(id,{metres,feeder:upper(feeder),block:upper(block),section:String(section||''),zone:upper(zone)});
+   events.push({day,id,source,start,end,order});
+  }
+  for(const row of history.coverage||[])add(row,'VERA');
+  for(const row of sgm.coverage||[])add(row,'SGM');
+  const routes=new Map((snapshot.routes||[]).filter(route=>!route.homologation&&!route.deletedAt&&
+   !['homologacao','gestao_homologacao'].includes(route.returned?.reasonCode)).map(route=>[route.id,new Map(route.spans.map(span=>[span.id,span]))]));
+  const routeSpans=new Map();
+  for(const spans of routes.values())for(const [id,span] of spans)routeSpans.set(id,span);
+  for(const visit of snapshot.visits||[]){
+   const spans=routes.get(visit.routeId);
+   if(!spans)continue;
+   for(const {spanId,start,end} of visit.ranges||[]){
+    const span=spans.get(spanId);
+    if(!span)continue;
+    add([visit.day,spanId,span.metres,span.feeder,span.block,span.section,span.zone],'ARBORA',false,start,end);
+    for(const peer of span.parallel||[]){
+     const related=routeSpans.get(peer.id)||meta.get(String(peer.id))||peer;
+     const a=peer.flip?FULL-end:start,b=peer.flip?FULL-start:end;
+     add([visit.day,peer.id,related.metres,related.feeder,related.block,related.section,related.zone],'ARBORA',false,a,b);
+    }
+   }
+  }
+  events.sort((a,b)=>a.day.localeCompare(b.day)||Number(b.source==='VERA')-Number(a.source==='VERA'));
+  const routesOnly=events.filter(event=>event.source==='ARBORA');
+  return {credited:credit(events,meta),routesOnly:credit(routesOnly,meta),events,trees:history.trees||[],orders:combineOrders(history,sgm)};
+ }
+ function credit(events,meta){
+  const ranges=new Map(),credited=[];
+  for(const event of events){
+   const scope=(event.day<'2026'?'historic':'plan')+'|'+event.id;
+   const old=ranges.get(scope)||[];
+   const merged=CampoRoutes.merge([...old,[event.start,event.end]]);
+   const sum=items=>items.reduce((n,[a,b])=>n+b-a,0);
+   const length=sum(merged)-sum(old);
+   if(length<=0)continue;
+   ranges.set(scope,merged);
+   const span=meta.get(event.id);
+   credited.push({...event,...span,metres:span.metres*length/FULL});
+  }
+  return credited;
+ }
+ function select(data,options){
+  const {period,field,feeder='',section='',zone=''}=options;
+  const year=period.slice(0,4),month=period.slice(0,7);
+  const matches=(f,s,z)=>(!feeder||f===feeder)&&(!section||(section==='12'?['1','2'].includes(s):s===section))&&(!zone||z===zone);
+  const bucket=day=>field==='day'?(day.startsWith(month)?day:''):(day.startsWith(year)?day.slice(0,7):'');
+  const rows=new Map();
+  const get=when=>{
+   if(!rows.has(when))rows.set(when,{when,metres:0,trees:0,spans:new Set(),keys:new Set(),sources:new Map()});
+   return rows.get(when);
+  };
+  const feeders=new Map();
+  for(const row of data.credited){
+   const when=bucket(row.day);
+   if(!when||!matches(row.feeder,row.section,row.zone))continue;
+   const entry=get(when);
+   entry.metres+=row.metres;
+   entry.spans.add(row.id);
+   if(row.block)entry.keys.add(key(row.feeder,row.block));
+   entry.sources.set(row.source,(entry.sources.get(row.source)||0)+row.metres);
+   const label=row.feeder||'Sem alimentador';
+   if(!feeders.has(label))feeders.set(label,{feeder:label,metres:0,routeMetres:0,spans:new Set(),keys:new Set()});
+   const item=feeders.get(label);
+   item.metres+=row.metres;item.spans.add(row.id);
+   if(row.block)item.keys.add(row.block);
+  }
+  let routeMetres=0,netRouteMetres=0;
+  for(const row of rows.values())netRouteMetres+=row.sources.get('ARBORA')||0;
+  for(const row of data.routesOnly){
+   if(!bucket(row.day)||!matches(row.feeder,row.section,row.zone))continue;
+   const label=row.feeder||'Sem alimentador';
+   if(!feeders.has(label))feeders.set(label,{feeder:label,metres:0,routeMetres:0,spans:new Set(),keys:new Set()});
+   feeders.get(label).routeMetres+=row.metres;
+   routeMetres+=row.metres;
+  }
+  for(const [day,f,s,z,count] of data.trees){
+   const when=bucket(day);
+   if(when&&matches(f,s,z))get(when).trees+=count;
+  }
+  let metres=0,trees=0;
+  const periods=[...rows.values()].sort((a,b)=>a.when.localeCompare(b.when)).map(row=>{
+   metres+=row.metres;trees+=row.trees;
+   return {...row,accumulated:metres,accumulatedTrees:trees};
+  });
+  const orders=data.orders.filter(order=>(!feeder||order.feeder===feeder)&&(order.status==='pendente'||bucket(order.day)));
+  return {periods,feeders:[...feeders.values()].sort((a,b)=>b.metres-a.metres),metres,routeMetres,netRouteMetres,trees,orders};
+ }
+ function annual(data,asOf){
+  let available=0,earlier=0,plan=0;
+  const byYear=new Map();
+  for(const row of data.credited){
+   if(row.day>asOf||!['1','2','3'].includes(row.section))continue;
+   const year=Number(row.day.slice(0,4));
+   if(year<2026)continue;
+   if(!byYear.has(year))byYear.set(year,{total:0,eligible2026:0});
+   const sum=byYear.get(year);
+   sum.total+=row.metres;
+   if(['1','2'].includes(row.section))sum.eligible2026+=row.metres;
+  }
+  return targets.map(([year,target])=>{
+   const sums=byYear.get(year)||{total:0,eligible2026:0};
+   const realised=year===2026?sums.eligible2026:sums.total;
+   const advance=Math.min(target,available);
+   const credited=Math.min(target,available+realised);
+   available+=sums.total-credited;
+   earlier+=sums.total;plan+=target;
+   return {year,target,realised,advance,pending:target-credited,carry:available,cumulativeMetres:earlier,cumulativeTarget:plan};
+  });
+ }
+ function parkCatalogue(catalogue){
+  const {ids,metres,groupIds,groups}=catalogue;
+  const totals=groups.map(([feeder,section,block='',zone='',municipality=''])=>({feeder,section,block,zone,municipality,total:0,spans:0}));
+  for(let i=0;i<ids.length;i++){
+   const group=totals[groupIds[i]];
+   group.total+=metres[i];
+   group.spans++;
+  }
+  return {ids,metres,groupIds,totals,territorial:catalogue.version===2};
+ }
+ function rangesAt(events,asOf){
+  const ranges=new Map();
+  for(const event of events){
+   if(event.day>asOf)break;
+   if(!ranges.has(event.id))ranges.set(event.id,[]);
+   ranges.get(event.id).push([event.start,event.end]);
+  }
+  for(const [id,visits] of ranges)ranges.set(id,CampoRoutes.merge(visits));
+  return ranges;
+ }
+ function parkCoverage(data,catalogue,asOf){
+  const {ids,metres,groupIds,totals}=catalogue;
+  const coverage=totals.map(group=>({...group,done:0,complete:0,partial:0}));
+  const ranges=rangesAt(data.events,asOf);
+  function spanIndex(id){
+   let low=0,high=ids.length;
+   while(low<high){
+    const mid=Math.floor((low+high)/2);
+    if(ids[mid]<id)low=mid+1;
+    else high=mid;
+   }
+   return ids[low]===id?low:-1;
+  }
+  for(const [id,visits] of ranges){
+   const index=spanIndex(id);
+   if(index===-1)continue;
+   const length=visits.reduce((sum,[start,end])=>sum+end-start,0);
+   const group=coverage[groupIds[index]];
+   group.done+=metres[index]*length/FULL;
+   if(length===FULL)group.complete++;
+   else group.partial++;
+  }
+  return coverage;
+ }
+ const scopes={
+  opportunity:group=>['1','2'].includes(group.section)||group.section==='3'&&group.zone==='URBANO',
+  urban:group=>group.zone==='URBANO',
+  rural:group=>group.zone==='RURAL',
+  all:()=>true
+ };
+ function opportunities(coverage,{scope='opportunity',feeder='',municipality='',block='',section='',query=''}={}){
+  const total={total:0,done:0,spans:0,complete:0},keys=new Map(),cities=new Map(),sections=new Map();
+  const groupIds=new Set(),eligible=scopes[scope]||scopes.opportunity,q=upper(query);
+  const aggregate=(map,id,base,group)=>{
+   if(!map.has(id))map.set(id,{...base,total:0,done:0,spans:0,complete:0});
+   add(map.get(id),group);
+  };
+  const add=(to,from)=>{for(const k of ['total','done','spans','complete'])to[k]+=from[k];};
+  const report=group=>({...group,pending:group.spans===group.complete?0:Math.max(0,group.total-group.done),progress:group.total?Math.min(1,group.done/group.total):null});
+  coverage.forEach((group,index)=>{
+   const {feeder:f,municipality:m,block:b,section:s,zone:z}=group;
+   if(!eligible(group)||feeder&&f!==feeder||municipality&&m!==municipality||block&&b!==block||
+    section&&(section==='12'?!['1','2'].includes(s):s!==section)||q&&![f,m,b].some(v=>v.includes(q)))return;
+   add(total,group);
+   aggregate(sections,s==='3'?['3',z].join(' '):s,{section:s,zone:s==='3'?z:''},group);
+   aggregate(cities,m,{municipality:m},group);
+   const id=JSON.stringify([f,b]);
+   if(!keys.has(id))keys.set(id,{id,municipalities:new Set(),feeder:f,block:b,total:0,done:0,spans:0,complete:0,groups:new Set()});
+   const item=keys.get(id);
+   if(m)item.municipalities.add(m);
+   add(item,group);item.groups.add(index);groupIds.add(index);
+  });
+  const sorted=map=>[...map.values()].map(report).sort((a,b)=>b.pending-a.pending);
+  return {total:report(total),sections:sorted(sections),municipalities:sorted(cities),keys:sorted(keys),groupIds};
+ }
+ function pendingSpans(catalogue,groups,ranges){
+  const pending=new Map();
+  catalogue.ids.forEach((id,i)=>{
+   if(!groups.has(catalogue.groupIds[i]))return;
+   const covered=ranges.get(id)||[];
+   if(!(covered.length===1&&covered[0][0]===0&&covered[0][1]===FULL))pending.set(id,covered);
+  });
+  return pending;
+ }
+ function parkReport(coverage,feeder=''){
+  const keys=['1','2','3',''];
+  const empty=section=>({section,total:0,done:0,spans:0,complete:0,partial:0});
+  const sections=new Map(keys.map(section=>[section,empty(section)])),total=empty('total');
+  for(const group of coverage){
+   if(feeder&&group.feeder!==feeder)continue;
+   const section=sections.get(group.section);
+   for(const metric of ['total','done','spans','complete','partial']){
+    section[metric]+=group[metric];
+    total[metric]+=group[metric];
+   }
+  }
+  return [...sections.values(),total].map(group=>({...group,done:Math.min(group.done,group.total),
+   pending:Math.max(0,group.total-group.done),progress:group.total?Math.min(1,group.done/group.total):null}));
+ }
+ return {ledger,select,annual,parkCatalogue,parkCoverage,parkReport,opportunities,pendingSpans,rangesAt,targets};
+})();
+if(typeof module!=='undefined')module.exports=CampoVeraProgress;
+
+'use strict';
 const CampoSpanQuality=(()=>{
  const threshold=60;
  const coordinate=(value,max)=>(typeof value==='number'||typeof value==='string'&&value.trim()!=='')&&Number.isFinite(Number(value))&&Math.abs(Number(value))<=max;
@@ -1002,6 +1236,29 @@ async function routeKeyRanges(db,route,check){
  if(check.segments.some(id=>!byId.has(id)))throw sharedError('A chave ou derivação não pertence a esta rota.',409);
  return check.segments.flatMap(id=>byId.get(id).ids.map(spanId=>({spanId,start:0,end:CampoRoutes.FULL})));
 }
+async function inspectionCoverage(env,db){
+ const [history,sgm,result]=await Promise.all([
+  env.LOGIN_GUARD?.get(VERA_PROGRESS_HISTORY,'json'),
+  env.LOGIN_GUARD?.get(VERA_PROGRESS_SGM,'json'),
+  db.prepare("SELECT r.id,r.data route,v.data visit,t.data returned FROM campo_route_visits v JOIN campo_routes r ON r.id=v.route_id LEFT JOIN campo_route_returns t ON t.scope_id=COALESCE(json_extract(r.data,'$.campaign.id'),r.id)").all()
+ ]);
+ const routes=new Map(),visits=[];
+ for(const row of result.results){
+  if(!routes.has(row.id))routes.set(row.id,{...JSON.parse(row.route),...(row.returned?{returned:JSON.parse(row.returned)}:{})});
+  visits.push(JSON.parse(row.visit));
+ }
+ const source=CampoVeraProgress.ledger(history||{},sgm||{},{routes:[...routes.values()],visits});
+ return CampoVeraProgress.rangesAt(source.events,CampoRoutes.day(Date.now()));
+}
+function inspectionRemainder(ranges,coverage){
+ const grouped=new Map();
+ for(const {spanId,start,end} of ranges){
+  if(!grouped.has(spanId))grouped.set(spanId,[]);
+  grouped.get(spanId).push([start,end]);
+ }
+ return [...grouped].flatMap(([spanId,items])=>CampoRoutes.merge(items).flatMap(([a,b])=>
+  CampoRoutes.remaining(coverage.get(spanId)).map(([c,d])=>({spanId,start:Math.max(a,c),end:Math.min(b,d)})).filter(range=>range.start<range.end)));
+}
 async function routeAPI(request,env){
  try{
   const admin=isAdministrator(request,env),actor=env.CAMPO_USER?.id,url=new URL(request.url),path=url.pathname;
@@ -1020,7 +1277,15 @@ async function routeAPI(request,env){
      const [a,b,c]=await Promise.all([routeQuery.all(),visitQuery.all(),returnQuery.all()]);
      const returns=c.results.map(row=>JSON.parse(row.data)),byScope=new Map(returns.map(item=>[item.scopeId,item]));
      let routes=visibleRoutes(a.results.map(row=>JSON.parse(row.data)).filter(route=>!route.deletedAt)).map(route=>{const returned=byScope.get(route.campaign?.id||route.id);return returned?{...route,returned}:route;});
-     if(!all)routes=routes.filter(route=>!route.returned);
+     if(!all){
+      routes=routes.filter(route=>!route.returned);
+      if(routes.some(route=>!route.reinspection&&!routeIsTest(route))){
+       const covered=await inspectionCoverage(env,db);
+       routes=routes.map(route=>route.reinspection||routeIsTest(route)?route:{...route,coveredBefore:
+        route.spans.flatMap(span=>(covered.get(span.id)||[]).map(([start,end])=>({spanId:span.id,start,end})))
+       });
+      }
+     }
      const ids=new Set(routes.map(route=>route.id));
     const visits=b.results.map(row=>({...JSON.parse(row.data),receivedAt:row.received_at})).filter(visit=>ids.has(visit.routeId));
      const deletedIds=all?[]:a.results.map(row=>JSON.parse(row.data)).filter(route=>route.deletedAt).map(route=>route.id);
@@ -1029,6 +1294,12 @@ async function routeAPI(request,env){
   }
   if(request.method!=='POST')throw sharedError('Use GET ou POST.',405);
   const input=await sharedBody(request,500000),now=new Date().toISOString();
+  if(path==='/api/routes/inspection-check'&&admin){
+   const ids=input?.ids;
+   if(!Array.isArray(ids)||!ids.length||ids.length>20000||!ids.every(CampoRoutes.identifier))throw sharedError('Selecione vãos válidos.');
+   const coverage=await inspectionCoverage(env,db);
+   return json({completed:[...new Set(ids)].filter(id=>!CampoRoutes.remaining(coverage.get(id)).length)});
+  }
   if(path==='/api/routes/saida'&&admin){
    const result=await routeUpdateOutlet(db,input);
    await realtimePublish(env,'route-assigned');
@@ -1065,13 +1336,25 @@ async function routeAPI(request,env){
    if(campaign&&(!CampoRoutes.identifier(campaign.id)||!Number.isInteger(campaign.index)||!Number.isInteger(campaign.total)||campaign.total<2||campaign.total>160||campaign.index<1||campaign.index>campaign.total||id!==campaign.id+'-'+campaign.index||!text(campaign.name)))throw sharedError('Identificação da rota fracionada inválida.');
    const operator=await db.prepare(`SELECT id,name FROM campo_users WHERE id=? AND blocked=0 AND NOT EXISTS (SELECT 1 FROM campo_user_lifecycle WHERE user_id=campo_users.id AND deleted_at IS NOT NULL)`).bind(assignee).first();
    if(!operator)throw sharedError('Selecione uma conta ativa.');
-   const route={id,assignee,operator:operator.name,name,locality,feeder,zone,section,...(sections.length>1?{sections}:{}),phase,spans,createdAt:now,...(input.homologation===true?{homologation:true}:{}),...(outlet?{outlet}:{}),...(plan?{plan}:{}),...(input.buffer!=null?{buffer}:{}),...(campaign?{campaign:{id:campaign.id,index:campaign.index,total:campaign.total,name:text(campaign.name)}}:{})};
+   const reason=text(input.reinspectionReason,480);
+   if((reason||input.reinspectionConfirmed===true)&&(!reason||input.reinspectionConfirmed!==true||input.homologation===true))throw sharedError('Confirme a reinspeção de correção e informe o motivo.');
+   const reinspection=reason?{reason,actor:actor||'administrador'}:null;
+   const route={id,assignee,operator:operator.name,name,locality,feeder,zone,section,...(sections.length>1?{sections}:{}),phase,spans,createdAt:now,...(input.homologation===true?{homologation:true}:{}),...(outlet?{outlet}:{}),...(plan?{plan}:{}),...(input.buffer!=null?{buffer}:{}),...(campaign?{campaign:{id:campaign.id,index:campaign.index,total:campaign.total,name:text(campaign.name)}}:{}),...(reinspection?{reinspection}:{})};
+   const known=await db.prepare('SELECT data FROM campo_routes WHERE id=?').bind(id).first();
+   if(known)return existingRoute(known,route);
+   if(!reinspection&&!route.homologation){
+    const coverage=await inspectionCoverage(env,db);
+    const complete=spans.filter(span=>!CampoRoutes.remaining(coverage.get(span.id)).length);
+    if(complete.length)throw sharedError(complete.length+' vão(s) já vistoriados. Retire-os do recorte ou autorize reinspeção de correção no despacho.',409);
+    const before=spans.flatMap(span=>(coverage.get(span.id)||[]).map(([start,end])=>({spanId:span.id,start,end})));
+    if(before.length)route.coveredBefore=before;
+   }
    if(campaign){
     const peer=await db.prepare('SELECT assignee,data FROM campo_routes WHERE id=?').bind(campaign.id+'-1').first();
-    if((peer&&(peer.assignee!==assignee||JSON.stringify(JSON.parse(peer.data).plan||null)!==JSON.stringify(plan)||JSON.stringify(JSON.parse(peer.data).outlet||null)!==JSON.stringify(outlet||null)||Boolean(JSON.parse(peer.data).homologation)!==Boolean(route.homologation)||JSON.parse(peer.data).deletedAt))||(!peer&&campaign.index!==1))throw sharedError('A primeira parte da rota precisa estar gravada para o mesmo inspetor.',409);
+    if((peer&&(peer.assignee!==assignee||JSON.stringify(JSON.parse(peer.data).plan||null)!==JSON.stringify(plan)||JSON.stringify(JSON.parse(peer.data).outlet||null)!==JSON.stringify(outlet||null)||Boolean(JSON.parse(peer.data).homologation)!==Boolean(route.homologation)||JSON.stringify(JSON.parse(peer.data).reinspection||null)!==JSON.stringify(reinspection)||JSON.parse(peer.data).deletedAt))||(!peer&&campaign.index!==1))throw sharedError('A primeira parte da rota precisa estar gravada para o mesmo inspetor e tipo de vistoria.',409);
    }
    const insert=await db.prepare('INSERT OR IGNORE INTO campo_routes(id,assignee,data,created_at) VALUES(?,?,?,?)').bind(id,assignee,JSON.stringify(route),now).run();
-   if(!insert.meta?.changes){const stored=JSON.parse((await db.prepare('SELECT data FROM campo_routes WHERE id=?').bind(id).first()).data);const {createdAt:_new,...wanted}=route,{createdAt:_old,...existing}=stored;if(JSON.stringify(wanted)!==JSON.stringify(existing))throw sharedError('Esta rota já foi publicada. Crie uma nova rota para alterar o plano.',409);return json({route:stored});}
+   if(!insert.meta?.changes)return existingRoute(await db.prepare('SELECT data FROM campo_routes WHERE id=?').bind(id).first(),route);
    await realtimePublish(env,'route-assigned');
    return json({route},201);
   }
@@ -1109,20 +1392,50 @@ async function routeAPI(request,env){
     throw sharedError('O identificador já pertence a outra vistoria.',409);
    }
     if(await db.prepare('SELECT id FROM campo_route_returns WHERE scope_id=?').bind(route.campaign?.id||route.id).first())throw sharedError('A rota já foi devolvida e não aceita novas conclusões.',409);
-   const ranges=input.keyCheck?await routeKeyRanges(db,route,input.keyCheck):input.ranges.map(x=>{
+   const requested=input.keyCheck?await routeKeyRanges(db,route,input.keyCheck):input.ranges.map(x=>{
     if(!x||!ids.has(x.spanId)||!Number.isInteger(x.start)||!Number.isInteger(x.end)||x.start<0||x.end>CampoRoutes.FULL||x.start>=x.end)throw sharedError('Vão ou faixa de vistoria inválida.');
     return {spanId:x.spanId,start:x.start,end:x.end};
    });
+   if(old){
+    const saved=JSON.parse(old.data);
+    if(saved.routeId===routeId&&saved.startedAt===new Date(start).toISOString()&&saved.endedAt===new Date(end).toISOString()&&
+     JSON.stringify(saved.requestedRanges||saved.ranges)===JSON.stringify(requested))return json({visit:{...saved,receivedAt:old.received_at}});
+    throw sharedError('O identificador já pertence a outra vistoria.',409);
+   }
+   const unrestricted=Boolean(route.reinspection)||routeIsTest(route);
+   const ranges=inspectionRemainder(requested,unrestricted?new Map():await inspectionCoverage(env,db));
+   if(requested.length&&!ranges.length)return json({error:'Esses trechos já estão vistoriados. A gestão pode despachar uma reinspeção de correção.',code:'inspection_already_complete'},409);
    const visit={id,routeId,actor,startedAt:new Date(start).toISOString(),endedAt:new Date(end).toISOString(),day:CampoRoutes.day(end),trackMetres:Math.round(Math.max(0,Math.min(1000000,Number(input.trackMetres)||0))),ranges,reason:CampoRoutes.text(input.reason,480),...(input.keyCheck?{keyCheck:input.keyCheck}:{})};
+   if(JSON.stringify(ranges)!==JSON.stringify(requested))visit.requestedRanges=requested;
    if(!ranges.length&&!visit.reason)throw sharedError('Informe por que a rota foi encerrada sem cobertura.');
-   const result=await db.prepare("INSERT OR IGNORE INTO campo_route_visits(id,route_id,actor,data,received_at) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM campo_routes WHERE id=? AND json_extract(data,'$.deletedAt') IS NULL) AND NOT EXISTS(SELECT 1 FROM campo_route_returns WHERE scope_id=?)").bind(id,routeId,actor,JSON.stringify(visit),now,routeId,route.campaign?.id||route.id).run();
+   const overlap=unrestricted?'':` AND NOT EXISTS (
+    SELECT 1 FROM json_each(?) incoming
+    JOIN campo_route_visits v
+    JOIN campo_routes r ON r.id=v.route_id
+    LEFT JOIN campo_route_returns t ON t.scope_id=COALESCE(json_extract(r.data,'$.campaign.id'),r.id)
+    JOIN json_each(v.data,'$.ranges') stored
+    WHERE COALESCE(json_extract(r.data,'$.homologation'),0)=0
+     AND json_extract(r.data,'$.deletedAt') IS NULL
+     AND COALESCE(json_extract(t.data,'$.reasonCode'),'') NOT IN ('homologacao','gestao_homologacao')
+     AND json_extract(incoming.value,'$.spanId')=json_extract(stored.value,'$.spanId')
+     AND json_extract(incoming.value,'$.start')<json_extract(stored.value,'$.end')
+     AND json_extract(incoming.value,'$.end')>json_extract(stored.value,'$.start')
+   )`;
+   const result=await db.prepare("INSERT OR IGNORE INTO campo_route_visits(id,route_id,actor,data,received_at) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM campo_routes WHERE id=? AND json_extract(data,'$.deletedAt') IS NULL) AND NOT EXISTS(SELECT 1 FROM campo_route_returns WHERE scope_id=?)"+overlap)
+    .bind(id,routeId,actor,JSON.stringify(visit),now,routeId,route.campaign?.id||route.id,...(unrestricted?[]:[JSON.stringify(ranges)])).run();
    const row=await db.prepare('SELECT data,received_at FROM campo_route_visits WHERE id=? AND actor=?').bind(id,actor).first();
-   if(row?.data!==JSON.stringify(visit))throw sharedError('A rota mudou antes de confirmar a vistoria ou o identificador já foi usado.',409);
+   if(row?.data!==JSON.stringify(visit))throw sharedError('A rota ou a cobertura mudou durante a confirmação. Atualize a inspeção antes de tentar novamente.',409);
    if(result.meta?.changes)await realtimePublish(env,'route-visit');
    return json({visit:{...visit,receivedAt:row.received_at}});
   }
   throw sharedError('Operação não permitida.',403);
  }catch(error){return json({error:error.status?error.message:'Rotas temporariamente indisponíveis.'},error.status||503);}
+}
+function existingRoute(row,route){
+ const stored=JSON.parse(row.data);
+ const {createdAt:_new,coveredBefore:_before,...wanted}=route,{createdAt:_old,coveredBefore:_covered,...existing}=stored;
+ if(JSON.stringify(wanted)!==JSON.stringify(existing))throw sharedError('Esta rota já foi publicada. Crie uma nova rota para alterar o plano.',409);
+ return json({route:stored});
 }
 
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}});
@@ -1252,7 +1565,7 @@ function isAdministrator(request,env){
 }
 const internalApp={async fetch(request,env){
  const url=new URL(request.url);
- if(['/api/routes','/api/routes/visit','/api/routes/return','/api/routes/homologacao','/api/routes/saida','/api/routes/reference','/api/routes/geometry'].includes(url.pathname))return routeAPI(request,env);
+ if(['/api/routes','/api/routes/visit','/api/routes/return','/api/routes/homologacao','/api/routes/saida','/api/routes/reference','/api/routes/geometry','/api/routes/inspection-check'].includes(url.pathname))return routeAPI(request,env);
  if(['/api/control/corrections','/api/corrections','/api/corrections/complete'].includes(url.pathname))return correctionAPI(request,env);
  if(url.pathname.startsWith('/api/control/'))return controlAPI(request,env);
  if(url.pathname==='/api/vera/progress')return veraProgressAPI(request,env);
@@ -2465,6 +2778,7 @@ const VERA_PROGRESS_HISTORY='arbora:vera-progress:history-v1';
 const VERA_PROGRESS_SGM='arbora:vera-progress:sgm-v1';
 const VERA_PROGRESS_PARK='arbora:vera-progress:park-v1';
 const VERA_PROGRESS_DEC='arbora:vera-progress:dec-v1';
+const VERA_PROGRESS_PRUNING='arbora:vera-progress:pruning-v1';
 const VERA_PROGRESS_LIMIT=8000000;
 const progressTxt=(value,size)=>typeof value==='string'&&value.length<=size;
 const progressDay=value=>progressTxt(value,10)&&/^20\d\d-\d\d-\d\d$/.test(value)&&
@@ -2473,12 +2787,29 @@ const progressFile=file=>progressTxt(file?.name,100)&&Boolean(file.name)&&
  progressTxt(file.modified,30)&&Number.isFinite(Date.parse(file.modified));
 function validVeraPark(value){
  const {ids,metres,groupIds,groups,file}=value||{};
- if(value?.version!==1||!progressFile(file)||!Array.isArray(groups)||!groups.length||groups.length>10000||
-  !groups.every(group=>Array.isArray(group)&&group.length===2&&progressTxt(group[0],100)&&['','1','2','3'].includes(group[1]))||
+ if(![1,2].includes(value?.version)||!progressFile(file)||!Array.isArray(groups)||!groups.length||groups.length>40000||
+  !groups.every(group=>Array.isArray(group)&&group.length===(value.version===2?5:2)&&progressTxt(group[0],100)&&['','1','2','3'].includes(group[1])&&
+   (value.version===1||progressTxt(group[2],100)&&['','URBANO','RURAL'].includes(group[3])&&progressTxt(group[4],100)))||
   !Array.isArray(ids)||!ids.length||ids.length>400000||!Array.isArray(metres)||!Array.isArray(groupIds)||
   ids.length!==metres.length||ids.length!==groupIds.length)return false;
  return ids.every((id,i)=>typeof id==='string'&&/^\d{1,20}$/.test(id)&&(!i||ids[i-1]<id)&&
   Number.isFinite(metres[i])&&metres[i]>0&&metres[i]<=50000&&Number.isInteger(groupIds[i])&&groupIds[i]>=0&&groupIds[i]<groups.length);
+}
+function validVeraPruning(value){
+ if(value?.version!==1||!progressFile(value.file)||!Array.isArray(value.rows)||value.rows.length>100000)return false;
+ const seen=new Set();
+ return value.rows.every(row=>{
+  if(!Array.isArray(row)||row.length!==11)return false;
+  const [point,feeder,block,section,zone,status,count,day,lat,lon,order]=row;
+  const key=point+'\n'+order;
+  if(!point||!order||seen.has(key)||![point,feeder,block,order].every(v=>progressTxt(v,100))||
+   !['','1','2','3'].includes(section)||!['','URBANO','RURAL'].includes(zone)||
+   !(status==='pendente'&&day===''||status==='executada'&&progressDay(day))||
+   !(count===null||Number.isSafeInteger(count)&&count>=0&&count<=100000)||
+   !(lat===null&&lon===null||Number.isFinite(lat)&&Number.isFinite(lon)&&lat>-12&&lat<-6&&lon>-75&&lon<-65))return false;
+  seen.add(key);
+  return true;
+ });
 }
 function validVeraOccurrences(value){
  return value?.version===1&&Array.isArray(value.files)&&value.files.length>0&&value.files.length<=100&&
@@ -2502,7 +2833,7 @@ function validVeraProgress(dataset,history){
 }
 async function veraProgressWrite(request,env,dataset){
  const raw=await sharedBody(request,VERA_PROGRESS_LIMIT);
- const valid=dataset===VERA_PROGRESS_PARK?validVeraPark(raw):dataset===VERA_PROGRESS_DEC?validVeraOccurrences(raw):
+ const valid=dataset===VERA_PROGRESS_PARK?validVeraPark(raw):dataset===VERA_PROGRESS_PRUNING?validVeraPruning(raw):dataset===VERA_PROGRESS_DEC?validVeraOccurrences(raw):
   validVeraProgress(raw,dataset===VERA_PROGRESS_HISTORY);
  if(!valid)throw sharedError('Formato inválido para o avanço VERA.');
  const store=env.LOGIN_GUARD,name=dataset;
@@ -2520,6 +2851,7 @@ async function veraProgressWrite(request,env,dataset){
  const updatedAt=new Date().toISOString();
  await store.put(name,text,{metadata:{updatedAt}});
  if(dataset===VERA_PROGRESS_PARK)return json({updatedAt,spans:raw.ids.length});
+ if(dataset===VERA_PROGRESS_PRUNING)return json({updatedAt,orders:raw.rows.length});
  if(dataset===VERA_PROGRESS_DEC)return json({updatedAt,days:raw.counts.length});
  return json({updatedAt,spans:raw.coverage.length,orders:raw.orders.length});
 }
@@ -2527,14 +2859,15 @@ async function veraProgressAPI(request,env){
  try{
   if(!isAdministrator(request,env))throw sharedError('Acompanhamento VERA restrito ao administrador.',403);
   const scope=new URL(request.url).searchParams.get('dataset');
-  if(scope&&scope!=='park')throw sharedError('Base desconhecida.');
-  if(request.method==='POST')return await veraProgressWrite(request,env,scope==='park'?VERA_PROGRESS_PARK:VERA_PROGRESS_HISTORY);
+  if(scope&&!['park','pruning'].includes(scope))throw sharedError('Base desconhecida.');
+  const dataset=scope==='park'?VERA_PROGRESS_PARK:scope==='pruning'?VERA_PROGRESS_PRUNING:VERA_PROGRESS_HISTORY;
+  if(request.method==='POST')return await veraProgressWrite(request,env,dataset);
   if(request.method!=='GET')throw sharedError('Use GET ou POST.',405);
   const store=env.LOGIN_GUARD;
-  if(scope==='park'){
-   const park=await store.getWithMetadata(VERA_PROGRESS_PARK,'text');
-   if(!park.value)throw sharedError('Cadastro de vãos ainda não disponível.',404);
-   return new Response(park.value,{headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store'}});
+  if(scope){
+   const result=await store.getWithMetadata(dataset,'text');
+   if(!result.value)throw sharedError(scope==='park'?'Cadastro de vãos ainda não disponível.':'Histórico MO PODA ainda não disponível.',404);
+   return new Response(result.value,{headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store'}});
   }
   const [history,sgm,dec,park]=await Promise.all([
    store.getWithMetadata(VERA_PROGRESS_HISTORY,'json'),store.getWithMetadata(VERA_PROGRESS_SGM,'json'),

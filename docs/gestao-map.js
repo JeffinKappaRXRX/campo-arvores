@@ -2,7 +2,7 @@
 (()=>{
  const $=id=>document.getElementById(id),escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  let map=null,background=null,trees=null,network=null,selection=null,locationPin=null,worker=null,config=null,ready=false,paused=false,importing=false,requestId=0,searchId=0,timer=null,lastData=null,treeSignature='',fitted=false,layerVisibility={},queryController=null,lastNetworkQuery='',lastTreeData=null,treeController=null,treeRequest=0,treeQuery='',visibleNetwork=[],routeLayer=null,routePreview=null,routePreviewFeatures=[],contextLayer=null,filterPair=null,attribute=null,restoring=false,centralWorker=null,centralLayer=null,centralSignature="",centralEpoch=0;
- let outletPicker=null,locationTreeLayer=null,auditLocation=null,routeDrawnFeatures=[],centralFeatures=[],treePositionPick=null;
+ let outletPicker=null,locationTreeLayer=null,auditLocation=null,routeDrawnFeatures=[],centralFeatures=[],treePositionPick=null,pendingLayer=null;
  let cycleActive=false,unifiedRequest=0;const unifiedPending=new Map(),centralPending=new Map(),readyWaiters=new Set();
  const status=text=>$('networkStatus').textContent=text;
  const api=(path,body,signal)=>window.CampoControl.api(path,body,signal);
@@ -144,6 +144,32 @@
   auditLocation?.remove();
   auditLocation=null;
  }
+ function inspectionPendencies(lines,points){
+  pendingLayer?.remove();pendingLayer=null;
+  if(!map||!allowed()||(!lines.length&&!points.length))return;
+  location.hash='mapa';fitted=true;
+  pendingLayer=L.featureGroup().addTo(map);
+  const layer=pendingLayer;
+  if(lines.length)L.polyline(lines.map(line=>line.map(([lon,lat])=>[lat,lon])),{
+   pane:'controlRoute',color:'#e33a4f',weight:5,opacity:.95
+  }).addTo(layer);
+  const locations=new Map();
+  for(const {lat,lon,label} of points){
+   const key=lat+':'+lon;
+   if(!locations.has(key))locations.set(key,{lat,lon,labels:new Set()});
+   locations.get(key).labels.add(label);
+  }
+  for(const point of locations.values())L.circleMarker([point.lat,point.lon],{
+   pane:'controlAudit',radius:6,color:'#303044',fillColor:'#ffb848',fillOpacity:1,weight:2
+  }).bindTooltip([...point.labels].map(escape).join('<br>'),{direction:'top'}).addTo(layer);
+  requestAnimationFrame(()=>{
+   if(pendingLayer!==layer)return;
+   map.invalidateSize({pan:false});
+   const bounds=layer.getBounds();
+   if(bounds.isValid())map.fitBounds(bounds,{padding:[35,45],maxZoom:19});
+   $('mapFrame').scrollIntoView({block:'center'});
+  });
+ }
  function locateAudit(points){
   if(!allowed()||!map||!points.length)return;
   location.hash='mapa';
@@ -281,7 +307,7 @@
   if(!on)syncTreeVisibility();
   lastNetworkQuery='';centralSignature='';setTimeout(()=>{map.invalidateSize();networkView();},0);
  }
- function stop(){finishTreePosition();clearAuditLocation();if(isFullscreen())void fullscreen(false);outletPicker=null;routeDrawnFeatures=[];routePreviewFeatures=[];if(map)map.getContainer().style.cursor='';window.CampoCycle?.stop();stopCentral();window.CampoRoutePlanner?.stop();window.CampoParque?.stop();treeController?.abort();treeRequest++;treeQuery='';lastTreeData=null;release();trees?.clearLayers();network?.clearLayers();drawContext(null);lastData=null;treeSignature='';if(selection){map?.removeLayer(selection);selection=null;}if(locationPin){map?.removeLayer(locationPin);locationPin=null;}queryController?.abort();}
+ function stop(){finishTreePosition();clearAuditLocation();pendingLayer?.remove();pendingLayer=null;if(isFullscreen())void fullscreen(false);outletPicker=null;routeDrawnFeatures=[];routePreviewFeatures=[];if(map)map.getContainer().style.cursor='';window.CampoCycle?.stop();stopCentral();window.CampoRoutePlanner?.stop();window.CampoParque?.stop();treeController?.abort();treeRequest++;treeQuery='';lastTreeData=null;release();trees?.clearLayers();network?.clearLayers();drawContext(null);lastData=null;treeSignature='';if(selection){map?.removeLayer(selection);selection=null;}if(locationPin){map?.removeLayer(locationPin);locationPin=null;}queryController?.abort();}
  function unifiedNetwork(bounds,zoom,feeders){
   if(!allowed()||!ready||!worker)return Promise.reject(Error('Rede local ainda não disponível. Use a opção de instalar ou atualizar a rede.'));
   const visibleLayers=Object.keys(layerVisibility).filter(k=>layerVisibility[k]&&(!$("networkScale").checked||window.CampoGestaoLayers.inScale(k,zoom)));
@@ -416,5 +442,5 @@
  function routeOverlay(spans,covered,focus,buffer=0,outlet=null){
   routeOverlayGroups([{spans,covered,buffer,outlet}],focus);
  }
- window.CampoControlMap={inspectionPole,resize:()=>map?.invalidateSize(),onAvailable(callback){if(map)callback(map);},canPlacePoint,pickTreePosition,cancelTreePosition:()=>finishTreePosition(),pickOutlet(callback){if(!map||callback&&treePositionPick)return false;outletPicker=callback;map.getContainer().style.cursor=callback?'crosshair':'';if(callback)$('mapFrame').scrollIntoView({block:'center'});return true;},routeCatalogue:()=>api('/api/routes/geometry?catalog=1'),routeBounds(){const b=map?.getBounds();return b?{west:b.getWest(),south:b.getSouth(),east:b.getEast(),north:b.getNorth()}:null;},routeNetwork,importRouteReference:file=>routeNetwork({file},'route-reference'),refreshNetwork:networkView,setRouteFilter,routeOverlay,routeOverlayGroups,unifiedNetwork,cycleMode,start,paint,refresh:focus=>refreshTrees(true,Boolean(focus)),appendParams,locate,locateInspection,locateAudit,stop,liveTotal:()=>lastTreeData?lastTreeData.available:null,repaintTrees:()=>{if(lastTreeData)paintTrees(lastTreeData.map);}};
+ window.CampoControlMap={inspectionPendencies,inspectionPole,resize:()=>map?.invalidateSize(),onAvailable(callback){if(map)callback(map);},canPlacePoint,pickTreePosition,cancelTreePosition:()=>finishTreePosition(),pickOutlet(callback){if(!map||callback&&treePositionPick)return false;outletPicker=callback;map.getContainer().style.cursor=callback?'crosshair':'';if(callback)$('mapFrame').scrollIntoView({block:'center'});return true;},routeCatalogue:()=>api('/api/routes/geometry?catalog=1'),routeBounds(){const b=map?.getBounds();return b?{west:b.getWest(),south:b.getSouth(),east:b.getEast(),north:b.getNorth()}:null;},routeNetwork,importRouteReference:file=>routeNetwork({file},'route-reference'),refreshNetwork:networkView,setRouteFilter,routeOverlay,routeOverlayGroups,unifiedNetwork,cycleMode,start,paint,refresh:focus=>refreshTrees(true,Boolean(focus)),appendParams,locate,locateInspection,locateAudit,stop,liveTotal:()=>lastTreeData?lastTreeData.available:null,repaintTrees:()=>{if(lastTreeData)paintTrees(lastTreeData.map);}};
 })();

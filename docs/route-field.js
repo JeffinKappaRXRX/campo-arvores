@@ -5,6 +5,8 @@
  const km=m=>(m/1000).toLocaleString('pt-BR',{minimumFractionDigits:3,maximumFractionDigits:3})+' km';
  const panel=$('fieldRoutes'),status=$('fieldRouteStatus');
  let owner=null,state=null,selected=null,busy=false,refreshing=false,map=null,layer=null,currentGPS=null,sampleWrite=false,loadEpoch=0,routeGeometry=null,coverageInput={},fieldOverlay=null,googleOverlay=null,roadLeg=0,lastRoadSignature="",scopeTiles=null,mapScope=null;
+ const reinspectionNote=document.createElement('p');reinspectionNote.hidden=true;
+ $('fieldRouteSelect').after(reinspectionNote);
  const returnButton=document.createElement('button');
  returnButton.type='button';returnButton.id='fieldRouteReturn';returnButton.className='secondary';returnButton.textContent='Devolver rota';
  $('fieldRouteStreet')?.append(returnButton);
@@ -348,7 +350,8 @@
   if(cached?.visits===state.visits&&cached?.outbox===state.outbox)return cached.coverage;
   const ids=new Set(groupOf(route).map(part=>part.id));
   const visits=[...state.visits,...state.outbox].filter(visit=>ids.has(visit.routeId));
-  const coverage=M.coverage(catalog.items.map(item=>item.span),visits);
+  const baseline=groupOf(route).flatMap(part=>part.coveredBefore||[]);
+  const coverage=M.coverage(catalog.items.map(item=>item.span),baseline.length?[{ranges:baseline},...visits]:visits);
   coverageCache.set(catalog,{visits:state.visits,outbox:state.outbox,coverage});
   return coverage;
  }
@@ -362,27 +365,36 @@
   refreshing=true;
   const actor=owner;
   try{
-   const removed=new Set();
+   const removed=new Set(),duplicates=new Map();
    for(const visit of state.outbox){
     try{await fieldRouteApi('/api/routes/visit',visit);}
-    catch(error){if(error.status!==410)throw error;removed.add(visit.id);}
+    catch(error){
+     if(error.code==='inspection_already_complete')duplicates.set(visit.id,visit);
+     else if(error.status===410)removed.add(visit.id);
+     else throw error;
+    }
     if(owner!==actor||identity()!==actor)return;
    }
    const remote=await fieldRouteApi('/api/routes?mine=1');
    if(owner!==actor||identity()!==actor)return;
    const receipts=new Set(remote.visits.map(v=>v.id)),active=state.session;
-   const next={...state,routes:remote.routes,visits:remote.visits,outbox:state.outbox.filter(v=>!receipts.has(v.id)&&!removed.has(v.id)),session:active&&!remote.deletedIds?.includes(active.routeId)?active:null};
+   const next={...state,routes:remote.routes,visits:remote.visits,
+    outbox:state.outbox.filter(v=>!receipts.has(v.id)&&!removed.has(v.id)&&!duplicates.has(v.id)),
+    session:active&&!remote.deletedIds?.includes(active.routeId)?active:null};
+   if(duplicates.size)next.alreadyCovered=[...(state.alreadyCovered||[]),...duplicates.values()];
    await save(next);state=next;
    const hadRoute=Boolean(route());
    if(!hadRoute)selected=state.session?.routeId||resumeRoute();
-   paint(!hadRoute);status.textContent=removed.size?'Rota de homologação removida pela gestão.':state.outbox.length?'Ainda há conclusões pendentes de confirmação.':'Rotas atualizadas. Conclusões recebidas pelo painel.';
+   paint(!hadRoute);status.textContent=duplicates.size?
+    duplicates.size+' tentativa(s) de conclusão já cobertas na base. Para revisitar, a gestão pode despachar uma reinspeção de correção.':
+    removed.size?'Rota de homologação removida pela gestão.':state.outbox.length?'Ainda há conclusões pendentes de confirmação.':'Rotas atualizadas. Conclusões recebidas pelo painel.';
   }catch(error){status.textContent=error.message+' Os dados locais continuam salvos.';}finally{refreshing=false;}
  }
  async function fieldRouteApi(url,body){
   const response=await fetch(url,{method:body?'POST':'GET',cache:'no-store',headers:body?{'Content-Type':'application/json'}:undefined,
    body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout?.(15000)});
   const data=await response.json().catch(()=>null);
-  if(!response.ok||!data)throw Object.assign(Error(data?.error||'Não foi possível falar com o painel.'),{status:response.status});
+  if(!response.ok||!data)throw Object.assign(Error(data?.error||'Não foi possível falar com o painel.'),{status:response.status,code:data?.code});
   return data;
  }
  function paintSpanDetails(r,prior=r?against(r):null,active=session()){
@@ -430,6 +442,8 @@
   $('fieldRouteSelect').replaceChildren(new Option('Selecione uma rota',''));
   for(const item of orderedRoutes(state?.routes||[]))$('fieldRouteSelect').add(new Option(item.name+' · '+item.feeder+(item.homologation?' · Homologação':''),item.id));
   $('fieldRouteSelect').value=r?.id||'';
+  reinspectionNote.hidden=!r?.reinspection;
+  reinspectionNote.textContent=r?.reinspection?'Reinspeção autorizada pela gestão. '+r.reinspection.reason:'';
   $('fieldRouteSelect').disabled=Boolean(state?.session);
   const prior=r?against(r):null;
   const catalog=routeCatalog(r),spans=catalog.items.map(item=>item.span);

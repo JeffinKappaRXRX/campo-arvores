@@ -107,4 +107,39 @@ addLive('campo-export-novo');
 assert.equal(await csv(),3681);
 assert.equal(await csv('&park.alimentador=TAN-01I2'),205);
 assert.equal((await park('&park.alimentador=TAN-01I2')).data.rows.length,205);
+const dataStore=new Map();
+env.LOGIN_GUARD={
+ async get(key,type){const saved=dataStore.get(key);return type==='json'&&saved?JSON.parse(saved.value):saved?.value??null;},
+ async getWithMetadata(key,type){const saved=dataStore.get(key);return {value:saved?(type==='json'?JSON.parse(saved.value):saved.value):null,metadata:saved?.metadata??null};},
+ async put(key,value,{metadata}={}){dataStore.set(key,{value,metadata});}
+};
+const file={name:'VERA teste.xlsx',modified:'2026-11-26T12:00:00Z'};
+const territorial={version:2,file,ids:['1'],metres:[800],groupIds:[0],groups:[['TAN-01I2','1','RBR111','URBANO','RIO BRANCO']]};
+assert.equal((await call('/api/vera/progress?dataset=park',territorial,auth)).status,200);
+const pruning={version:1,file,rows:[['226-1','TAN-01I2','RBR111','1','URBANO','pendente',8,'',-9.9,-67.8,'OS-1']]};
+assert.equal((await call('/api/vera/progress?dataset=pruning',pruning,auth)).status,200);
+assert.equal((await call('/api/vera/progress?dataset=pruning',undefined,inspector)).status,403);
+assert.deepEqual((await call('/api/vera/progress?dataset=pruning',undefined,auth)).data.rows,pruning.rows);
+assert.equal((await call('/api/vera/progress?dataset=pruning',{...pruning,rows:[...pruning.rows,...pruning.rows]},auth)).status,400);
+const assignee=(await call('/api/admin/users',undefined,auth)).data.users.find(user=>user.username==='inspetor').id;
+const routeSpan=id=>({id,metres:800,feeder:'TAN-01I2',locality:'RIO BRANCO',block:'RBR111',zone:'URBANO',section:'1',line:[[-67.8,-9.9],[-67.79,-9.89]]});
+const route={id:'regular-route',assignee,name:'Teste VERA',fromNetwork:true,spans:[routeSpan('1')]};
+const history={version:1,coverage:[['2025-10-18','1',800,'TAN-01I2','RBR111','1','URBANO','OS-1']],trees:[],orders:[]};
+assert.equal((await call('/api/vera/progress',history,auth)).status,200);
+assert.deepEqual((await call('/api/routes/inspection-check',{ids:['1','2']},auth)).data.completed,['1']);
+assert.equal((await call('/api/routes',route,auth)).status,409);
+assert.equal((await call('/api/routes',{...route,reinspectionReason:'Conferir trajeto'},auth)).status,400);
+const approved={...route,id:'reinspection-route',reinspectionReason:'Conferir trajeto',reinspectionConfirmed:true};
+assert.equal((await call('/api/routes',approved,inspector)).status,403);
+assert.equal((await call('/api/routes',approved,auth)).status,201);
+const normal={...route,spans:[routeSpan('2')]};
+assert.equal((await call('/api/routes',normal,auth)).status,201);
+const now=new Date().toISOString(),makeVisit=(id,routeId,spanId,start=0,end=10000)=>({id,routeId,startedAt:now,endedAt:now,ranges:[{spanId,start,end}]});
+const first=makeVisit('visit-first',normal.id,'2',0,5000);
+assert.equal((await call('/api/routes/visit',first,inspector)).status,200);
+const partial=makeVisit('visit-partial',normal.id,'2',2500,10000);
+assert.deepEqual((await call('/api/routes/visit',partial,inspector)).data.visit.ranges,[{spanId:'2',start:5000,end:10000}]);
+assert.equal((await call('/api/routes/visit',partial,inspector)).status,200,'retry of a clipped visit is idempotent');
+assert.equal((await call('/api/routes/visit',makeVisit('visit-duplicate',normal.id,'2'),inspector)).status,409);
+assert.equal((await call('/api/routes/visit',makeVisit('visit-reinspection',approved.id,'1'),inspector)).status,200);
 console.log('PASS VERA: leitura só de administrador, token só para envio, validação, publicação atômica por geração, miniaturas e nenhuma escrita em shared_trees. Banco em memória.');

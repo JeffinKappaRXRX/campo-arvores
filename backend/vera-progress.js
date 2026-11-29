@@ -2,6 +2,7 @@ const VERA_PROGRESS_HISTORY='arbora:vera-progress:history-v1';
 const VERA_PROGRESS_SGM='arbora:vera-progress:sgm-v1';
 const VERA_PROGRESS_PARK='arbora:vera-progress:park-v1';
 const VERA_PROGRESS_DEC='arbora:vera-progress:dec-v1';
+const VERA_PROGRESS_PRUNING='arbora:vera-progress:pruning-v1';
 const VERA_PROGRESS_LIMIT=8000000;
 const progressTxt=(value,size)=>typeof value==='string'&&value.length<=size;
 const progressDay=value=>progressTxt(value,10)&&/^20\d\d-\d\d-\d\d$/.test(value)&&
@@ -10,12 +11,29 @@ const progressFile=file=>progressTxt(file?.name,100)&&Boolean(file.name)&&
  progressTxt(file.modified,30)&&Number.isFinite(Date.parse(file.modified));
 function validVeraPark(value){
  const {ids,metres,groupIds,groups,file}=value||{};
- if(value?.version!==1||!progressFile(file)||!Array.isArray(groups)||!groups.length||groups.length>10000||
-  !groups.every(group=>Array.isArray(group)&&group.length===2&&progressTxt(group[0],100)&&['','1','2','3'].includes(group[1]))||
+ if(![1,2].includes(value?.version)||!progressFile(file)||!Array.isArray(groups)||!groups.length||groups.length>40000||
+  !groups.every(group=>Array.isArray(group)&&group.length===(value.version===2?5:2)&&progressTxt(group[0],100)&&['','1','2','3'].includes(group[1])&&
+   (value.version===1||progressTxt(group[2],100)&&['','URBANO','RURAL'].includes(group[3])&&progressTxt(group[4],100)))||
   !Array.isArray(ids)||!ids.length||ids.length>400000||!Array.isArray(metres)||!Array.isArray(groupIds)||
   ids.length!==metres.length||ids.length!==groupIds.length)return false;
  return ids.every((id,i)=>typeof id==='string'&&/^\d{1,20}$/.test(id)&&(!i||ids[i-1]<id)&&
   Number.isFinite(metres[i])&&metres[i]>0&&metres[i]<=50000&&Number.isInteger(groupIds[i])&&groupIds[i]>=0&&groupIds[i]<groups.length);
+}
+function validVeraPruning(value){
+ if(value?.version!==1||!progressFile(value.file)||!Array.isArray(value.rows)||value.rows.length>100000)return false;
+ const seen=new Set();
+ return value.rows.every(row=>{
+  if(!Array.isArray(row)||row.length!==11)return false;
+  const [point,feeder,block,section,zone,status,count,day,lat,lon,order]=row;
+  const key=point+'\n'+order;
+  if(!point||!order||seen.has(key)||![point,feeder,block,order].every(v=>progressTxt(v,100))||
+   !['','1','2','3'].includes(section)||!['','URBANO','RURAL'].includes(zone)||
+   !(status==='pendente'&&day===''||status==='executada'&&progressDay(day))||
+   !(count===null||Number.isSafeInteger(count)&&count>=0&&count<=100000)||
+   !(lat===null&&lon===null||Number.isFinite(lat)&&Number.isFinite(lon)&&lat>-12&&lat<-6&&lon>-75&&lon<-65))return false;
+  seen.add(key);
+  return true;
+ });
 }
 function validVeraOccurrences(value){
  return value?.version===1&&Array.isArray(value.files)&&value.files.length>0&&value.files.length<=100&&
@@ -39,7 +57,7 @@ function validVeraProgress(dataset,history){
 }
 async function veraProgressWrite(request,env,dataset){
  const raw=await sharedBody(request,VERA_PROGRESS_LIMIT);
- const valid=dataset===VERA_PROGRESS_PARK?validVeraPark(raw):dataset===VERA_PROGRESS_DEC?validVeraOccurrences(raw):
+ const valid=dataset===VERA_PROGRESS_PARK?validVeraPark(raw):dataset===VERA_PROGRESS_PRUNING?validVeraPruning(raw):dataset===VERA_PROGRESS_DEC?validVeraOccurrences(raw):
   validVeraProgress(raw,dataset===VERA_PROGRESS_HISTORY);
  if(!valid)throw sharedError('Formato inválido para o avanço VERA.');
  const store=env.LOGIN_GUARD,name=dataset;
@@ -57,6 +75,7 @@ async function veraProgressWrite(request,env,dataset){
  const updatedAt=new Date().toISOString();
  await store.put(name,text,{metadata:{updatedAt}});
  if(dataset===VERA_PROGRESS_PARK)return json({updatedAt,spans:raw.ids.length});
+ if(dataset===VERA_PROGRESS_PRUNING)return json({updatedAt,orders:raw.rows.length});
  if(dataset===VERA_PROGRESS_DEC)return json({updatedAt,days:raw.counts.length});
  return json({updatedAt,spans:raw.coverage.length,orders:raw.orders.length});
 }
@@ -64,14 +83,15 @@ async function veraProgressAPI(request,env){
  try{
   if(!isAdministrator(request,env))throw sharedError('Acompanhamento VERA restrito ao administrador.',403);
   const scope=new URL(request.url).searchParams.get('dataset');
-  if(scope&&scope!=='park')throw sharedError('Base desconhecida.');
-  if(request.method==='POST')return await veraProgressWrite(request,env,scope==='park'?VERA_PROGRESS_PARK:VERA_PROGRESS_HISTORY);
+  if(scope&&!['park','pruning'].includes(scope))throw sharedError('Base desconhecida.');
+  const dataset=scope==='park'?VERA_PROGRESS_PARK:scope==='pruning'?VERA_PROGRESS_PRUNING:VERA_PROGRESS_HISTORY;
+  if(request.method==='POST')return await veraProgressWrite(request,env,dataset);
   if(request.method!=='GET')throw sharedError('Use GET ou POST.',405);
   const store=env.LOGIN_GUARD;
-  if(scope==='park'){
-   const park=await store.getWithMetadata(VERA_PROGRESS_PARK,'text');
-   if(!park.value)throw sharedError('Cadastro de vãos ainda não disponível.',404);
-   return new Response(park.value,{headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store'}});
+  if(scope){
+   const result=await store.getWithMetadata(dataset,'text');
+   if(!result.value)throw sharedError(scope==='park'?'Cadastro de vãos ainda não disponível.':'Histórico MO PODA ainda não disponível.',404);
+   return new Response(result.value,{headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store'}});
   }
   const [history,sgm,dec,park]=await Promise.all([
    store.getWithMetadata(VERA_PROGRESS_HISTORY,'json'),store.getWithMetadata(VERA_PROGRESS_SGM,'json'),

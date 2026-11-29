@@ -61,8 +61,13 @@ function feature(data,row,withPeers=true){
   _route_feeder:data.feeders[feeder],_route_locality:data.localities[locality],_route_zone:zones[zone],_route_section:String(section),_route_block:data.blocks[block],
   _route_metres:metres/1000,_route_poles:[a,b].filter(Boolean).map(String),_route_parallel:parallel}};
 }
-function routeFilter(data,{feeders=[],blocks=[],sections=[],zone='',bounds,featureId,context=false,zoom=12}){
+function routeFilter(data,{feeders=[],blocks=[],sections=[],zone='',bounds,featureId,spanIds,context=false,zoom=12}){
  if(featureId){const index=data.ids.get(String(featureId).split(':').at(-1)),row=data.rows[index];return {features:row?[feature(data,row)]:[],total:row?1:0,missing:[]};}
+ if(Array.isArray(spanIds)){
+  const ids=[...new Set(spanIds)].slice(0,10000);
+  const features=ids.map(id=>data.rows[data.ids.get(String(id))]).filter(Boolean).map(row=>feature(data,row));
+  return {features,total:features.length,capped:spanIds.length>ids.length};
+ }
  const allowedFeeders=new Set(feeders),allowedBlocks=new Set(blocks),allowedSections=new Set(sections.map(Number));
  const intersection=bounds?[bounds.west*1e6,bounds.south*1e6,bounds.east*1e6,bounds.north*1e6]:null;
  const found=new Set(),matches=[];

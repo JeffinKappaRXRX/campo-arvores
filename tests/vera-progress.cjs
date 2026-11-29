@@ -60,4 +60,18 @@ assert.deepEqual(park.map(row=>[row.section,row.total,row.done,row.pending,row.c
 assert.equal(parkReport(parkCoverage(db,catalogue,'2026-05-09'),'AAL-01C9').at(-1).pending,400);
 assert.equal(parkReport(parkCoverage(db,catalogue,'2026-05-09'),'TAN-01C5').at(-1).progress,0);
 assert.equal(parkReport(parkCoverage(db,catalogue,'2025-12-31')).at(-1).done,800);
+const territory=parkCatalogue({version:2,ids:['1','2','3','4'],metres:[800,600,1200,400],groupIds:[0,1,2,3],groups:[
+ ['AAL-01C9','1','RBR111','RURAL','RIO BRANCO'],['AAL-01C9','2','RBR111','URBANO','RIO BRANCO'],
+ ['TAN-01C5','3','TRQ111','URBANO','TARAUACA'],['TAN-01C5','3','TRQ112','RURAL','TARAUACA']
+]});
+const territorialCoverage=parkCoverage(db,territory,'2026-05-06');
+const opportunity=require('../docs/vera-progress-core.js');
+const macro=opportunity.opportunities(territorialCoverage);
+assert.deepEqual([macro.total.total,macro.total.done,macro.total.pending],[2600,1100,1500]);
+assert.deepEqual(macro.keys.map(row=>[row.block,row.pending]),[['TRQ111',1200],['RBR111',300]]);
+assert.equal(macro.municipalities.length,2);
+const onlyRural=opportunity.opportunities(territorialCoverage,{scope:'rural'});
+assert.deepEqual([onlyRural.total.total,onlyRural.total.pending],[1200,400]);
+const ranges=opportunity.rangesAt(db.events,'2026-05-06');
+assert.deepEqual([...opportunity.pendingSpans(territory,macro.keys[1].groups,ranges)],[['2',[[0,5000]]]]);
 console.log('Histórico, deduplicação, SGM, metas e saldo do parque por trecho verificados.');

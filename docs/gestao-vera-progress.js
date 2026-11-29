@@ -24,6 +24,22 @@
   <h4>Avanço acumulado no parque por trecho</h4>
   <p data-progress="parkNote" class="small"></p>
   <div class="vera-progress-scroll" data-progress="park"></div>
+  <section aria-label="Meta de cobertura e oportunidades">
+   <h4>Meta de cobertura e oportunidades</h4>
+   <div class="vera-progress-filters">
+    <label>Escopo<select data-progress="opportunityScope"><option value="opportunity">T1 + T2 total e T3 urbano</option><option value="urban">Só urbano</option><option value="rural">Só rural</option><option value="all">Todos os trechos e zonas</option></select></label>
+    <label>Município<select data-progress="municipality"><option value="">Todos</option></select></label>
+    <label>Trecho<select data-progress="opportunitySection"><option value="">Todos do escopo</option><option value="12">T1 + T2</option><option value="1">T1</option><option value="2">T2</option><option value="3">T3</option></select></label>
+    <label>Buscar chave ou alimentador<input type="search" data-progress="opportunitySearch"></label>
+   </div>
+   <div class="vera-progress-scroll" data-progress="opportunitySummary"></div>
+   <details data-progress="pendingDetails"><summary data-progress="pendingTitle">Municípios e chaves pendentes</summary>
+    <div class="vera-progress-scroll" data-progress="pendingCities"></div>
+    <div class="vera-progress-scroll" data-progress="pendingKeys"></div>
+    <div class="vera-progress-actions"><button type="button" data-progress="previousKeyPage">Anterior</button><span data-progress="keyPage"></span><button type="button" data-progress="nextKeyPage">Próxima</button></div>
+   </details>
+   <p class="small" role="status" data-progress="pendingMapStatus"></p>
+  </section>
   <div class="vera-progress-totals" data-progress="totals"></div>
   <div class="vera-progress-scroll" data-progress="periods"></div>
   <p class="small" data-progress="routeNote"></p>
@@ -40,6 +56,16 @@
    <label>Situação<select data-progress="orderStatus"><option value="executada">Executadas no período</option><option value="pendente">Pendentes atuais</option></select></label>
    <div class="vera-progress-scroll" data-progress="orders"></div>
   </details>
+  <details id="moPodaHistorico" data-progress="pruningDetails"><summary>Histórico de manutenção · MO PODA por ponto</summary>
+   <div class="vera-progress-filters">
+    <label>Situação<select data-progress="pruningStatus"><option value="pendente">Pontos de poda pendentes</option><option value="executada">Execuções no período</option></select></label>
+    <label>Buscar poste, OS ou chave<input type="search" data-progress="pruningSearch"></label>
+   </div>
+   <button type="button" data-progress="pruningMap">Ver pontos no mapa</button>
+   <p class="small" role="status" data-progress="pruningNote"></p>
+   <div class="vera-progress-scroll" data-progress="pruningTable"></div>
+   <div class="vera-progress-actions"><button type="button" data-progress="previousPruningPage">Anterior</button><span data-progress="pruningPage"></span><button type="button" data-progress="nextPruningPage">Próxima</button></div>
+  </details>
   <div class="vera-progress-actions">
    <button type="button" data-progress="reload">Atualizar avanço</button>
    <details><summary>Enviar histórico VERA</summary>
@@ -48,10 +74,14 @@
    <details><summary>Enviar cadastro completo de vãos</summary>
     <label>Cadastro de vãos JSON<input type="file" data-progress="parkFile" accept=".json,application/json"></label>
    </details>
+   <details><summary>Enviar pontos MO PODA</summary>
+    <label>Extrato MO PODA JSON<input type="file" data-progress="pruningFile" accept=".json,application/json"></label>
+   </details>
   </div>`;
  const get=name=>root.querySelector('[data-progress="'+name+'"]');
  let history,sgm,historyUpdatedAt,sgmUpdatedAt,snapshot={},ledger=null,selection=null;
  let park=null,parkUpdatedAt=null,parkSource=null,parkAt='',covered=null,parkError='',dec=null,decUpdatedAt=null;
+ let pruning=null,pruningError='',pruningLoading=false,keyPage=0,pruningPage=0,ranges=null,mapRequest=0;
  let generation=0,lastLoad=0,pending=false,requestError='';
  const setupDate=localDay();
  get('month').value=setupDate.slice(0,7);
@@ -77,6 +107,7 @@
  function rebuild(){
   ledger=core.ledger(history||{},sgm||{},snapshot);
   covered=null;
+  ranges=null;
   const feeders=[...new Set([
    ...ledger.credited.map(row=>row.feeder),...ledger.trees.map(row=>row[1]),...ledger.orders.map(row=>row.feeder),
    ...(park?.totals.map(row=>row.feeder)||[])
@@ -120,7 +151,7 @@
   const [year,month]=period.split('-').map(Number);
   const end=field==='day'?period+'-'+new Date(Date.UTC(year,month,0)).getUTCDate():period+'-12-31';
   const asOf=end<today?end:today;
-  if(!covered||parkAt!==asOf){covered=core.parkCoverage(ledger,park,asOf);parkAt=asOf;}
+  if(!covered||parkAt!==asOf){covered=core.parkCoverage(ledger,park,asOf);parkAt=asOf;ranges=null;}
   const groups=core.parkReport(covered,feeder);
   info.textContent=(feeder||'EAC')+' · Todos os trechos · até '+dateBR(asOf)+
    ' · Cadastro de '+stamp(parkSource.modified)+(parkError?' · '+parkError:'');
@@ -130,6 +161,122 @@
    int(row.complete)+' / '+int(row.spans)+(row.partial?' · '+int(row.partial)+' parciais':'')
   ]),'');
  }
+ const percent=value=>value==null?'—':value.toLocaleString('pt-BR',{style:'percent',maximumFractionDigits:1});
+ const lineSummary=row=>[km(row.total),km(row.done),km(row.pending),percent(row.progress),int(row.spans-row.complete)];
+ function button(label,run){
+  const node=el('button',label);node.type='button';node.onclick=run;return node;
+ }
+ function pagination(n,size,index,prev,next,label){
+  const pages=Math.max(1,Math.ceil(n/size)),page=Math.min(index,pages-1);
+  get(prev).disabled=page===0;get(next).disabled=page===pages-1;
+  get(label).textContent=(page+1)+' de '+pages;
+  return page;
+ }
+ function renderOpportunity(feeder){
+  const target=get('opportunitySummary');
+  if(!park?.territorial||!covered){
+   target.replaceChildren(el('p','O detalhamento requer o cadastro de vãos com chave, zona e município.'));
+   return;
+  }
+  const select=get('municipality'),chosen=select.value;
+  const municipalities=[...new Set(covered.map(row=>row.municipality).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  select.replaceChildren(new Option('Todos',''),...municipalities.map(city=>new Option(city,city)));
+  select.value=municipalities.includes(chosen)?chosen:'';
+  const result=core.opportunities(covered,{scope:get('opportunityScope').value,feeder,municipality:select.value,
+   section:get('opportunitySection').value,query:get('opportunitySearch').value.trim()});
+  const cols=['Meta (km)','Vistoriado (km)','Falta (km)','Avanço','Vãos pendentes'];
+  table(target,['Escopo',...cols],[['Total do recorte',...lineSummary(result.total)],
+   ...result.sections.map(row=>[row.section?'T'+row.section+(row.zone?' '+row.zone.toLowerCase():''):'Sem trecho',...lineSummary(row)])],'');
+  const keys=result.keys.filter(row=>row.pending>0),cities=result.municipalities.filter(row=>row.pending>0);
+  get('pendingTitle').textContent='Municípios e chaves pendentes · '+int(cities.filter(row=>row.municipality).length)+' municípios · '+int(new Set(keys.filter(row=>row.block).map(row=>row.feeder+'\n'+row.block)).size)+' chaves';
+  if(!get('pendingDetails').open)return;
+  table(get('pendingCities'),['Município',...cols],cities.map(row=>[row.municipality?
+   button(row.municipality,()=>{select.value=row.municipality;keyPage=0;render();}):'Sem município',...lineSummary(row)]),'Nenhum município com saldo neste recorte.');
+  keyPage=pagination(keys.length,40,keyPage,'previousKeyPage','nextKeyPage','keyPage');
+  table(get('pendingKeys'),['Município','Alimentador','Chave',...cols,'Ações'],keys.slice(keyPage*40,(keyPage+1)*40).map(row=>{
+   const actions=el('div');
+   actions.append(button('Ver no mapa',()=>void showKey(row,false)),button('Planejar saldo',()=>void showKey(row,true)));
+   return [[...row.municipalities].sort().join(', ')||'—',row.feeder||'—',row.block||'Sem chave',...lineSummary(row),actions];
+  }),'Nenhuma chave com saldo neste recorte.');
+ }
+ async function showKey(row,dispatch){
+  const msg=get('pendingMapStatus'),token=++mapRequest;
+  if(!park||!row.feeder)return;
+  msg.textContent='Carregando vãos pendentes…';
+  try{
+   ranges??=core.rangesAt(ledger.events,parkAt);
+   const wanted=core.pendingSpans(park,row.groups,ranges);
+   const result=await window.CampoControlMap.routeNetwork({feeders:[row.feeder],blocks:row.block?[row.block]:[],spanIds:[...wanted.keys()]});
+   if(token!==mapRequest||!window.CampoControl.authorized())return;
+   const spans=[],seen=new Set();
+   for(const feature of result.features){
+    try{
+     const span=CampoRoutes.feature(feature);
+     if(wanted.has(span.id)&&!seen.has(span.id)){spans.push(span);seen.add(span.id);}
+    }catch{/* A geometria inválida segue no saldo, sem traçado. */}
+   }
+   if(!spans.length)throw Error('A rede instalada não retornou geometria para os vãos pendentes deste recorte.');
+   if(dispatch){
+    window.CampoRoutePlanner?.planOpportunity(spans);
+   }else{
+    const lines=CampoRoutes.mapLines(spans,wanted).pending;
+    await loadPruning();
+    if(token!==mapRequest||!window.CampoControl.authorized())return;
+    const points=pruningPoints('pendente','',row.feeder,row.block).filter(point=>point.lat!==null);
+    window.CampoControlMap.inspectionPendencies(lines,points);
+   }
+   const missing=wanted.size-spans.length;
+   msg.textContent=int(spans.length)+' vãos pendentes encontrados na rede.'+(missing?' '+int(missing)+' sem geometria neste recorte.':'');
+  }catch(e){if(token===mapRequest)msg.textContent=e.message;}
+ }
+ function pruningPoints(state,query='',feeder='',block=''){
+  const groups=new Map(),scope=get('opportunityScope').value,period=options().period,today=localDay(),q=query.trim().toUpperCase();
+  const municipality=get('municipality').value,sectionFilter=get('opportunitySection').value;
+  const cityBlocks=municipality?new Set(park?.totals.filter(row=>row.municipality===municipality&&row.block)
+   .map(row=>row.feeder+'\n'+row.block)):null;
+  for(const row of pruning?.rows||[]){
+   const [id,f,b,section,zone,status,quantity,day,lat,lon,order]=row;
+   if(status!==state||feeder&&f!==feeder||block&&b!==block||
+    cityBlocks&&!cityBlocks.has(f+'\n'+b)||sectionFilter&&(sectionFilter==='12'?!['1','2'].includes(section):sectionFilter!==section)||
+    status==='executada'&&(!day.startsWith(period)||day>today)||
+    scope==='urban'&&zone!=='URBANO'||scope==='rural'&&zone!=='RURAL'||
+    scope==='opportunity'&&!(['1','2'].includes(section)||section==='3'&&zone==='URBANO')||
+    q&&![id,b,f,order].some(v=>v.includes(q)))continue;
+   if(!groups.has(id))groups.set(id,{id,lat,lon,feeder:f,block:b,items:[],known:[]});
+   const point=groups.get(id);
+   if(point.lat===null&&lat!==null)Object.assign(point,{lat,lon});
+   point.items.push({quantity,day,order});
+   if(quantity!==null)point.known.push(quantity);
+  }
+  return [...groups.values()].map(point=>{
+   const value=point.known.length?(state==='pendente'?Math.max(...point.known):point.known.reduce((n,x)=>n+x,0)):null;
+   return {...point,value,label:point.id+' · '+(value===null?'Quantidade não informada':value+' árvore(s)')};
+  }).sort((a,b)=>(b.value??-1)-(a.value??-1)||a.id.localeCompare(b.id));
+ }
+ function renderPruning(){
+  if(!get('pruningDetails').open)return;
+  const status=get('pruningStatus').value,points=pruningPoints(status,get('pruningSearch').value,get('feeder').value);
+  get('pruningMap').disabled=!points.some(point=>point.lat!==null);
+  get('pruningNote').textContent=pruningLoading?'Carregando pontos MO PODA…':pruningError||
+   int(points.length)+' ponto(s) · '+int(points.filter(point=>point.lat===null).length)+' sem coordenadas · '+
+   (status==='pendente'?'Maior QTD PODA entre as OS pendentes no mesmo ponto.':'Soma da QTD PODA das OS executadas no período.');
+  pruningPage=pagination(points.length,30,pruningPage,'previousPruningPage','nextPruningPage','pruningPage');
+  table(get('pruningTable'),['Ponto / poste','Alimentador','Chave','Árvores','OS · QTD PODA'],points.slice(pruningPage*30,(pruningPage+1)*30).map(point=>{
+   const detail=el('details');detail.append(el('summary',int(point.items.length)+' OS'));
+   for(const row of point.items)detail.append(el('p',[row.order,row.day&&dateBR(row.day),row.quantity??'—'].filter(value=>value!=='').join(' · ')));
+   return [point.id,point.feeder||'—',point.block||'—',point.value??'—',detail];
+  }),'Nenhum ponto MO PODA no recorte.');
+ }
+ async function loadPruning(){
+  if(pruningLoading||pruning||!window.CampoControl?.authorized())return;
+  const current=generation;
+  pruningLoading=true;renderPruning();
+  try{
+   const result=await window.CampoControl.api('/api/vera/progress?dataset=pruning');
+   if(current===generation){pruning=result;pruningError='';}
+  }catch(e){if(current===generation)pruningError=e.message;}
+  finally{if(current===generation){pruningLoading=false;renderPruning();}}
+ }
  function render(){
   const filter=options(),{field,period}=filter;
   get('monthLabel').hidden=field!=='day';
@@ -137,6 +284,8 @@
   if(!ledger||!period)return;
   const today=localDay();
   renderPark(filter,today);
+  renderOpportunity(filter.feeder);
+  renderPruning();
   selection=core.select(ledger,filter);
   const {periods,metres,routeMetres,netRouteMetres,trees,orders}=selection;
   const totals=get('totals');
@@ -194,6 +343,7 @@
     }catch(error){if(current!==generation)return;parkError='Cadastro de vãos indisponível para atualização.';}
    }
    rebuild();
+   if(get('pruningDetails').open)void loadPruning();
   }catch(error){if(current===generation)requestError=error.message+(historyUpdatedAt?' · Mantido o histórico anterior.':'');}
   finally{if(current===generation){pending=false;get('reload').disabled=false;status();}}
  }
@@ -203,9 +353,24 @@
  get('details').addEventListener('toggle',renderSpans);
  get('orderDetails').addEventListener('toggle',renderOrders);
  get('orderStatus').addEventListener('change',renderOrders);
+ for(const name of ['opportunityScope','municipality','opportunitySection','opportunitySearch']){
+  get(name).addEventListener(name==='opportunitySearch'?'input':'change',()=>{keyPage=pruningPage=0;mapRequest++;render();});
+ }
+ get('pendingDetails').addEventListener('toggle',render);
+ get('previousKeyPage').onclick=()=>{keyPage--;render();};
+ get('nextKeyPage').onclick=()=>{keyPage++;render();};
+ get('pruningDetails').addEventListener('toggle',()=>{if(get('pruningDetails').open){renderPruning();void loadPruning();}});
+ for(const name of ['pruningStatus','pruningSearch'])get(name).addEventListener(name==='pruningStatus'?'change':'input',()=>{pruningPage=0;renderPruning();});
+ get('previousPruningPage').onclick=()=>{pruningPage--;renderPruning();};
+ get('nextPruningPage').onclick=()=>{pruningPage++;renderPruning();};
+ get('pruningMap').onclick=()=>{
+  const points=pruningPoints(get('pruningStatus').value,get('pruningSearch').value,get('feeder').value).filter(point=>point.lat!==null);
+  window.CampoControlMap.inspectionPendencies([],points);
+ };
  for(const [id,url,label] of [
   ['file','/api/vera/progress','o histórico VERA'],
-  ['parkFile','/api/vera/progress?dataset=park','o cadastro completo de vãos']
+  ['parkFile','/api/vera/progress?dataset=park','o cadastro completo de vãos'],
+  ['pruningFile','/api/vera/progress?dataset=pruning','os pontos de poda']
  ]){
   get(id).addEventListener('change',async event=>{
    const input=event.target,file=input.files[0];
@@ -216,6 +381,7 @@
     if(!confirm('Atualizar '+label+' no painel de gestão?'))return;
     input.disabled=true;
     await window.CampoControl.api(url,body);
+    if(id==='pruningFile'){pruning=null;await loadPruning();}
     await load(true);
    }catch(error){get('status').textContent=error.message;}
    finally{input.value='';input.disabled=false;}
@@ -225,9 +391,17 @@
   generation++;lastLoad=0;pending=false;requestError='';
   history=sgm=historyUpdatedAt=sgmUpdatedAt=null;snapshot={};ledger=selection=null;
   park=parkUpdatedAt=parkSource=covered=dec=decUpdatedAt=null;parkAt=parkError='';
-  for(const name of ['annual','annualNote','periods','routeNote','treeNote','feeders','spans','orders','totals','status','park','parkNote'])get(name).replaceChildren();
+  pruning=null;pruningError='';pruningLoading=false;keyPage=pruningPage=0;ranges=null;mapRequest++;
+  for(const name of ['annual','annualNote','periods','routeNote','treeNote','feeders','spans','orders','totals','status','park','parkNote','opportunitySummary','pendingCities','pendingKeys','pruningTable','pendingMapStatus','pruningNote'])get(name).replaceChildren();
   get('feeder').replaceChildren(new Option('Todos',''));
   get('reload').disabled=false;
  });
+ function openHistoryLink(){
+  if(location.hash!=='#moPodaHistorico')return;
+  get('pruningDetails').open=true;
+  requestAnimationFrame(()=>get('pruningDetails').scrollIntoView({block:'start'}));
+ }
+ window.addEventListener('hashchange',openHistoryLink);
+ openHistoryLink();
  window.CampoVeraDashboard={load,updateRoutes(state){snapshot=state;rebuild();void load();}};
 })();
