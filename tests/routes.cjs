@@ -8,6 +8,11 @@ const eq=(a,b)=>assert(Math.abs(a-b)<.00001,`${a} vs ${b}`);
 eq(M.coverage(spans,[{ranges}]).metres,74.11);
 eq(M.coverage(spans,[{ranges},{ranges:later}]).metres,178.78);
 assert.deepEqual(M.remaining([[0,3000],[6000,8000]]),[[3000,6000],[8000,10000]]);
+const routeMap=M.mapLines([spans[0]],new Map([['vao0',[[3000,6000]]]]),{
+ historical:new Map([['vao0',[[0,4000]]]]),awaiting:new Map([['vao0',[[5000,7000]]]]),marked:{vao0:[[6500,8000]]}
+});
+for(const [status,start,end] of [['historical',0,3000],['confirmed',3000,6000],['marked',6000,8000],['pending',8000,10000]])
+ assert.deepEqual(routeMap[status],[M.portion(spans[0],start,end)]);
 assert.equal(M.day('2026-11-18T03:00:00Z'),'2026-11-17');
 assert.equal(M.phase('Rural','T3'),4);
 const s=M.span({...spans[0],line:[...spans[0].line].reverse(),reverse:false});
@@ -81,7 +86,10 @@ assert.equal(new URL(M.streetDirections(spans[4].line[1],spans[0].line[0],[spans
  app.click('fieldRouteFinal');await wait(async()=>(await read()).outbox.length===1);
  assert.equal(remote.size,0);app.close();app=open();
  app.click('fieldRouteSync');await wait(()=>app.d.getElementById('fieldRouteQueue').textContent.startsWith('1'));
+ assert(app.options.some(o=>o.color===M.routeMapColors.marked));
+ assert(!app.options.some(o=>o.color===M.confirmedColor));
  online=true;app.w.dispatchEvent(new app.w.Event('online'));await wait(async()=>(await read()).outbox.length===0);
+ await wait(()=>app.options.some(o=>o.color===M.confirmedColor));
  const saved=await read();assert.equal(remote.size,1);eq(M.coverage(spans,saved.visits).metres,51.95);
  assert.deepEqual(M.remaining(M.coverage(spans,saved.visits).bySpan.get('vao1')),[[5000,10000]]);
  assert.match(app.d.getElementById('fieldRouteStatus').textContent,/recebidas/);

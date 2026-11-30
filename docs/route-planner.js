@@ -363,7 +363,7 @@
      const done=new Set(completed);
      if(done.size){
       if(done.size===draft.length){status.textContent='O recorte já está vistoriado. Ajuste o filtro ou autorize a reinspeção de correção.';return;}
-      if(!confirm(done.size+' vão(s) já vistoriados aparecerão em verde. O inspetor receberá o mapa inteiro e só terá saldo nos trechos pendentes. Publicar?')){status.textContent='Despacho cancelado. Você pode ajustar o recorte.';return;}
+      if(!confirm(done.size+' vão(s) cobertos pelo histórico aparecerão em cinza. O inspetor receberá o mapa inteiro e terá saldo nos trechos pendentes. Publicar?')){status.textContent='Despacho cancelado. Você pode ajustar o recorte.';return;}
      }
     }catch(error){status.textContent=error.message;return;}
     finally{publishing=false;$('routeAssign').disabled=false;}
@@ -496,17 +496,21 @@
  }
  function showPublished(groups,focus=true){
   if(focus)clearNetwork();
-  const colors=['#78b8ff','#c3a5ff','#ffae77','#f0d65c','#7ee5c0','#ff99b2'];
+  const colors=['#78b8ff','#c3a5ff','#ffae77','#f0d65c','#b3d1e5','#ff99b2'];
   const overlays=groups.map((parts,index)=>{
    const route=parts[0],spans=parts.flatMap(part=>part.spans),ids=new Set(parts.map(part=>part.id));
-   const cover=M.coverage(spans,snapshot.visits.filter(visit=>ids.has(visit.routeId)),undefined,parts.flatMap(part=>part.coveredBefore||[]));
-   return {spans,covered:cover.bySpan,buffer:M.bufferMetres(route.buffer),outlet:route.outlet,
+   const cover=M.coverage(spans,snapshot.visits.filter(visit=>ids.has(visit.routeId)));
+   const historical=M.coverage(spans,[],undefined,parts.flatMap(part=>part.coveredBefore||[]));
+   return {spans,covered:cover.bySpan,historical:historical.bySpan,buffer:M.bufferMetres(route.buffer),outlet:route.outlet,
     label:teamLabel(route.assignee,route.operator)+' · '+(route.campaign?.name||route.name),accent:colors[index%colors.length]};
   });
   shownPublished=groups.map(group=>group[0].id);
   if(window.CampoControlMap?.routeOverlayGroups)window.CampoControlMap.routeOverlayGroups(overlays,focus);
-  else if(overlays.length===1)window.CampoControlMap?.routeOverlay?.(overlays[0].spans,overlays[0].covered,focus,overlays[0].buffer);
-  $('routeHistoryStatus').textContent=groups.length?groups.length+' rota(s) no mapa. Verde indica vãos ou trechos já vistoriados, inclusive pelo histórico VERA/SGM. Vermelho indica o saldo da rota.':'';
+  else if(overlays.length===1){
+   const {spans,covered,buffer,outlet,historical}=overlays[0];
+   window.CampoControlMap?.routeOverlay?.(spans,covered,focus,buffer,outlet,historical);
+  }
+  $('routeHistoryStatus').textContent=groups.length?groups.length+' rota(s) no mapa. Verde indica vistoria confirmada nesta rota. Vermelho indica pendência. Cinza indica cobertura anterior.':'';
   paintRouteMapButtons();
  }
  $('routePublished').onchange=e=>{

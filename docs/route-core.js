@@ -51,14 +51,24 @@ const CampoRoutes=(()=>{
  const metres=spans=>spans.reduce((sum,span)=>sum+span.metres,0);
  const plannedRouteMetres=parts=>parts.reduce((sum,part)=>sum+(part.pendingAtDispatchMetres??metres(part.spans)),0);
  const pendingColor='#ee344a',confirmedColor='#168756',haloColor='#fff4f0';
- function mapLines(spans,coverage,marked={}){
-  const lines={pending:[],confirmed:[]};
+ const routeMapColors={pending:pendingColor,confirmed:confirmedColor,historical:'#68788b',marked:'#397bdb'};
+ function mapLines(spans,coverage,{historical,awaiting,marked={}}={}){
+  const lines={pending:[],confirmed:[],historical:[],marked:[]};
   for(const span of spans){
-   const ranges=merge([...(coverage?.get(span.id)||[]),...(Object.hasOwn(marked,span.id)?marked[span.id]:[])]);
-   for(const [state,items] of [['pending',remaining(ranges)],['confirmed',ranges]])
+   const confirmed=merge(coverage?.get(span.id)||[]);
+   const history=uncoveredRanges(historical?.get(span.id)||[],confirmed);
+   const saved=[...confirmed,...history];
+   const staged=uncoveredRanges([...(awaiting?.get(span.id)||[]),...(Object.hasOwn(marked,span.id)?marked[span.id]:[])],saved);
+   const pending=remaining([...saved,...staged]);
+   for(const [state,items] of Object.entries({pending,confirmed,historical:history,marked:staged}))
     for(const [a,b] of items)lines[state].push(portion(span,a,b));
   }
   return lines;
+ }
+ function uncoveredRanges(ranges,covered){
+  if(!ranges.length)return [];
+  const gaps=remaining(covered);
+  return merge(ranges).flatMap(([start,end])=>gaps.map(([a,b])=>[Math.max(a,start),Math.min(b,end)]).filter(([a,b])=>a<b));
  }
  function streetDirections(destination,origin,waypoints=[]){
   const coords=([lon,lat])=>lat.toFixed(6)+','+lon.toFixed(6);
@@ -511,6 +521,6 @@ const CampoRoutes=(()=>{
   return ({'URBANO:1':1,'URBANO:2':1,'URBANO:3':2,'RURAL:1':3,'RURAL:2':3,'RURAL:3':4})[key(zone)+':'+key(section).replace(/^T/,'').trim()]||0;
  }
  const day=at=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(at));
- return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,plannedRouteMetres,mapLines,dailyCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
+ return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,plannedRouteMetres,mapLines,dailyCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,routeMapColors,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
 })();
 if(typeof module!=='undefined')module.exports=CampoRoutes;

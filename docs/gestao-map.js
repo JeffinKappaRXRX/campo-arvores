@@ -502,19 +502,19 @@
   routeLayer=L.featureGroup().addTo(map);
   const M=CampoRoutes,style={pane:'controlRoute',interactive:false,bubblingMouseEvents:false};
   for(const group of groups){
-   const {spans,covered,buffer,label,accent}=group,lines=M.mapLines(spans,covered);
+   const {spans,covered,historical,buffer,label,accent}=group,lines=M.mapLines(spans,covered,{historical});
    if(buffer&&spans.length)L.polygon(M.bufferRings(spans,buffer).map(ring=>[ring.map(([lon,lat])=>[lat,lon])]),{...style,stroke:false,fillColor:accent||'#167da3',fillOpacity:.18,fillRule:'nonzero'}).addTo(routeLayer);
    if(spans.length)L.polyline(spans.map(span=>span.line.map(([x,y])=>[y,x])),{...style,color:accent||M.haloColor,weight:15,opacity:.8}).addTo(routeLayer);
-   for(const [kind,color] of [['pending',covered?M.pendingColor:'#7150cf'],['confirmed',M.confirmedColor]]){
+   for(const [kind,color] of Object.entries(M.routeMapColors)){
     const paths=lines[kind].map(line=>line.map(([x,y])=>[y,x]));
     if(!paths.length)continue;
-    const line=L.polyline(paths,{...style,color,weight:7,interactive:Boolean(label)}).addTo(routeLayer);
+    const line=L.polyline(paths,{...style,color:kind==='pending'&&!covered?'#7150cf':color,weight:7,interactive:Boolean(label)}).addTo(routeLayer);
     if(label)line.bindTooltip(escape(label));
     line.on('click',handleNetworkClick);
    }
    if(!spans.length)continue;
    const points=group.outlet?[['Saída da subestação',group.outlet]]:[['Início',M.first(spans[0])],['Fim',M.last(spans.at(-1))]];
-   for(const [name,p] of points)L.circleMarker([p[1],p[0]],{...style,interactive:Boolean(label),radius:6,color:accent||'#123a28',fillColor:'#fff',fillOpacity:1})
+   for(const [name,p] of points)L.circleMarker([p[1],p[0]],{...style,interactive:Boolean(label),radius:6,color:accent||'#314966',fillColor:'#fff',fillOpacity:1})
     .addTo(routeLayer).bindTooltip(escape(label?name+' · '+label:name),{permanent:!label}).on('click',handleNetworkClick);
   }
   if(focus&&routeLayer.getBounds().isValid()){
@@ -523,8 +523,8 @@
    $('controlMap').scrollIntoView({block:'center'});
   }
  }
- function routeOverlay(spans,covered,focus,buffer=0,outlet=null){
-  routeOverlayGroups([{spans,covered,buffer,outlet}],focus);
+ function routeOverlay(spans,covered,focus,buffer=0,outlet=null,historical){
+  routeOverlayGroups([{spans,covered,buffer,outlet,historical}],focus);
  }
  window.CampoControlMap={inspectionPendencies,inspectionPole,resize:()=>map?.invalidateSize(),onAvailable(callback){if(map)callback(map);},canPlacePoint,pickTreePosition,cancelTreePosition:()=>finishTreePosition(),pickOutlet(callback){if(!map||callback&&treePositionPick)return false;outletPicker=callback;map.getContainer().style.cursor=callback?'crosshair':'';if(callback)$('mapFrame').scrollIntoView({block:'center'});return true;},routeCatalogue:()=>api('/api/routes/geometry?catalog=1'),routeBounds(){const b=map?.getBounds();return b?{west:b.getWest(),south:b.getSouth(),east:b.getEast(),north:b.getNorth()}:null;},routeNetwork,importRouteReference:file=>routeNetwork({file},'route-reference'),refreshNetwork:networkView,setRouteFilter,routeOverlay,routeOverlayGroups,unifiedNetwork,cycleMode,start,paint,refresh:focus=>refreshTrees(true,Boolean(focus)),appendParams,locate,locateInspection,locateAudit,stop,liveTotal:()=>lastTreeData?lastTreeData.available:null,repaintTrees:()=>{if(lastTreeData)paintTrees(lastTreeData.map);}};
 })();
