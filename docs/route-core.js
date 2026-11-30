@@ -49,6 +49,7 @@ const CampoRoutes=(()=>{
    locality:p.routelocality??p.localidade??p.cidade,block:p.routeblock??p.namebloco??p.bloco??p.chave,zone:['URBANO','RURAL'].includes(zone)?zone:'',section:sections([p.routesection??p.tipotrecho??p.trecho])[0]});
  }
  const metres=spans=>spans.reduce((sum,span)=>sum+span.metres,0);
+ const plannedRouteMetres=parts=>parts.reduce((sum,part)=>sum+(part.pendingAtDispatchMetres??metres(part.spans)),0);
  const pendingColor='#ee344a',confirmedColor='#168756',haloColor='#fff4f0';
  function mapLines(spans,coverage,marked={}){
   const lines={pending:[],confirmed:[]};
@@ -423,9 +424,11 @@ const CampoRoutes=(()=>{
   if(cursor<FULL)out.push([cursor,FULL]);
   return out;
  }
- function coverage(spans,visits,filter=()=>true){
+ function coverage(spans,visits,filter=()=>true,baseline=[]){
   const byId=new Map(spans.map(s=>[s.id,s])),bySpan=new Map(),shared=new Map();
   const append=(map,id,range)=>{if(!map.has(id))map.set(id,[]);map.get(id).push(range);};
+  // The consolidated baseline already belongs to specific vãos; it must not be copied to parallel circuits again.
+  for(const {spanId,start,end} of baseline)if(byId.has(spanId))append(bySpan,spanId,[start,end]);
   for(const visit of visits.filter(filter))for(const {spanId,start,end} of visit.ranges){
    const base=byId.get(spanId);if(!base)continue;
    append(bySpan,spanId,[start,end]);
@@ -508,6 +511,6 @@ const CampoRoutes=(()=>{
   return ({'URBANO:1':1,'URBANO:2':1,'URBANO:3':2,'RURAL:1':3,'RURAL:2':3,'RURAL:3':4})[key(zone)+':'+key(section).replace(/^T/,'').trim()]||0;
  }
  const day=at=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(at));
- return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,mapLines,dailyCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
+ return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,plannedRouteMetres,mapLines,dailyCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
 })();
 if(typeof module!=='undefined')module.exports=CampoRoutes;

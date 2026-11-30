@@ -83,10 +83,10 @@ const read=file=>fs.readFileSync(file,'utf8');
  assert.equal(inspect({pole:'unknown'}),null);
  const dom=new JSDOM('<main><div id="managementMapWorkspace"><article id="mapa"><button id="mapRoutesShortcut">Rotas</button><div id="mapFrame"><div id="controlMap"></div></div></article><section id="gestaoFotos" hidden></section></div></main>',{runScripts:'outside-only',url:'https://campo.test'});
  const w=dom.window,d=w.document,$=id=>d.getElementById(id);
- let onMap,submitted,overlays,draftMap,response=network,failPart=false,wholeBlockRequest,outletAttempts=[];
+ let onMap,submitted,overlays,draftMap,response=network,failPart=false,wholeBlockRequest,outletAttempts=[],alreadyCovered=[];
  const attempts=[];
  w.CampoControl={authorized:()=>true,api:async(path,body)=>{
-  if(path==='/api/routes/inspection-check')return {completed:[]};
+  if(path==='/api/routes/inspection-check')return {completed:alreadyCovered};
   if(body){submitted=JSON.parse(JSON.stringify(body));attempts.push(submitted);if(failPart&&body.name.endsWith("(2/2)"))throw Error("Rede indisponível");return {};}
   return path.endsWith('users')?{users:[{id:'inspetor',name:'Inspetor',passwordConfigured:true}]}:{routes:[],visits:[]};
  }};
@@ -128,9 +128,12 @@ const read=file=>fs.readFileSync(file,'utf8');
  assert.equal(filter.elements.zone.value,'URBANO');
  form.elements.name.value='Vistoria T1 + T2';form.elements.assignee.value='inspetor';form.elements.planCapacity.value='9';
  assert(form.checkValidity(),'os vãos sem localidade não exigem preenchimento extra');
+ alreadyCovered=['1'];
  $('routeOutlet').click();
  await form.onsubmit(new w.Event('submit'));
  assert.equal(submitted.fromNetwork,true);
+ assert.equal(submitted.keepCovered,true);
+ alreadyCovered=[];
  assert.deepEqual(outletAttempts,[false,true]);
  assert.deepEqual(submitted.outlet,network.features[0].geometry.coordinates[0]);
  assert.deepEqual(submitted.spans.map(s=>s.section),['1','2']);
@@ -202,7 +205,7 @@ const read=file=>fs.readFileSync(file,'utf8');
  assert.equal(submitted.outlet,undefined);
  mode.click();
  wholeBlockRequest=null;
- const managementRoute={id:'managed-route',assignee:'inspetor',operator:'Inspetor',name:'Rota da gestão',locality:'Rio Branco',feeder:'TAN-01I9',zone:'URBANO',section:'1',phase:1,spans:[M.feature(network.features[0])]};
+ const managementRoute={id:'managed-route',assignee:'inspetor',operator:'Inspetor',name:'Rota da gestão',locality:'Rio Branco',feeder:'TAN-01I9',zone:'URBANO',section:'1',phase:1,coveredBefore:[{spanId:'1',start:0,end:10000}],spans:[M.feature(network.features[0])]};
  let withdrawnPayload=null,withdrawn=false;
  w.CampoControl.api=async(path,body)=>{
   if(path==='/api/routes/return'){withdrawnPayload=JSON.parse(JSON.stringify(body));withdrawn=true;return {returned:{...body,reason:'Reatribuição pela gestão'}};}
@@ -216,6 +219,7 @@ const read=file=>fs.readFileSync(file,'utf8');
  assert.equal($('routeOperator').options[1].textContent,'BV-MT01 · Inspetor');
  $('routeShowAll').click();
  assert.equal(overlays.length,2);
+ assert.equal(JSON.stringify(overlays[0].covered.get('1')),'[[0,10000]]');
  assert(overlays.every(overlay=>overlay.label.startsWith('BV-MT01 · Inspetor')));
  $('routeClearPublished').click();
  assert.equal(overlays.length,0);

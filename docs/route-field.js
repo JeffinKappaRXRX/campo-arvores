@@ -351,7 +351,7 @@
   const ids=new Set(groupOf(route).map(part=>part.id));
   const visits=[...state.visits,...state.outbox].filter(visit=>ids.has(visit.routeId));
   const baseline=groupOf(route).flatMap(part=>part.coveredBefore||[]);
-  const coverage=M.coverage(catalog.items.map(item=>item.span),baseline.length?[{ranges:baseline},...visits]:visits);
+  const coverage=M.coverage(catalog.items.map(item=>item.span),visits,undefined,baseline);
   coverageCache.set(catalog,{visits:state.visits,outbox:state.outbox,coverage});
   return coverage;
  }
@@ -501,7 +501,7 @@
   refreshFieldOverlay();paintRouteTools();
   $('fieldRouteSummary').textContent=r?(r.campaign?.name||r.name)+' · '+km(total)+' planejados · '+km(covered.metres)+' confirmados'+(marked?' · '+km(marked)+' marcados nesta saída':'')+' · '+km(Math.max(0,total-covered.metres-marked))+' pendentes na rota'+(group.length>1?' · parte '+(group.indexOf(r)+1)+'/'+group.length:''):'Baixe suas rotas com internet antes de sair.';
   if(r?.plan){
-   const targets=M.schedule(r.plan,total),current=M.day(Date.now()),target=targets.find(item=>item.day===current);
+   const targets=M.schedule(r.plan,M.plannedRouteMetres(group)),current=M.day(Date.now()),target=targets.find(item=>item.day===current);
    if(target)$('fieldRouteSummary').textContent+=' · meta de hoje '+km(target.metres);
    if(targets.length)$('fieldRouteSummary').textContent+=' · concluir até '+targets.at(-1).day.split('-').reverse().join('/');
   }
@@ -518,10 +518,11 @@
  function drawLeaflet(target,geometry,pane){
   const group=L.featureGroup().addTo(target),style={pane,interactive:false};
   if(geometry.buffer.length&&typeof L.polygon==='function')L.polygon(geometry.buffer.map(ring=>[ring.map(([lon,lat])=>[lat,lon])]),{...style,stroke:false,fillColor:'#167da3',fillOpacity:.23,fillRule:'nonzero'}).addTo(group);
+  const outline=[...geometry.pending,...geometry.confirmed].map(line=>line.map(([lon,lat])=>[lat,lon]));
+  if(outline.length)L.polyline(outline,{...style,color:M.haloColor,weight:14,opacity:.82}).addTo(group);
   for(const [key,color] of [['pending',M.pendingColor],['confirmed',M.confirmedColor]]){
    if(!geometry[key].length)continue;
    const lines=geometry[key].map(line=>line.map(([lon,lat])=>[lat,lon]));
-   L.polyline(lines,{...style,color:M.haloColor,weight:14,opacity:.82}).addTo(group);
    L.polyline(lines,{...style,color,weight:7,opacity:1}).addTo(group);
   }
   return group;

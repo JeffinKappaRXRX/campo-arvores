@@ -504,10 +504,10 @@
   for(const group of groups){
    const {spans,covered,buffer,label,accent}=group,lines=M.mapLines(spans,covered);
    if(buffer&&spans.length)L.polygon(M.bufferRings(spans,buffer).map(ring=>[ring.map(([lon,lat])=>[lat,lon])]),{...style,stroke:false,fillColor:accent||'#167da3',fillOpacity:.18,fillRule:'nonzero'}).addTo(routeLayer);
+   if(spans.length)L.polyline(spans.map(span=>span.line.map(([x,y])=>[y,x])),{...style,color:accent||M.haloColor,weight:15,opacity:.8}).addTo(routeLayer);
    for(const [kind,color] of [['pending',covered?M.pendingColor:'#7150cf'],['confirmed',M.confirmedColor]]){
     const paths=lines[kind].map(line=>line.map(([x,y])=>[y,x]));
     if(!paths.length)continue;
-    L.polyline(paths,{...style,color:accent||M.haloColor,weight:15,opacity:.8}).addTo(routeLayer);
     const line=L.polyline(paths,{...style,color,weight:7,interactive:Boolean(label)}).addTo(routeLayer);
     if(label)line.bindTooltip(escape(label));
     line.on('click',handleNetworkClick);

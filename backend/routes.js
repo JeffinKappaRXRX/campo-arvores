@@ -131,14 +131,12 @@ async function routeAPI(request,env){
      const [a,b,c]=await Promise.all([routeQuery.all(),visitQuery.all(),returnQuery.all()]);
      const returns=c.results.map(row=>JSON.parse(row.data)),byScope=new Map(returns.map(item=>[item.scopeId,item]));
      let routes=visibleRoutes(a.results.map(row=>JSON.parse(row.data)).filter(route=>!route.deletedAt)).map(route=>{const returned=byScope.get(route.campaign?.id||route.id);return returned?{...route,returned}:route;});
-     if(!all){
-      routes=routes.filter(route=>!route.returned);
-      if(routes.some(route=>!route.reinspection&&!routeIsTest(route))){
-       const covered=await inspectionCoverage(env,db);
-       routes=routes.map(route=>route.reinspection||routeIsTest(route)?route:{...route,coveredBefore:
-        route.spans.flatMap(span=>(covered.get(span.id)||[]).map(([start,end])=>({spanId:span.id,start,end})))
-       });
-      }
+     if(!all)routes=routes.filter(route=>!route.returned);
+     if((!all||url.searchParams.get('coverage')==='1')&&routes.some(route=>!route.reinspection&&!routeIsTest(route))){
+      const covered=await inspectionCoverage(env,db);
+      routes=routes.map(route=>route.reinspection||routeIsTest(route)?route:{...route,coveredBefore:
+       route.spans.flatMap(span=>(covered.get(span.id)||[]).map(([start,end])=>({spanId:span.id,start,end})))
+      });
      }
      const ids=new Set(routes.map(route=>route.id));
     const visits=b.results.map(row=>({...JSON.parse(row.data),receivedAt:row.received_at})).filter(visit=>ids.has(visit.routeId));
@@ -199,9 +197,12 @@ async function routeAPI(request,env){
    if(!reinspection&&!route.homologation){
     const coverage=await inspectionCoverage(env,db);
     const complete=spans.filter(span=>!CampoRoutes.remaining(coverage.get(span.id)).length);
-    if(complete.length)throw sharedError(complete.length+' vão(s) já vistoriados. Retire-os do recorte ou autorize reinspeção de correção no despacho.',409);
+    const keepCovered=input.keepCovered===true;
+    if(complete.length&&(!keepCovered||complete.length===spans.length&&!campaign))
+     throw sharedError('O recorte contém vãos já vistoriados. Atualize o despacho ou autorize reinspeção de correção.',409);
     const before=spans.flatMap(span=>(coverage.get(span.id)||[]).map(([start,end])=>({spanId:span.id,start,end})));
     if(before.length)route.coveredBefore=before;
+    if(keepCovered)route.pendingAtDispatchMetres=Math.max(0,CampoRoutes.metres(spans)-CampoRoutes.coverage(spans,[],undefined,before).metres);
    }
    if(campaign){
     const peer=await db.prepare('SELECT assignee,data FROM campo_routes WHERE id=?').bind(campaign.id+'-1').first();
@@ -287,7 +288,7 @@ async function routeAPI(request,env){
 }
 function existingRoute(row,route){
  const stored=JSON.parse(row.data);
- const {createdAt:_new,coveredBefore:_before,...wanted}=route,{createdAt:_old,coveredBefore:_covered,...existing}=stored;
+ const {createdAt:_new,coveredBefore:_before,pendingAtDispatchMetres:_pending,...wanted}=route,{createdAt:_old,coveredBefore:_covered,pendingAtDispatchMetres:_previousPending,...existing}=stored;
  if(JSON.stringify(wanted)!==JSON.stringify(existing))throw sharedError('Esta rota já foi publicada. Crie uma nova rota para alterar o plano.',409);
  return json({route:stored});
 }
