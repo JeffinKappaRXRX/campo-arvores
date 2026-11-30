@@ -122,15 +122,23 @@ function inspectionPole(m){
   const hits=rows(indexDb,'SELECT r.row_id FROM spatial s CROSS JOIN refs r ON r.id=s.id WHERE s.minx<=? AND s.maxx>=? AND s.miny<=? AND s.maxy>=? AND r.layer=? LIMIT 161',[...bind,i]);
   if(!hits.length||hits.length>160)continue;
   const column=(layer.mapping||currentMapping)?.span;
-  const result=rows(sourceDb,'SELECT '+q(layer.column_name)+' AS geom'+(column?','+q(column)+' AS span':'')+' FROM '+q(layer.table_name)+' WHERE rowid IN ('+hits.map(r=>Number(r.row_id)).join(',')+')');
+  const result=rows(sourceDb,'SELECT '+q(layer.column_name)+' AS _pole_geom'+(column?','+q(column)+' AS _pole_span':'')+
+   (m.details?',*':'')+' FROM '+q(layer.table_name)+' WHERE rowid IN ('+hits.map(r=>Number(r.row_id)).join(',')+')');
   const transform=projection(layer.srs_id),close=p=>Math.hypot((p[0]-lon)*x,(p[1]-lat)*y)<=limit;
   for(const row of result){
-   const g=decodeGeometry(row.geom,transform);
+   const g=decodeGeometry(row._pole_geom,transform);
    const lines=g?.type==='LineString'?[g.coordinates]:g?.type==='MultiLineString'?g.coordinates:[];
    if(!lines.some(line=>line.length>1&&(close(line[0])||close(line.at(-1)))))continue;
    links[network]??=[];
-   const span=String(row.span??'').trim().slice(0,100);
-   if(span&&!links[network].includes(span)&&links[network].length<20)links[network].push(span);
+   const id=String(row._pole_span??'').trim().slice(0,100);
+   if(!id||links[network].length>=20||links[network].some(span=>(m.details?span.id:span)===id))continue;
+   if(!m.details){links[network].push(id);continue;}
+   const properties=new Map(Object.entries(row).map(([name,value])=>[routeColumnName(name),value]));
+   const value=(...names)=>names.map(name=>properties.get(name)).find(v=>v!=null&&String(v).trim());
+   const section=String(value('tipotrecho','trecho')||'').trim().replace(/^T\s*/i,'').replace(/\.0$/,'');
+   links[network].push({id,feeder:packageFeeder(layer,row,currentMapping)||'',
+    section:['1','2','3'].includes(section)?section:null,block:value('namebloco','chave','bloco')||'',
+    locality:value('localidade','municipio','cidade')||'',zone:value('zona','urbanorural')||''});
   }
  }
  return links;

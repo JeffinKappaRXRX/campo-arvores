@@ -61,6 +61,33 @@ function feature(data,row,withPeers=true){
   _route_feeder:data.feeders[feeder],_route_locality:data.localities[locality],_route_zone:zones[zone],_route_section:String(section),_route_block:data.blocks[block],
   _route_metres:metres/1000,_route_poles:[a,b].filter(Boolean).map(String),_route_parallel:parallel}};
 }
+function assetId(value){
+ return String(value??'').trim().replace(/^226\s*-\s*/, '').replace(/\.0+$/, '').replace(/^0+(?=\d)/,'');
+}
+function networkSpanDetails(data,row){
+ const [id,feeder,locality,zone,section,block,metres,a,b]=row;
+ return {id:String(id),feeder:data.feeders[feeder]||'',locality:data.localities[locality]||'',zone:zones[zone]||'',
+  section:section||null,block:data.blocks[block]||'',metres:measured(row,coordinates(row)),estimated:!metres,
+  poles:[...new Set([a,b].filter(Boolean).map(String))]};
+}
+function networkDetails(data,{spanId,poleId}){
+ if(spanId!==undefined){
+  const row=data.rows[data.ids.get(assetId(spanId))];
+  return row?networkSpanDetails(data,row):null;
+ }
+ const id=assetId(poleId);
+ if(!id)return null;
+ if(!data.byPole){
+  data.byPole=new Map();
+  for(const [index,row] of data.rows.entries())for(const raw of new Set(row.slice(7,9).filter(Boolean))){
+   const pole=assetId(raw);
+   if(!data.byPole.has(pole))data.byPole.set(pole,[]);
+   data.byPole.get(pole).push(index);
+  }
+ }
+ const linked=data.byPole.get(id);
+ return linked?{id,spans:linked.map(index=>networkSpanDetails(data,data.rows[index]))}:null;
+}
 function routeFilter(data,{feeders=[],blocks=[],sections=[],zone='',bounds,featureId,spanIds,context=false,zoom=12}){
  if(featureId){const index=data.ids.get(String(featureId).split(':').at(-1)),row=data.rows[index];return {features:row?[feature(data,row)]:[],total:row?1:0,missing:[]};}
  if(Array.isArray(spanIds)){
@@ -96,6 +123,8 @@ function routeFilter(data,{feeders=[],blocks=[],sections=[],zone='',bounds,featu
 self.onmessage=async({data:request})=>{
  try{
   const data=await network(request.adminSession);
-  self.postMessage({id:request.id,data:request.action==='catalogue'?{feeders:data.feeders,count:data.rows.length}:routeFilter(data,request)});
+  const result=request.action==='catalogue'?{feeders:data.feeders,count:data.rows.length}:
+   request.action==='network-details'?networkDetails(data,request):routeFilter(data,request);
+  self.postMessage({id:request.id,data:result});
  }catch(error){self.postMessage({id:request.id,error:error.message});}
 };

@@ -4,6 +4,7 @@
  let map=null,background=null,trees=null,network=null,selection=null,locationPin=null,worker=null,config=null,ready=false,paused=false,importing=false,requestId=0,searchId=0,timer=null,lastData=null,treeSignature='',fitted=false,layerVisibility={},queryController=null,lastNetworkQuery='',lastTreeData=null,treeController=null,treeRequest=0,treeQuery='',visibleNetwork=[],routeLayer=null,routePreview=null,routePreviewFeatures=[],contextLayer=null,filterPair=null,attribute=null,restoring=false,centralWorker=null,centralLayer=null,centralSignature="",centralEpoch=0;
  let outletPicker=null,locationTreeLayer=null,auditLocation=null,routeDrawnFeatures=[],centralFeatures=[],treePositionPick=null,pendingLayer=null;
  let cycleActive=false,unifiedRequest=0;const unifiedPending=new Map(),centralPending=new Map(),readyWaiters=new Set();
+ const networkWorkerVersion=new URL(document.currentScript?.src||location.href).search;
  const status=text=>$('networkStatus').textContent=text;
  const api=(path,body,signal)=>window.CampoControl.api(path,body,signal);
  const allowed=()=>window.CampoControl?.authorized();
@@ -21,7 +22,7 @@
   const filteredHit=!cycle&&(outletPicker||picking||!direct)&&hitNetwork(routePreviewFeatures,point);
   const isLine=feature=>feature?.geometry?.type==='LineString'||feature?.geometry?.type==='MultiLineString';
   const fallback=()=>hitNetwork(picking?[...visibleNetwork,...centralFeatures].filter(isLine):[...visibleNetwork,...centralFeatures],point);
-  const feature=routeHit||filteredHit||(picking&&!isLine(direct)?null:direct)||fallback()||direct;
+  const feature=(!picking&&!outletPicker&&direct?.geometry?.type==='Point'?direct:null)||routeHit||filteredHit||(picking&&!isLine(direct)?null:direct)||fallback()||direct;
   if(outletPicker&&!cycle){
    if(outletPicker(point,feature)!==false){
     outletPicker=null;map.getContainer().style.cursor='';
@@ -202,7 +203,7 @@
  window.addEventListener('hashchange',()=>{if(location.hash!=='#mapa')clearAuditLocation();});
  // Read the existing GPKG configuration only; never load inspection records or photos.
  function meta(value){return new Promise((resolve,reject)=>{const request=indexedDB.open('campo-vegetacao',1);request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains('records'))db.createObjectStore('records',{keyPath:'id'});if(!db.objectStoreNames.contains('meta'))db.createObjectStore('meta');};request.onerror=()=>reject(request.error);request.onblocked=()=>reject(Error('Armazenamento ocupado por outra aba.'));request.onsuccess=()=>{const db=request.result;let result;const tx=db.transaction('meta',value?'readwrite':'readonly'),s=tx.objectStore('meta'),op=value?s.put(value,'gpkgConfig'):s.get('gpkgConfig');op.onsuccess=()=>result=op.result;tx.oncomplete=()=>{db.close();resolve(result);};tx.onabort=()=>{db.close();reject(tx.error||Error('Leitura da configuração interrompida.'));};};});}
- function ensureWorker(){if(worker)return;worker=new Worker('package-worker.js');worker.onerror=()=>{status('O leitor da rede não pôde iniciar. Tente novamente.');release();};worker.onmessage=async event=>{const m=event.data;if(!allowed())return;if(['view','route-network','route-reference','route-network-error','inspection-pole'].includes(m.action)&&unifiedPending.has(m.requestId)){const wait=unifiedPending.get(m.requestId);unifiedPending.delete(m.requestId);clearTimeout(wait.timer);if(m.action==='route-network-error')wait.reject(Error(m.message));else wait.resolve(m);return;}if(m.action==='progress'){status(m.message);return;}if(m.action==='paused'){ready=false;restoring=false;paused=true;if(!document.hidden)void reuse();return;}if(m.action==='busy'){status(m.message);release(m.message);return;}if(m.action==='error'){status(m.message+' A configuração anterior foi preservada.');release(m.message);return;}
+ function ensureWorker(){if(worker)return;worker=new Worker('package-worker.js'+networkWorkerVersion);worker.onerror=()=>{status('O leitor da rede não pôde iniciar. Tente novamente.');release();};worker.onmessage=async event=>{const m=event.data;if(!allowed())return;if(['view','route-network','route-reference','route-network-error','inspection-pole'].includes(m.action)&&unifiedPending.has(m.requestId)){const wait=unifiedPending.get(m.requestId);unifiedPending.delete(m.requestId);clearTimeout(wait.timer);if(m.action==='route-network-error')wait.reject(Error(m.message));else wait.resolve(m);return;}if(m.action==='progress'){status(m.message);return;}if(m.action==='paused'){ready=false;restoring=false;paused=true;if(!document.hidden)void reuse();return;}if(m.action==='busy'){status(m.message);release(m.message);return;}if(m.action==='error'){status(m.message+' A configuração anterior foi preservada.');release(m.message);return;}
  try{if(m.action==='inspect'){const layers=await window.CampoGestaoLayers.choose(m.layers.map(l=>window.CampoGestaoLayers.prepare(l)));if(!layers){status('Importação cancelada. A rede anterior foi preservada.');release();return;}worker.postMessage({action:'configure',layers,mapping:{}});status('Preparando índice da rede para consulta por área…');}
  else if(m.action==='zip-list'&&!importing){status('Selecione um ZIP com somente um GPKG para importar neste painel.');release();}
  else if(m.action==='configured'){config=m.config;await meta(config);ready=true;restoring=false;paused=false;lastNetworkQuery='';importing=false;buttons(false);paintLayers();status(config.count.toLocaleString('pt-BR')+' feições · rede preparada neste PC.');networkView();networkReady();window.dispatchEvent(new Event('campo-unified-data'));}
@@ -248,14 +249,93 @@
 
  function drawNetwork(collection){visibleNetwork=collection.features||[];network.clearLayers();const occupied=[],mode=$('mapLabels').value;let labels=0;L.geoJSON(collection,{pane:'controlNetwork',style,pointToLayer:(f,p)=>{const s=style(f);if(profile(f)?.shape==='square')return L.marker(p,{pane:'controlNetwork',icon:L.divIcon({className:'network-square',html:'<span style="display:block;width:7px;height:7px;background:'+escape(s.fillColor||'#ffb54b')+';border:1px solid #5b3300"></span>',iconSize:[7,7],iconAnchor:[3,3]})});return L.circleMarker(p,{pane:'controlNetwork',...s});},onEachFeature:(f,l)=>{const p=profile(f),full=p?.labels?.map(k=>f.properties[k]).filter(v=>v!==undefined&&v!=='').join(' · '),short=String(full||'').split(' · ')[0].slice(0,22);let permanent=false;if(short&&mode==='auto'&&map.getZoom()>=18&&labels<60){const b=CampoMapSearch.bounds(f.geometry);if(b){const point=map.latLngToContainerPoint([(b.south+b.north)/2,(b.west+b.east)/2]),box={x:point.x+8,y:point.y-7,w:short.length*6+10,h:17};if(point.x>=0&&point.y>=0&&point.x<=map.getSize().x&&point.y<=map.getSize().y&&!occupied.some(a=>box.x<a.x+a.w&&box.x+box.w>a.x&&box.y<a.y+a.h&&box.y+box.h>a.y)){occupied.push(box);permanent=true;labels++;}}}if(short&&mode!=='none')l.bindTooltip(escape(short),{pane:'controlLabels',permanent,direction:'right',className:'network-label',offset:[5,0],opacity:1});l.options.bubblingMouseEvents=false;l.on('click',e=>handleNetworkClick(e,f));}}).addTo(network);}
 
- function showFeature(f,at){if(!window.CampoCycle?.active()&&window.CampoRoutePlanner?.select(f))return;if(selection)map.removeLayer(selection);selection=L.geoJSON(f,{pane:'controlSelection',interactive:false,style:{color:'#ffda30',weight:3,opacity:.95},pointToLayer:(_f,p)=>L.circleMarker(p,{pane:'controlSelection',interactive:false,radius:6,color:'#ffda30',weight:2,fillOpacity:.1})}).addTo(map);const html='<strong>'+escape(f.properties?._layer||'Rede')+'</strong><div class="network-attributes"><table>'+Object.entries(f.properties||{}).filter(([k])=>!k.startsWith('_')).map(([k,v])=>'<tr><th>'+escape(k)+'</th><td>'+escape(v)+'</td></tr>').join('')+'</table></div>';const b=selection.getBounds();if(b.isValid()){
-  let content=html;
-  if(window.CampoGestaoFotos){
-   content=document.createElement('div');content.innerHTML=html;
-   window.CampoGestaoFotos.addNetworkAction(f,content);
-  }
-  L.popup({maxWidth:340}).setLatLng(at||b.getCenter()).setContent(content).openOn(map);
- }}
+ function networkIdentity(feature){
+  const p=feature.properties||{};
+  const normalized=name=>name.normalize('NFD').replace(/[^a-zA-Z0-9]/g,'').toLowerCase();
+  const fields=new Map(Object.entries(p).map(([name,value])=>[normalized(name),value]));
+  const value=(...keys)=>keys.map(key=>fields.get(key)).find(entry=>entry!=null&&String(entry).trim());
+  const layer=normalized(String(p._layer||''));
+  const assetClass=String(p._class||'').toUpperCase();
+  const point=feature.geometry?.type==='Point';
+  const pole=point&&(assetClass==='POSTE'||layer.includes('poste'));
+  const span=!point&&(assetClass==='MT'||layer.includes('vaomt')||layer.includes('vaosmt')||layer.includes('redemt'));
+  return {pole,span,id:pole?value('idposte','iddoposte','id'):span?value('idvao','id','span'):null,value};
+ }
+ function networkDetailRows(rows){
+  return '<table>'+rows.filter(([,v])=>v!=null&&v!=='').map(([k,v])=>
+   '<tr><th>'+escape(k)+'</th><td>'+escape(v)+'</td></tr>').join('')+'</table>';
+ }
+ function spanProperties(detail){
+  return [['Alimentador',detail.feeder],['Trecho',detail.section?'T'+detail.section:''],['Chave do bloco',detail.block],
+   ['Postes vinculados',(detail.poles||[]).join(' · ')],['Localidade',detail.locality],['Zona',detail.zone],
+   [detail.estimated?'Extensão estimada':'Extensão cadastrada',detail.metres>0?
+    detail.metres.toLocaleString('pt-BR',{maximumFractionDigits:2})+' m':'']];
+ }
+ function summarySpan(feature,identity){
+  const p=feature.properties||{},read=identity.value;
+  let metres=Number(p._route_metres||String(read('comprimentoatual','redecompm','comprimentom')||0).replace(',','.'));
+  const estimated=!(metres>0);
+  if(estimated&&typeof CampoRoutes!=='undefined')try{metres=CampoRoutes.feature(feature).metres;}catch{/* Sem geometria mensurável. */}
+  const section=String(p._route_section||read('tipotrecho','trecho')||'').trim().replace(/^T\s*/i,'').replace(/\.0$/,'');
+  const poles=p._route_poles||String(read('idposte','iddoposte')||'').split(/[,;|]+/).map(v=>v.trim()).filter(Boolean);
+  return {feeder:p._route_feeder||read('alimentador','feeder'),section:['1','2','3'].includes(section)?section:null,
+   block:p._route_block||read('namebloco','chave','bloco'),poles,
+   locality:p._route_locality||read('localidade','municipio','cidade'),zone:p._route_zone||read('zona','urbanorural'),metres,estimated};
+ }
+ function showFeature(f,at){
+  if(!window.CampoCycle?.active()&&window.CampoRoutePlanner?.select(f))return;
+  if(selection)map.removeLayer(selection);
+  selection=L.geoJSON(f,{pane:'controlSelection',interactive:false,style:{color:'#ffda30',weight:3,opacity:.95},
+   pointToLayer:(_f,p)=>L.circleMarker(p,{pane:'controlSelection',interactive:false,radius:6,color:'#ffda30',weight:2,fillOpacity:.1})}).addTo(map);
+  const b=selection.getBounds();
+  if(!b.isValid())return;
+  const identity=networkIdentity(f),properties=f.properties||{};
+  const heading='<strong>'+escape(properties._layer||'Rede')+'</strong>';
+  const raw=Object.entries(properties).filter(([k,v])=>!k.startsWith('_')&&v!=null&&v!=='');
+  const placement=at||b.getCenter(),popup=L.popup({maxWidth:355});
+  const render=(detail=null,links=null)=>{
+   const effective=identity.span?(detail||summarySpan(f,identity)):null;
+   const rows=identity.id?[[identity.pole?'ID do poste':'ID do vão',identity.id]]:raw;
+   const spans=new Map(Object.entries(links||{}).flatMap(([network,items])=>items.map(span=>[network+':'+span.id,{...span,network}])));
+   for(const span of detail?.spans||[])spans.set('mt:'+span.id,{...spans.get('mt:'+span.id),...span,network:'mt'});
+   if(identity.pole){
+    rows.push(['Localidade',identity.value('localidade','municipio','cidade')],['Zona',identity.value('urbanorural','zona')]);
+    for(const [label,field,aliases] of [['Alimentador','feeder',['alimentador','feeder']],
+     ['Trecho','section',['tipotrecho','trecho']],['Chave do bloco','block',['namebloco','chave','bloco']]]){
+     const values=[...new Set([...spans.values()].map(span=>span[field]).filter(Boolean))];
+     rows.push([label,values.length?values.map(value=>field==='section'?'T'+value:value).join(' · '):identity.value(...aliases)]);
+    }
+    for(const network of ['mt','bt','at']){
+     const ids=[...spans.values()].filter(span=>span.network===network).map(span=>span.id);
+     if(ids.length)rows.push(['Vãos '+network.toUpperCase()+' no poste',ids.join(' · ')]);
+    }
+   }
+   if(effective)rows.push(...spanProperties(effective));
+   const attributes=identity.id?'<details><summary>Atributos da camada</summary>'+networkDetailRows(raw)+'</details>':'';
+   const connections=identity.pole&&spans.size?
+    '<details><summary>Detalhe por vão</summary>'+[...spans.values()].map(span=>
+     networkDetailRows([['Vão '+span.network.toUpperCase(),span.id],...spanProperties(span).filter(([label])=>label!=='Postes vinculados')])).join('')+'</details>':'';
+   const html=heading+'<div class="network-attributes">'+networkDetailRows(rows)+connections+attributes+'</div>';
+   if(!window.CampoGestaoFotos)return html;
+   const content=document.createElement('div');content.innerHTML=html;
+   const feeder=effective?.feeder;
+   window.CampoGestaoFotos.addNetworkAction(feeder?{...f,properties:{...properties,Alimentador:feeder}}:f,content);
+   return content;
+  };
+  popup.setLatLng(placement).setContent(render()).openOn(map);
+  if(!identity.id||typeof centralQuery!=='function')return;
+  const isCentral=String(f.id||'').startsWith('route-mt:');
+  if(isCentral)return;
+  const query=identity.pole?{poleId:String(identity.id)}:{spanId:String(identity.id)};
+  const prior=selection;
+  const local=identity.pole?inspectionPole(identity.id,f.geometry.coordinates,true):Promise.resolve(null);
+  const refresh=(detail,links)=>{
+   if(selection===prior&&map?.hasLayer(popup)&&allowed())popup.setContent(render(detail,links));
+  };
+  let known=null,localLinks=null;
+  void local.then(result=>{localLinks=result;refresh(known,localLinks);}).catch(()=>{});
+  void centralQuery('network-details',query).then(result=>{known=result;refresh(known,localLinks);}).catch(()=>{});
+ }
  async function search(event){event.preventDefault();const text=$('mapQuery').value.trim();if(!text)return;queryController?.abort();queryController=new AbortController();$('mapResults').textContent='';try{const parsed=CampoMapSearch.convert(CampoMapSearch.parse(text),proj4);if(parsed?.kind==='coordinate'){locate({...parsed,species:'Coordenada pesquisada'});$('mapSearch').hidden=true;return;}if(parsed?.lat!==undefined&&parsed?.lon!==undefined){locate({...parsed,species:'Coordenada pesquisada'});$('mapSearch').hidden=true;return;}const ps=new URLSearchParams({q:text,page:'0'});const data=await api('/api/control/data?'+ps,undefined,queryController.signal);if(!allowed())return;$('mapResults').innerHTML=data.records.slice(0,15).map(r=>'<button type="button" data-tree-result="'+escape(r.id)+'">'+escape(r.species||'Árvore')+' · '+escape(r.pole||r.id)+' · '+escape(r.feeder)+'</button>').join('');$('mapResults').querySelectorAll('[data-tree-result]').forEach(b=>b.onclick=()=>{const r=data.records.find(r=>r.id===b.dataset.treeResult);locate(r);void window.CampoControl.openRecord(r.id);});$('mapSearchStatus').textContent=data.total+' cadastro(s) encontrado(s).';if(ready&&worker)worker.postMessage({action:'search',text,layer:$('searchLayer').value,column:$('searchColumn').value,requestId:++searchId});else if(!data.total){const addresses=await api('/api/map/search',{query:text},queryController.signal);if(!allowed())return;for(const place of addresses.results||[]){const b=document.createElement('button');b.type='button';b.textContent=place.title+' · '+place.detail;b.onclick=()=>{locate({...place,species:place.title});$('mapSearch').hidden=true;};$('mapResults').append(b);}$('mapSearchStatus').textContent=(addresses.results?.length||0)+' endereço(s) encontrado(s).';}}catch(e){if(e.name!=='AbortError')$('mapSearchStatus').textContent=e.message;}}
  $('basemap').onchange=setTiles;$('retryControlBasemap').onclick=setTiles;$('mapFit').onclick=()=>{if(lastTreeData?.bounds)fit(lastTreeData.bounds);else void refreshTrees(true,true);};$('allTrees').onclick=()=>{window.CampoParque?.clearFilters?.();window.CampoControl.clearFilters();};$('mapNetworkFit').onclick=()=>{const b=config?.bounds;if(b)fit([b.west,b.south,b.east,b.north]);else status('Abra ou baixe a rede para enquadrar suas camadas.');};$('showTrees').onchange=syncTreeVisibility;
  $('showVera').addEventListener('change',syncTreeVisibility);
@@ -325,7 +405,7 @@
  }
  function centralQuery(action,query={}){
   if(!centralWorker){
-   centralWorker=new Worker('route-network-worker.js');
+   centralWorker=new Worker('route-network-worker.js'+networkWorkerVersion);
    centralWorker.onmessage=({data:result})=>{
     const waiting=centralPending.get(result.id);if(!waiting)return;
     centralPending.delete(result.id);clearTimeout(waiting.timer);
@@ -370,13 +450,13 @@
    unifiedPending.set(id,{resolve,reject,timer});worker.postMessage({action,requestId:id,...filters});
   });
  }
- function inspectionPole(pole,point){
+ function inspectionPole(pole,point,details=false){
   if(!ready||!worker||!allowed())return Promise.resolve(null);
   return new Promise(resolve=>{
    const requestId='inspection-pole-'+(++unifiedRequest);
    const timer=setTimeout(()=>{unifiedPending.delete(requestId);resolve(null);},1500);
    unifiedPending.set(requestId,{resolve:result=>resolve(result.links),reject:()=>resolve(null),timer});
-   worker.postMessage({action:'inspection-pole',requestId,pole,point});
+   worker.postMessage({action:'inspection-pole',requestId,pole,point,details});
   });
  }
  async function routeNetwork(filters,action='route-network'){

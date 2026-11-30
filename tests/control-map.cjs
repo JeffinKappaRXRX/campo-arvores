@@ -23,4 +23,23 @@ assert(popups.at(-1).includes('V-42'),'route overlays expose span details withou
 ctx.routeDrawnFeatures=[];ctx.centralFeatures=[span];
 ctx.handleNetworkClick({latlng:{lat:-9.996,lng:-67.996}});
 assert(popups.at(-1).includes('V-42'),'central MT remains clickable without a local GPKG');
+ctx.centralFeatures=[{...span,id:'route-mt:54336589',properties:{Id:'54336589',_class:'MT',_layer:'Vãos MT',
+ _route_feeder:'AAL-01C2',_route_section:'2',_route_block:'PAC5203',_route_poles:['54336330','54336336'],_route_locality:'PORTO ACRE',_route_zone:'URBANO'}}];
+ctx.handleNetworkClick({latlng:{lat:-9.996,lng:-67.996}});
+for(const label of ['54336589','AAL-01C2','T2','PAC5203','54336330','54336336','PORTO ACRE','URBANO'])
+ assert(popups.at(-1).includes(label),'popup displays '+label);
+ctx.routeDrawnFeatures=[span];
+ctx.handleNetworkClick({latlng:{lat:-9.996,lng:-67.996}},{type:'Feature',geometry:{type:'Point',coordinates:[-67.996,-9.996]},properties:{Id:'54336330',_class:'POSTE',_layer:'Postes gerais'}});
+assert(popups.at(-1).includes('ID do poste'),'a point opens its own popup over a route line');
+const routeWorker=vm.createContext({importScripts(){},self:{},CampoRoutes:require('../docs/route-core.js')});
+vm.runInContext(fs.readFileSync('docs/route-network-worker.js','utf8'),routeWorker);
+routeWorker.networkFixture={feeders:['AAL-01C2','AAL-01C3'],localities:['PORTO ACRE'],blocks:['PAC5203','PAC22297'],
+ ids:new Map([['54336589',0],['10',1]]),
+ rows:[[54336589,0,0,1,2,0,0,'54336330','54336336',0,[-67000000,-9000000,-67000200,-9000000]],
+  [10,1,0,1,3,1,20000,'54336330','9',0,[-67000000,-9000000,-67000200,-9000000]]]};
+const detail=request=>JSON.parse(vm.runInContext('JSON.stringify(networkDetails(networkFixture,'+JSON.stringify(request)+'))',routeWorker));
+assert.equal(detail({spanId:'54336589'}).estimated,true);
+assert.equal(detail({spanId:'54336589'}).block,'PAC5203');
+assert.deepEqual(detail({poleId:'226-054336330'}).spans.map(x=>[x.id,x.section,x.block]),[['54336589',2,'PAC5203'],['10',3,'PAC22297']]);
+assert.equal(detail({poleId:'9999'}),null);
 nodes.mapLabels.value='none';ctx.drawNetwork({type:'FeatureCollection',features:features.slice(0,1)});assert.equal(shapes.at(-1).tooltip,undefined);console.log('PASS control map: independent live-tree request, visible clickable tree icons, active/offscreen counts, compact symbols, collision-bounded short labels, full attributes on tap and reduced selection highlight.');})().catch(e=>{console.error(e);process.exitCode=1;});
