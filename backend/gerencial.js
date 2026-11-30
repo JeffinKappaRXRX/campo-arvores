@@ -162,7 +162,8 @@ async function gerencialRouteSource(db,enabled){
   ]);
   const returned=new Map(returns.results.map(row=>[row.scope_id,JSON.parse(row.data)]));
   return {
-   routes:visibleRoutes(plans.results.map(row=>JSON.parse(row.data)).filter(route=>!route.deletedAt)).filter(route=>!routeIsTest({...route,returned:returned.get(route.campaign?.id||route.id)})),
+   routes:visibleRoutes(plans.results.map(row=>JSON.parse(row.data)).filter(route=>!route.deletedAt))
+    .map(route=>({...route,returned:returned.get(route.campaign?.id||route.id)})).filter(route=>!routeIsTest(route)),
    visits:visits.results.map(row=>({...JSON.parse(row.data),receivedAt:row.received_at}))
   };
  }catch(error){
@@ -212,7 +213,7 @@ async function gerencialData(env){
  return json({field,routes,groups,archiveAvailable:data.archive.available,updatedAt:data.generatedAt});
 }
 function gerencialCampaigns(source,byId){
- return CampoRoutes.campaignParts(source.routes.filter(route=>byId.has(route.assignee)));
+ return CampoRoutes.campaignParts(source.routes.filter(route=>byId.has(route.assignee)&&!route.returned?.historyArchivedAt));
 }
 async function gerencialVeraPositions(db){
  try{

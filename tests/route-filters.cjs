@@ -206,14 +206,26 @@ const read=file=>fs.readFileSync(file,'utf8');
  mode.click();
  wholeBlockRequest=null;
  const managementRoute={id:'managed-route',assignee:'inspetor',operator:'Inspetor',name:'Rota da gestão',locality:'Rio Branco',feeder:'TAN-01I9',zone:'URBANO',section:'1',phase:1,coveredBefore:[{spanId:'1',start:0,end:10000}],spans:[M.feature(network.features[0])]};
- let withdrawnPayload=null,withdrawn=false;
+ let withdrawnPayload=null,withdrawn=false,otherReturns=false,archivePayload=null;
+ const archived=new Set(),removedAt='2026-11-19T12:00:00Z';
+ const returned={source:'management',reason:'Reatribuição pela gestão',actorName:'Gestor',createdAt:'2026-11-18T20:00:00Z',note:'Troca de equipe'};
  w.CampoControl.api=async(path,body)=>{
   if(path==='/api/routes/return'){withdrawnPayload=JSON.parse(JSON.stringify(body));withdrawn=true;return {returned:{...body,reason:'Reatribuição pela gestão'}};}
+  if(path==='/api/routes/history/archive'){
+   archivePayload=JSON.parse(JSON.stringify(body));
+   for(const id of body.scopeIds)archived.add(id);
+   return {archived:body.scopeIds.length,archivedAt:removedAt};
+  }
   if(path.endsWith('users'))return {users:[{id:'inspetor',name:'Inspetor',passwordConfigured:true}]};
   if(path.endsWith('/equipes'))return {teams:[{id:'team-1',name:'BV-MT01'}],members:[{userId:'inspetor',teamId:'team-1'}]};
-  const route=withdrawn?{...managementRoute,returned:{reason:'Reatribuição pela gestão',actorName:'Gestor',createdAt:'2026-11-18T20:00:00Z',note:'Troca de equipe'}}:managementRoute;
+  const route=withdrawn?{...managementRoute,returned}:managementRoute;
   const extra={...managementRoute,id:'second-managed-route',name:'Segunda rota'};
-  return {routes:[route,extra],visits:[{routeId:extra.id,day:'2026-11-18',ranges:[{spanId:'1',start:0,end:5000}]}]};
+  const additional=otherReturns?[
+   {...managementRoute,id:'off-filter',name:'Fora do filtro',returned},
+   {...managementRoute,id:'field-return',name:'Devolvida em campo',returned:{...returned,source:'field'}}
+  ]:[];
+  const routes=[route,extra,...additional].map(row=>archived.has(row.id)?{...row,returned:{...row.returned,historyArchivedAt:removedAt}}:row);
+  return {routes,visits:[{routeId:extra.id,day:'2026-11-18',ranges:[{spanId:'1',start:0,end:5000}]}]};
  };
  $('routeRefresh').click();await new Promise(resolve=>setTimeout(resolve,10));
  assert.equal($('routeOperator').options[1].textContent,'BV-MT01 · Inspetor');
@@ -235,6 +247,22 @@ const read=file=>fs.readFileSync(file,'utf8');
  $('routeWithdrawForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await new Promise(resolve=>setTimeout(resolve,10));
  assert.equal(withdrawnPayload.routeId,'managed-route');assert.equal(withdrawnPayload.reasonCode,'gestao_reatribuicao');
  assert.match($('routePublished').textContent,/DEVOLVIDA/);assert.equal($('routePublished').querySelector('[data-route-withdraw="managed-route"]'),null);
+ $('routeShowAll').click();assert.equal(overlays.length,2);
+ $('routePublished').querySelector('[data-route-archive="managed-route"]').click();await settle();
+ assert.deepEqual(archivePayload.scopeIds,['managed-route']);
+ assert.equal(overlays.length,1);assert.match(overlays[0].label,/Segunda rota/);
+ assert(! $('routePublished').querySelector('[data-route-map="managed-route"]'));
+ otherReturns=true;$('routeRefresh').click();await settle();
+ $('routeFilter').value='Segunda rota';$('routeFilter').dispatchEvent(new w.Event('input'));
+ assert.match($('routeArchiveAll').textContent,/\(1\)/);
+ $('routeArchiveAll').click();await settle();
+ assert.deepEqual(archivePayload.scopeIds,['off-filter']);
+ $('routeFilter').value='';$('routeFilter').dispatchEvent(new w.Event('input'));
+ $('routeRefresh').click();await settle();
+ assert($('routeArchiveAll').hidden);
+ assert(! $('routePublished').querySelector('[data-route-map="off-filter"]'));
+ assert($('routePublished').querySelector('[data-route-map="field-return"]'));
+ assert(! $('routePublished').querySelector('[data-route-archive="field-return"]'));
  dom.window.close();db.close();
  console.log('PASS: filtro SQL exato, atribuição e retirada administrativa da rota pela gestão.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

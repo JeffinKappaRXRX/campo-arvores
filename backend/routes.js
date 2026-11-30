@@ -130,8 +130,10 @@ async function routeAPI(request,env){
      const returnQuery=all?db.prepare('SELECT data FROM campo_route_returns ORDER BY created_at DESC'):db.prepare('SELECT data FROM campo_route_returns WHERE assignee=? ORDER BY created_at DESC').bind(actor);
      const [a,b,c]=await Promise.all([routeQuery.all(),visitQuery.all(),returnQuery.all()]);
      const returns=c.results.map(row=>JSON.parse(row.data)),byScope=new Map(returns.map(item=>[item.scopeId,item]));
+     const includeArchived=all&&url.searchParams.get('includeArchived')==='1';
      let routes=visibleRoutes(a.results.map(row=>JSON.parse(row.data)).filter(route=>!route.deletedAt)).map(route=>{const returned=byScope.get(route.campaign?.id||route.id);return returned?{...route,returned}:route;});
      if(!all)routes=routes.filter(route=>!route.returned);
+     else if(!includeArchived)routes=routes.filter(route=>!route.returned?.historyArchivedAt);
      if((!all||url.searchParams.get('coverage')==='1')&&routes.some(route=>!route.reinspection&&!routeIsTest(route))){
       const covered=await inspectionCoverage(env,db);
       routes=routes.map(route=>route.reinspection||routeIsTest(route)?route:{...route,coveredBefore:
@@ -141,11 +143,21 @@ async function routeAPI(request,env){
      const ids=new Set(routes.map(route=>route.id));
     const visits=b.results.map(row=>({...JSON.parse(row.data),receivedAt:row.received_at})).filter(visit=>ids.has(visit.routeId));
      const deletedIds=all?[]:a.results.map(row=>JSON.parse(row.data)).filter(route=>route.deletedAt).map(route=>route.id);
-    return json({routes,visits,returns,...(deletedIds.length?{deletedIds}:{})});
+    return json({routes,visits,returns:includeArchived?returns:returns.filter(item=>!item.historyArchivedAt),...(deletedIds.length?{deletedIds}:{})});
     }catch(error){if(centralMissingTable(error))return json({routes:[],visits:[],returns:[]});throw error;}
   }
   if(request.method!=='POST')throw sharedError('Use GET ou POST.',405);
   const input=await sharedBody(request,500000),now=new Date().toISOString();
+  if(path==='/api/routes/history/archive'&&admin){
+   const ids=input?.scopeIds;
+   if(!Array.isArray(ids)||!ids.length||!ids.every(CampoRoutes.identifier))throw sharedError('Selecione devoluções válidas da Gestão.');
+   const result=await db.prepare(`UPDATE campo_route_returns SET data=json_set(data,'$.historyArchivedAt',?,'$.historyArchivedBy',?)
+    WHERE scope_id IN (SELECT value FROM json_each(?)) AND json_extract(data,'$.source')='management'
+    AND json_extract(data,'$.historyArchivedAt') IS NULL`).bind(now,actor||'administrator',JSON.stringify(ids)).run();
+   const archived=Number(result.meta?.changes||0);
+   if(archived)await realtimePublish(env,'route-return');
+   return json({archived,archivedAt:now});
+  }
   if(path==='/api/routes/inspection-check'&&admin){
    const ids=input?.ids;
    if(!Array.isArray(ids)||!ids.length||ids.length>20000||!ids.every(CampoRoutes.identifier))throw sharedError('Selecione vãos válidos.');

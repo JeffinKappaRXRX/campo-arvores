@@ -320,14 +320,24 @@ const CampoRoutes=(()=>{
  const metres=spans=>spans.reduce((sum,span)=>sum+span.metres,0);
  const plannedRouteMetres=parts=>parts.reduce((sum,part)=>sum+(part.pendingAtDispatchMetres??metres(part.spans)),0);
  const pendingColor='#ee344a',confirmedColor='#168756',haloColor='#fff4f0';
- function mapLines(spans,coverage,marked={}){
-  const lines={pending:[],confirmed:[]};
+ const routeMapColors={pending:pendingColor,confirmed:confirmedColor,historical:'#68788b',marked:'#397bdb'};
+ function mapLines(spans,coverage,{historical,awaiting,marked={}}={}){
+  const lines={pending:[],confirmed:[],historical:[],marked:[]};
   for(const span of spans){
-   const ranges=merge([...(coverage?.get(span.id)||[]),...(Object.hasOwn(marked,span.id)?marked[span.id]:[])]);
-   for(const [state,items] of [['pending',remaining(ranges)],['confirmed',ranges]])
+   const confirmed=merge(coverage?.get(span.id)||[]);
+   const history=uncoveredRanges(historical?.get(span.id)||[],confirmed);
+   const saved=[...confirmed,...history];
+   const staged=uncoveredRanges([...(awaiting?.get(span.id)||[]),...(Object.hasOwn(marked,span.id)?marked[span.id]:[])],saved);
+   const pending=remaining([...saved,...staged]);
+   for(const [state,items] of Object.entries({pending,confirmed,historical:history,marked:staged}))
     for(const [a,b] of items)lines[state].push(portion(span,a,b));
   }
   return lines;
+ }
+ function uncoveredRanges(ranges,covered){
+  if(!ranges.length)return [];
+  const gaps=remaining(covered);
+  return merge(ranges).flatMap(([start,end])=>gaps.map(([a,b])=>[Math.max(a,start),Math.min(b,end)]).filter(([a,b])=>a<b));
  }
  function streetDirections(destination,origin,waypoints=[]){
   const coords=([lon,lat])=>lat.toFixed(6)+','+lon.toFixed(6);
@@ -780,7 +790,7 @@ const CampoRoutes=(()=>{
   return ({'URBANO:1':1,'URBANO:2':1,'URBANO:3':2,'RURAL:1':3,'RURAL:2':3,'RURAL:3':4})[key(zone)+':'+key(section).replace(/^T/,'').trim()]||0;
  }
  const day=at=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(at));
- return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,plannedRouteMetres,mapLines,dailyCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
+ return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,plannedRouteMetres,mapLines,dailyCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,routeMapColors,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
 })();
 if(typeof module!=='undefined')module.exports=CampoRoutes;
 
@@ -1291,8 +1301,10 @@ async function routeAPI(request,env){
      const returnQuery=all?db.prepare('SELECT data FROM campo_route_returns ORDER BY created_at DESC'):db.prepare('SELECT data FROM campo_route_returns WHERE assignee=? ORDER BY created_at DESC').bind(actor);
      const [a,b,c]=await Promise.all([routeQuery.all(),visitQuery.all(),returnQuery.all()]);
      const returns=c.results.map(row=>JSON.parse(row.data)),byScope=new Map(returns.map(item=>[item.scopeId,item]));
+     const includeArchived=all&&url.searchParams.get('includeArchived')==='1';
      let routes=visibleRoutes(a.results.map(row=>JSON.parse(row.data)).filter(route=>!route.deletedAt)).map(route=>{const returned=byScope.get(route.campaign?.id||route.id);return returned?{...route,returned}:route;});
      if(!all)routes=routes.filter(route=>!route.returned);
+     else if(!includeArchived)routes=routes.filter(route=>!route.returned?.historyArchivedAt);
      if((!all||url.searchParams.get('coverage')==='1')&&routes.some(route=>!route.reinspection&&!routeIsTest(route))){
       const covered=await inspectionCoverage(env,db);
       routes=routes.map(route=>route.reinspection||routeIsTest(route)?route:{...route,coveredBefore:
@@ -1302,11 +1314,21 @@ async function routeAPI(request,env){
      const ids=new Set(routes.map(route=>route.id));
     const visits=b.results.map(row=>({...JSON.parse(row.data),receivedAt:row.received_at})).filter(visit=>ids.has(visit.routeId));
      const deletedIds=all?[]:a.results.map(row=>JSON.parse(row.data)).filter(route=>route.deletedAt).map(route=>route.id);
-    return json({routes,visits,returns,...(deletedIds.length?{deletedIds}:{})});
+    return json({routes,visits,returns:includeArchived?returns:returns.filter(item=>!item.historyArchivedAt),...(deletedIds.length?{deletedIds}:{})});
     }catch(error){if(centralMissingTable(error))return json({routes:[],visits:[],returns:[]});throw error;}
   }
   if(request.method!=='POST')throw sharedError('Use GET ou POST.',405);
   const input=await sharedBody(request,500000),now=new Date().toISOString();
+  if(path==='/api/routes/history/archive'&&admin){
+   const ids=input?.scopeIds;
+   if(!Array.isArray(ids)||!ids.length||!ids.every(CampoRoutes.identifier))throw sharedError('Selecione devoluções válidas da Gestão.');
+   const result=await db.prepare(`UPDATE campo_route_returns SET data=json_set(data,'$.historyArchivedAt',?,'$.historyArchivedBy',?)
+    WHERE scope_id IN (SELECT value FROM json_each(?)) AND json_extract(data,'$.source')='management'
+    AND json_extract(data,'$.historyArchivedAt') IS NULL`).bind(now,actor||'administrator',JSON.stringify(ids)).run();
+   const archived=Number(result.meta?.changes||0);
+   if(archived)await realtimePublish(env,'route-return');
+   return json({archived,archivedAt:now});
+  }
   if(path==='/api/routes/inspection-check'&&admin){
    const ids=input?.ids;
    if(!Array.isArray(ids)||!ids.length||ids.length>20000||!ids.every(CampoRoutes.identifier))throw sharedError('Selecione vãos válidos.');
@@ -1581,7 +1603,7 @@ function isAdministrator(request,env){
 }
 const internalApp={async fetch(request,env){
  const url=new URL(request.url);
- if(['/api/routes','/api/routes/visit','/api/routes/return','/api/routes/homologacao','/api/routes/saida','/api/routes/reference','/api/routes/geometry','/api/routes/inspection-check'].includes(url.pathname))return routeAPI(request,env);
+ if(['/api/routes','/api/routes/visit','/api/routes/return','/api/routes/history/archive','/api/routes/homologacao','/api/routes/saida','/api/routes/reference','/api/routes/geometry','/api/routes/inspection-check'].includes(url.pathname))return routeAPI(request,env);
  if(['/api/control/corrections','/api/corrections','/api/corrections/complete'].includes(url.pathname))return correctionAPI(request,env);
  if(url.pathname.startsWith('/api/control/'))return controlAPI(request,env);
  if(url.pathname==='/api/vera/progress')return veraProgressAPI(request,env);
@@ -3481,7 +3503,8 @@ async function gerencialRouteSource(db,enabled){
   ]);
   const returned=new Map(returns.results.map(row=>[row.scope_id,JSON.parse(row.data)]));
   return {
-   routes:visibleRoutes(plans.results.map(row=>JSON.parse(row.data)).filter(route=>!route.deletedAt)).filter(route=>!routeIsTest({...route,returned:returned.get(route.campaign?.id||route.id)})),
+   routes:visibleRoutes(plans.results.map(row=>JSON.parse(row.data)).filter(route=>!route.deletedAt))
+    .map(route=>({...route,returned:returned.get(route.campaign?.id||route.id)})).filter(route=>!routeIsTest(route)),
    visits:visits.results.map(row=>({...JSON.parse(row.data),receivedAt:row.received_at}))
   };
  }catch(error){
@@ -3531,7 +3554,7 @@ async function gerencialData(env){
  return json({field,routes,groups,archiveAvailable:data.archive.available,updatedAt:data.generatedAt});
 }
 function gerencialCampaigns(source,byId){
- return CampoRoutes.campaignParts(source.routes.filter(route=>byId.has(route.assignee)));
+ return CampoRoutes.campaignParts(source.routes.filter(route=>byId.has(route.assignee)&&!route.returned?.historyArchivedAt));
 }
 async function gerencialVeraPositions(db){
  try{

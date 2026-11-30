@@ -3,6 +3,9 @@
  const M=CampoRoutes,$=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const api=(...args)=>window.CampoControl.api(...args);
  const isTest=route=>route.homologation||['homologacao','gestao_homologacao'].includes(route.returned?.reasonCode);
+ const visibleInHistory=route=>!route.returned?.historyArchivedAt;
+ const manuallyReturned=route=>visibleInHistory(route)&&route.returned?.source==='management';
+ const routeScope=route=>route.campaign?.id||route.id;
  const km=m=>(m/1000).toLocaleString('pt-BR',{minimumFractionDigits:3,maximumFractionDigits:3})+' km';
  let outlet=null;
  const panel=document.createElement('article');panel.className='panel route-card';panel.id='routePlanner';
@@ -48,7 +51,7 @@
  <div class="route-grid"><label>Dia da vistoria<input id="routeDay" type="date"></label><label>Mês da vistoria<input id="routeMonth" type="month"></label>
  <label>Inspetor<select id="routeOperator"><option value="">Todos</option></select></label><label>Recorte<input id="routeFilter" type="search" placeholder="Localidade, alimentador ou rota"></label>
  <label><span><input id="routeShowTests" type="checkbox"> Mostrar homologação</span></label><label>OS_VERA para conciliação<input id="routeSgm" type="file" accept=".csv,.txt,text/csv"></label></div><p id="routeSgmStatus" role="status">Importe o CSV da OS_VERA para comparar por chave e data de término.</p>
- <p id="routeTotals" aria-live="polite"></p><div class="route-buttons"><button type="button" id="routeShowSelected" disabled>Ver selecionadas</button><button type="button" id="routeShowAll" disabled>Ver todas as rotas</button><button type="button" id="routeClearPublished" disabled>Limpar mapa</button></div><p id="routeHistoryStatus" role="status"></p><div id="routePublished"></div></details>`;
+ <p id="routeTotals" aria-live="polite"></p><div class="route-buttons"><button type="button" id="routeShowSelected" disabled>Ver selecionadas</button><button type="button" id="routeShowAll" disabled>Ver todas as rotas</button><button type="button" id="routeClearPublished" disabled>Limpar mapa</button><button type="button" class="secondary" id="routeArchiveAll" hidden>Excluir devoluções manuais</button></div><p id="routeHistoryStatus" role="status"></p><div id="routePublished"></div></details>`;
  ($('gestaoFotos')||$('mapFrame')).after(panel);
  $('mapRoutesShortcut')?.addEventListener('click',()=>panel.scrollIntoView({block:'start'}));
  const withdrawDialog=document.createElement('dialog');withdrawDialog.id='routeWithdrawDialog';withdrawDialog.className='route-return-dialog';
@@ -66,7 +69,7 @@
   form.elements.reinspectionReason.required=form.elements.reinspection.checked;
  };
  let draft=[],candidates=[],filterKeys=[],previewComplete=false,extent=null,filterTimer,filterRequest=0,feedersList=new Set(),historyCapacity=false,draftId=null,filteredDraft=false,job=null,publishing=false,selecting=false,snapshot={routes:[],visits:[]},sgm=null,withdrawRoute=null,withdrawing=false;
- let teamByAccount=new Map(),publishedGroups=[],selectedPublished=new Set(),shownPublished=[];
+ let teamByAccount=new Map(),publishedGroups=[],selectedPublished=new Set(),shownPublished=[],archiving=false;
  const blockMode=$('routeSelectByBlock'),blockChoices=$('routeBlockChoices'),blockStatus=$('routeBlockStatus');
  const chosenBlocks=new Map(),pendingBlocks=new Map();
  function paintBlocks(){
@@ -455,7 +458,7 @@
  function paint(){
   const day=$('routeDay').value,month=$('routeMonth').value,operator=$('routeOperator').value,q=M.key($('routeFilter').value);
   const inPeriod=value=>day?value===day:month?value.startsWith(month):true;
-  const routes=snapshot.routes.filter(r=>($('routeShowTests').checked||!isTest(r))&&(!operator||r.assignee===operator)&&(!q||M.key([r.name,r.feeder,r.locality].join(' ')).includes(q))).sort((a,b)=>a.phase-b.phase),activeRoutes=routes.filter(r=>!r.returned&&!isTest(r));
+  const routes=snapshot.routes.filter(r=>visibleInHistory(r)&&($('routeShowTests').checked||!isTest(r))&&(!operator||r.assignee===operator)&&(!q||M.key([r.name,r.feeder,r.locality].join(' ')).includes(q))).sort((a,b)=>a.phase-b.phase),activeRoutes=routes.filter(r=>!r.returned&&!isTest(r));
   const ids=new Set(activeRoutes.map(r=>r.id)),visits=snapshot.visits.filter(v=>ids.has(v.routeId)),spans=planned(activeRoutes);
   const track=visits.filter(v=>inPeriod(v.day)).reduce((n,v)=>n+(v.trackMetres||0),0);
   const total=spans.reduce((n,s)=>n+s.metres,0),periodCoverage=M.coverage(spans,visits,v=>inPeriod(v.day)),all=M.coverage(spans,visits,undefined,activeRoutes.flatMap(route=>route.coveredBefore||[])).metres,period=periodCoverage.metres;
@@ -484,12 +487,19 @@
    const shared=done.sharedMetres?' · '+km(done.sharedMetres)+' de outros alimentadores · '+extras.length+' vãos concluídos'+(codes.length?' ('+codes.join(', ')+')':''):'';
    const inFilter=M.coverage(routeSpans,related,v=>inPeriod(v.day)).metres;
    const returnedText=returned?`<p><strong>DEVOLVIDA · ${esc(returned.reason)}</strong> · por ${esc(returned.actorName)} em ${esc(new Date(returned.createdAt).toLocaleString('pt-BR'))}${returned.note?' · '+esc(returned.note):''}${returned.authorizedBy?' · autorizada por '+esc(returned.authorizedBy.name):''}</p>`:'';
-   return `<div class="route-result"><strong>${esc(r.campaign?.name||r.name)}${isTest(r)?' · Homologação':''}</strong><small>${esc(r.locality)} · ${esc(r.feeder)} · ${esc(M.sectionLabel(r))} ${esc(r.zone)} · ${esc(teamLabel(r.assignee,r.operator))}</small>${returnedText}<p><strong>${km(total)} planejados</strong> · ${km(done.metres)} confirmados na rota · ${km(credited)} creditados no total · ${km(remaining)} pendentes${allDone>done.metres+.01?' · '+km(allDone-done.metres)+' vistoriados no histórico ou em outra rota':''}${day||month?' · '+km(inFilter)+' vistoriados no período':''}${last?' · última em '+esc(last.day):''}${esc(shared)}${targets.length?' · prazo '+esc(targets.at(-1).day.split('-').reverse().join('/')):''}</p><div class="route-buttons"><label class="map-check"><input type="checkbox" data-route-choice="${esc(r.id)}"${selectedPublished.has(r.id)?' checked':''}> Selecionar para o mapa</label><button type="button" data-route-map="${esc(r.id)}">Ver rota</button>${returned?'':`<button type="button" class="secondary" data-route-withdraw="${esc(r.id)}">Retirar do inspetor</button>`}${!r.outlet&&!returned?`<button type="button" class="secondary" data-route-outlet="${esc(r.id)}">Vincular saída da subestação</button>`:''}${isTest(r)?`<button type="button" class="secondary" data-route-test-delete="${esc(r.id)}">Excluir homologação</button>`:`<button type="button" class="secondary" data-route-test-mark="${esc(r.id)}">Marcar como homologação</button>`}</div></div>`;
+   const deleteHistory=manuallyReturned(r)?`<button type="button" class="secondary" data-route-archive="${esc(routeScope(r))}">Excluir do histórico</button>`:'';
+   return `<div class="route-result"><strong>${esc(r.campaign?.name||r.name)}${isTest(r)?' · Homologação':''}</strong><small>${esc(r.locality)} · ${esc(r.feeder)} · ${esc(M.sectionLabel(r))} ${esc(r.zone)} · ${esc(teamLabel(r.assignee,r.operator))}</small>${returnedText}<p><strong>${km(total)} planejados</strong> · ${km(done.metres)} confirmados na rota · ${km(credited)} creditados no total · ${km(remaining)} pendentes${allDone>done.metres+.01?' · '+km(allDone-done.metres)+' vistoriados no histórico ou em outra rota':''}${day||month?' · '+km(inFilter)+' vistoriados no período':''}${last?' · última em '+esc(last.day):''}${esc(shared)}${targets.length?' · prazo '+esc(targets.at(-1).day.split('-').reverse().join('/')):''}</p><div class="route-buttons"><label class="map-check"><input type="checkbox" data-route-choice="${esc(r.id)}"${selectedPublished.has(r.id)?' checked':''}> Selecionar para o mapa</label><button type="button" data-route-map="${esc(r.id)}">Ver rota</button>${deleteHistory}${returned?'':`<button type="button" class="secondary" data-route-withdraw="${esc(r.id)}">Retirar do inspetor</button>`}${!r.outlet&&!returned?`<button type="button" class="secondary" data-route-outlet="${esc(r.id)}">Vincular saída da subestação</button>`:''}${isTest(r)?`<button type="button" class="secondary" data-route-test-delete="${esc(r.id)}">Excluir homologação</button>`:`<button type="button" class="secondary" data-route-test-mark="${esc(r.id)}">Marcar como homologação</button>`}</div></div>`;
   }).join('')||'<p>Nenhuma rota neste filtro.</p>';
   paintRouteMapButtons();
   paintKpis();
  }
+ const manualScopes=()=>[...new Set(snapshot.routes.filter(manuallyReturned).map(routeScope))];
  function paintRouteMapButtons(){
+  const count=manualScopes().length,archive=$('routeArchiveAll');
+  archive.hidden=!count;
+  archive.disabled=archiving||!count;
+  archive.textContent=count?'Excluir devoluções manuais ('+count+')':'Excluir devoluções manuais';
+  for(const button of $('routePublished').querySelectorAll('[data-route-archive]'))button.disabled=archiving;
   $('routeShowSelected').disabled=!publishedGroups.some(group=>selectedPublished.has(group[0].id));
   $('routeShowAll').disabled=!publishedGroups.length;
   $('routeClearPublished').disabled=!shownPublished.length;
@@ -513,6 +523,29 @@
   $('routeHistoryStatus').textContent=groups.length?groups.length+' rota(s) no mapa. Verde indica vistoria confirmada nesta rota. Vermelho indica pendência. Cinza indica cobertura anterior.':'';
   paintRouteMapButtons();
  }
+ function redrawPublished(){
+  if(!shownPublished.length)return;
+  const shown=new Set(shownPublished);
+  showPublished(M.campaignParts(snapshot.routes.filter(visibleInHistory)).filter(group=>shown.has(group[0].id)),false);
+ }
+ async function archiveHistory(scopeIds,message){
+  if(archiving||!scopeIds.length||!confirm(message+' As vistorias já registradas continuam contabilizadas.'))return;
+  const feedback=$('routeHistoryStatus'),selected=new Set(scopeIds);
+  archiving=true;paintRouteMapButtons();
+  feedback.textContent='Excluindo do histórico de rotas…';
+  try{
+   const {archived,archivedAt}=await api('/api/routes/history/archive',{scopeIds});
+   await refreshPromise?.catch(()=>{});
+   snapshot={...snapshot,routes:snapshot.routes.map(route=>{
+    if(!manuallyReturned(route)||!selected.has(routeScope(route)))return route;
+    selectedPublished.delete(route.id);
+    return {...route,returned:{...route.returned,historyArchivedAt:archivedAt}};
+   })};
+   paint();redrawPublished();
+   feedback.textContent=archived?archived+' rota(s) removida(s) do histórico e do mapa.':'As rotas selecionadas já foram removidas do histórico.';
+  }catch(error){feedback.textContent=error.message;}
+  finally{archiving=false;paintRouteMapButtons();}
+ }
  $('routePublished').onchange=e=>{
   const id=e.target.dataset.routeChoice;
   if(!id)return;
@@ -521,13 +554,18 @@
  };
  $('routeShowSelected').onclick=()=>showPublished(publishedGroups.filter(group=>selectedPublished.has(group[0].id)));
  $('routeShowAll').onclick=()=>showPublished(publishedGroups);
+ $('routeArchiveAll').onclick=()=>{
+  const scopes=manualScopes();
+  return archiveHistory(scopes,'Excluir '+scopes.length+' rota(s) devolvida(s) pela Gestão do histórico e do mapa, incluindo as que estão fora do filtro atual?');
+ };
  $('routeClearPublished').onclick=()=>{
   showPublished([],false);
   selectedPublished.clear();paint();
  };
  $('routePublished').onclick=async e=>{
-   const {routeOutlet:legacyOutlet,routeTestDelete:remove,routeTestMark:mark}=e.target.dataset;
+   const {routeOutlet:legacyOutlet,routeTestDelete:remove,routeTestMark:mark,routeArchive:archive}=e.target.dataset;
    const historyStatus=$('routeHistoryStatus');
+   if(archive)return archiveHistory([archive],'Excluir esta devolução do histórico e do mapa?');
    if(legacyOutlet){
     const group=M.campaignParts(snapshot.routes).find(parts=>parts[0].id===legacyOutlet);
     if(group)window.CampoControlMap?.routeOverlay?.(group.flatMap(part=>part.spans),new Map(),true,M.bufferMetres(group[0].buffer));
@@ -602,7 +640,7 @@
  let refreshPromise=null,lastRouteLoad=0,lastRosterLoad=0;
  async function readRoutes(){
   if(!window.CampoControl?.authorized())return;
-  const state=await api('/api/routes?coverage=1');
+  const state=await api('/api/routes?coverage=1&includeArchived=1');
   if(!window.CampoControl?.authorized())return;
   snapshot=state;
   lastRouteLoad=Date.now();
@@ -610,10 +648,7 @@
   if(Date.now()-lastRosterLoad>=300000)await refreshRoster();
   if(!window.CampoControl?.authorized())return;
   paint();
-  if(shownPublished.length){
-   const shown=new Set(shownPublished);
-   showPublished(M.campaignParts(snapshot.routes).filter(group=>shown.has(group[0].id)),false);
-  }
+  redrawPublished();
  }
  async function refreshRoster(){
   const [accounts,teams]=await Promise.all([api('/api/admin/users').catch(()=>null),api('/api/admin/gerencial/equipes').catch(()=>null)]);
@@ -643,7 +678,7 @@
  window.CampoRoutePlanner={
   refresh:load,
   poll(){if(Date.now()-lastRouteLoad>=60000)load();},
-  updateBusy:()=>Boolean(job||selecting||draft.length),
+  updateBusy:()=>Boolean(job||selecting||draft.length||archiving),
   picking:()=>selecting&&!job,
   select(f){
    if(!$('routePlan').open||!selecting||job)return false;
