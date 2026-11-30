@@ -18,6 +18,21 @@
    <h4 id="veraFeederCoverageTitle">Cobertura por alimentador e chave</h4>
    <p class="small" data-progress="feederCoverageNote"></p>
    <p class="small" data-progress="feederSourcesNote" role="status"></p>
+   <p class="small" data-progress="manualStatus" role="status"></p>
+   <dialog class="route-return-dialog" data-progress="manualDialog" aria-labelledby="veraManualTitle">
+    <form data-progress="manualForm">
+     <h4 id="veraManualTitle">Confirmar inspeção manual</h4>
+     <p data-progress="manualSummary"></p>
+     <label>Referência da vistoria realizada (OS, relatório ou justificativa)
+      <textarea data-progress="manualReason" required maxlength="480" rows="3"></textarea>
+     </label>
+     <div class="route-buttons">
+      <button type="submit" data-progress="manualSubmit">Confirmar saldo</button>
+      <button type="button" data-progress="manualCancel">Cancelar</button>
+     </div>
+     <p class="small" data-progress="manualError" role="status"></p>
+    </form>
+   </dialog>
    <div class="vera-progress-filters vera-feeder-filters">
     <label>Escopo<select data-progress="feederScope"><option value="pactuado">Pactuado VERA · T1 + T2 geral e T3 urbano</option><option value="all">Rede geral · todos os trechos e perímetros</option></select></label>
     <label>Cobertura até<select data-progress="feederYear"><option value="">Todos os anos até hoje</option></select></label>
@@ -114,6 +129,7 @@
   </div>`;
  const get=name=>root.querySelector('[data-progress="'+name+'"]');
  let history,sgm,historyUpdatedAt,sgmUpdatedAt,snapshot={},ledger=null,selection=null;
+ let manual=[],manualSelection=null,manualSaving=false,keyCountsCache=null;
  let park=null,parkUpdatedAt=null,parkSource=null,parkAt='',covered=null,parkError='',dec=null,decUpdatedAt=null;
  let feederCovered=null,feederAt='';
  let pruning=null,pruningError='',pruningRequest=null,mapped=null,mappedError='',mappedRequest=null;
@@ -143,7 +159,7 @@
   return {field,period:field==='day'?get('month').value:year,feeder:get('feeder').value,section:get('section').value};
  }
  function rebuild(){
-  ledger=core.ledger(history||{},sgm||{},snapshot);
+  ledger=core.ledger(history||{},sgm||{},snapshot,manual);
   covered=null;
   feederCovered=null;
   ranges=null;
@@ -211,6 +227,50 @@
  const coverageCells=row=>[feederPercent(row),km(row.total),km(row.done),km(row.pending),
   row.lastInspection?dateBR(row.lastInspection):'—',row.sources.length?row.sources.join(' · '):'—'];
  const coverageLabels=['Avanço','Rede (km)','Inspecionado (km)','Falta (km)','Último registro','Fontes'];
+ function openManual(feeder,row){
+  if(get('manualDialog').open)return;
+  manualSelection={id:crypto.randomUUID(),feeder,block:row.block,groups:row.groups,parkVersion:parkUpdatedAt,
+   pendingSpans:row.spans-row.complete,pendingMetres:row.pending};
+  const filters=[get('feederScope').selectedOptions[0]?.textContent,get('feederSection').selectedOptions[0]?.textContent,
+   get('feederPerimeter').selectedOptions[0]?.textContent,get('feederSet').value].filter(Boolean);
+  get('manualSummary').textContent=feeder+' · '+(row.block||'Sem chave')+' · '+int(manualSelection.pendingSpans)+
+   ' vãos com saldo · '+km(row.pending)+' km. Recorte: '+filters.join(' · ')+'. Confirme apenas a rede que já foi vistoriada.';
+  get('manualForm').reset();get('manualError').textContent='';get('manualStatus').textContent='';
+  get('manualDialog').showModal();
+ }
+ get('manualCancel').onclick=()=>get('manualDialog').close();
+ get('manualDialog').addEventListener('cancel',event=>{if(manualSaving)event.preventDefault();});
+ get('manualForm').onsubmit=async event=>{
+  event.preventDefault();
+  const reason=get('manualReason').value.trim();
+  if(!manualSelection||manualSaving||!reason)return;
+  const current=generation;
+  manualSaving=true;
+  get('manualSubmit').disabled=get('manualCancel').disabled=true;
+  get('manualError').textContent='Gravando confirmação…';
+  try{
+   const {manual:record}=await window.CampoControl.api('/api/vera/progress?dataset=manual',{...manualSelection,reason});
+   if(current!==generation)return;
+   if(!manual.some(item=>item.id===record.id))manual.push(record);
+   get('manualDialog').close();
+   rebuild();
+   get('manualStatus').textContent=km(record.metres)+' km confirmados em '+record.feeder+' · '+(record.block||'Sem chave')+'.';
+   window.CampoRoutePlanner?.refresh?.();
+  }catch(error){if(current===generation)get('manualError').textContent=error.message;}
+  finally{manualSaving=false;get('manualSubmit').disabled=get('manualCancel').disabled=false;}
+ };
+ function manualCell(feeder,row,canConfirm){
+  const cell=el('div');
+  if(canConfirm&&row.spans>row.complete&&row.pending>0)cell.append(button('Confirmar saldo',()=>openManual(feeder,row)));
+  if(row.sources.includes('Confirmação manual')){
+   const log=el('details');log.append(el('summary','Histórico manual'));
+   for(const record of manual.filter(item=>item.feeder===feeder&&item.block===row.block&&item.day<=feederAt)){
+    log.append(el('p',stamp(record.createdAt)+' · '+record.actorName+' · '+km(record.metres)+' km · '+record.reason));
+   }
+   cell.append(log);
+  }
+  return cell.hasChildNodes()?cell:'—';
+ }
  function renderFeeders(){
   const target=get('feederCoverage'),totals=get('feederCoverageTotals'),note=get('feederCoverageNote');
   const sourcesNote=get('feederSourcesNote');
@@ -228,6 +288,12 @@
   }
   const key=get('feederKey').value.trim(),selector=get('feederSet');
   const pactuado=get('feederScope').value==='pactuado',treeCounts=window.CampoParque?.treeCounts?.();
+  const feederCore=CampoVeraFeederCoverage;
+  if(treeCounts&&(keyCountsCache?.counts!==treeCounts||keyCountsCache?.park!==park)){
+   const trees=window.CampoParque.unifiedSnapshot()?.trees||[];
+   keyCountsCache={counts:treeCounts,park,byKey:feederCore.treeKeyCounts(trees,park,core.parkSpanIndex)};
+  }
+  const canConfirm=asOf===today&&park.territorial;
   const result=CampoVeraFeederCoverage.feederReport(feederCovered,{feeder:get('coverageFeeder').value,section:get('feederSection').value,
    perimeter:get('feederPerimeter').value,block:key,conjunto:conjuntoRef?selector.value:'',status:get('feederStatus').value,
    reference:conjuntoRef,eligible:pactuado?core.pactuado:undefined});
@@ -245,7 +311,7 @@
   }
   selector.disabled=!conjuntoRef;
   note.textContent=(pactuado?'Pactuado VERA':'Rede geral')+' · Cobertura até '+dateBR(asOf)+
-   ' · A partir de 99,9%, o avanço aparece como 100%. O saldo em km mantém a medição original. Árvores são contadas no parque ativo por alimentador.'+
+   ' · A partir de 99,9%, o avanço aparece como 100%. Árvores são contadas no parque ativo por alimentador e chave.'+
    (conjuntoError?' · '+conjuntoError:conjuntoRef?' · Conjunto vinculado pelo cadastro central de chaves.':' · Carregando referência de conjuntos…');
   sourcesNote.textContent=sgm?(sgmUpdatedAt?'SGM recebido em '+stamp(sgmUpdatedAt)+'. ':'SGM disponível. ')+
    'Cada faixa do vão conta uma vez no cadastro de rede.':
@@ -271,8 +337,10 @@
     if(!parent)return;
     const detail=parent.nextElementSibling;
     detail.hidden=!open;
-    if(open&&!detail.cells[0].firstChild)table(detail.cells[0],['Chave',...coverageLabels],
-     row.keys.map(item=>[item.block||'Sem chave',...coverageCells(item)]),'');
+    if(open&&!detail.cells[0].firstChild)table(detail.cells[0],['Chave','Árvores',...coverageLabels,'Confirmar inspeção manual'],
+     row.keys.map(item=>[item.block||'Sem chave',
+      treeCounts?int(keyCountsCache.byKey.get(feederCore.treeKey(row.feeder,item.block))||0):'—',
+      ...coverageCells(item),manualCell(row.feeder,item,canConfirm)]),'');
    }
    return {row,toggle,paintDetail};
   });
@@ -565,6 +633,8 @@
    const result=await window.CampoControl.api('/api/vera/progress');
    if(current!==generation)return;
    ({history,sgm,historyUpdatedAt,sgmUpdatedAt,dec,decUpdatedAt}=result);
+   const known=new Map([...manual,...(result.manual||[])].map(record=>[record.id,record]));
+   manual=[...known.values()];
    requestError='';
    lastLoad=Date.now();
    if(!result.parkUpdatedAt){park=null;parkUpdatedAt=null;parkError='';}
@@ -636,6 +706,8 @@
  window.addEventListener('campo-control-logout',()=>{
   generation++;lastLoad=0;pending=false;requestError='';
   history=sgm=historyUpdatedAt=sgmUpdatedAt=null;snapshot={};ledger=selection=null;
+  manual=[];manualSelection=keyCountsCache=null;get('manualStatus').textContent='';
+  if(get('manualDialog').open)get('manualDialog').close();
   park=parkUpdatedAt=parkSource=covered=feederCovered=dec=decUpdatedAt=null;parkAt=feederAt=parkError='';
   pruning=mapped=pruningRequest=mappedRequest=null;pruningError=mappedError='';
   selectedPruning.clear();pruningVisible=[];keyPage=pruningPage=0;ranges=null;mapRequest++;

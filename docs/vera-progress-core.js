@@ -13,7 +13,7 @@ const CampoVeraProgress=(()=>{
   }
   return [...byId.values()];
  }
- function ledger(history={},sgm={},snapshot={}){
+ function ledger(history={},sgm={},snapshot={},manual=[]){
   const meta=new Map(),events=[];
   function add(row,source,canonical=true,start=0,end=FULL){
    const [day,rawId,metres,feeder,block,section,zone,order]=row;
@@ -44,7 +44,13 @@ const CampoVeraProgress=(()=>{
   }
   events.sort((a,b)=>a.day.localeCompare(b.day)||Number(b.source==='VERA')-Number(a.source==='VERA'));
   const routesOnly=events.filter(event=>event.source==='ARBORA');
-  return {credited:credit(events,meta),routesOnly:credit(routesOnly,meta),events,trees:history.trees||[],orders:combineOrders(history,sgm)};
+  const credited=credit(events,meta);
+  if(manual.length){
+   for(const record of manual)for(const [id,start,end] of record.ranges)
+    events.push({day:record.day,id,start,end,source:'Confirmação manual',order:record.id});
+   events.sort((a,b)=>a.day.localeCompare(b.day));
+  }
+  return {credited,routesOnly:credit(routesOnly,meta),events,trees:history.trees||[],orders:combineOrders(history,sgm)};
  }
  function credit(events,meta){
   const ranges=new Map(),credited=[];
@@ -149,21 +155,21 @@ const CampoVeraProgress=(()=>{
   for(const [id,visits] of ranges)ranges.set(id,CampoRoutes.merge(visits));
   return ranges;
  }
+ function parkSpanIndex(ids,id){
+  let low=0,high=ids.length;
+  while(low<high){
+   const mid=Math.floor((low+high)/2);
+   if(ids[mid]<id)low=mid+1;
+   else high=mid;
+  }
+  return ids[low]===id?low:-1;
+ }
  function parkCoverage(data,catalogue,asOf,withSources=false){
   const {ids,metres,groupIds,totals}=catalogue;
   const coverage=totals.map(group=>({...group,done:0,complete:0,partial:0}));
   const ranges=rangesAt(data.events,asOf);
-  function spanIndex(id){
-   let low=0,high=ids.length;
-   while(low<high){
-    const mid=Math.floor((low+high)/2);
-    if(ids[mid]<id)low=mid+1;
-    else high=mid;
-   }
-   return ids[low]===id?low:-1;
-  }
   for(const [id,visits] of ranges){
-   const index=spanIndex(id);
+   const index=parkSpanIndex(ids,id);
    if(index===-1)continue;
    const length=visits.reduce((sum,[start,end])=>sum+end-start,0);
    const group=coverage[groupIds[index]];
@@ -173,7 +179,7 @@ const CampoVeraProgress=(()=>{
   }
   if(withSources)for(const event of data.events){
    if(event.day>asOf)break;
-   const index=spanIndex(event.id);
+   const index=parkSpanIndex(ids,event.id);
    if(index===-1)continue;
    const group=coverage[groupIds[index]];
    const source=event.source==='VERA'?'VERA '+event.day.slice(0,4):event.source;
@@ -250,6 +256,6 @@ const CampoVeraProgress=(()=>{
   return [...sections.values(),total].map(group=>({...group,done:Math.min(group.done,group.total),
    pending:Math.max(0,group.total-group.done),progress:group.total?Math.min(1,group.done/group.total):null}));
  }
- return {ledger,select,annual,parkCatalogue,parkCoverage,parkReport,pactuado,opportunities,pendingSpans,rangesAt,pruningPostId,pruningComparison,targets};
+ return {ledger,select,annual,parkCatalogue,parkCoverage,parkReport,parkSpanIndex,pactuado,opportunities,pendingSpans,rangesAt,pruningPostId,pruningComparison,targets};
 })();
 if(typeof module!=='undefined')module.exports=CampoVeraProgress;

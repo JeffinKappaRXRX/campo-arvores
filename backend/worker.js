@@ -840,7 +840,7 @@ const CampoVeraProgress=(()=>{
   }
   return [...byId.values()];
  }
- function ledger(history={},sgm={},snapshot={}){
+ function ledger(history={},sgm={},snapshot={},manual=[]){
   const meta=new Map(),events=[];
   function add(row,source,canonical=true,start=0,end=FULL){
    const [day,rawId,metres,feeder,block,section,zone,order]=row;
@@ -871,7 +871,13 @@ const CampoVeraProgress=(()=>{
   }
   events.sort((a,b)=>a.day.localeCompare(b.day)||Number(b.source==='VERA')-Number(a.source==='VERA'));
   const routesOnly=events.filter(event=>event.source==='ARBORA');
-  return {credited:credit(events,meta),routesOnly:credit(routesOnly,meta),events,trees:history.trees||[],orders:combineOrders(history,sgm)};
+  const credited=credit(events,meta);
+  if(manual.length){
+   for(const record of manual)for(const [id,start,end] of record.ranges)
+    events.push({day:record.day,id,start,end,source:'Confirmação manual',order:record.id});
+   events.sort((a,b)=>a.day.localeCompare(b.day));
+  }
+  return {credited,routesOnly:credit(routesOnly,meta),events,trees:history.trees||[],orders:combineOrders(history,sgm)};
  }
  function credit(events,meta){
   const ranges=new Map(),credited=[];
@@ -976,21 +982,21 @@ const CampoVeraProgress=(()=>{
   for(const [id,visits] of ranges)ranges.set(id,CampoRoutes.merge(visits));
   return ranges;
  }
+ function parkSpanIndex(ids,id){
+  let low=0,high=ids.length;
+  while(low<high){
+   const mid=Math.floor((low+high)/2);
+   if(ids[mid]<id)low=mid+1;
+   else high=mid;
+  }
+  return ids[low]===id?low:-1;
+ }
  function parkCoverage(data,catalogue,asOf,withSources=false){
   const {ids,metres,groupIds,totals}=catalogue;
   const coverage=totals.map(group=>({...group,done:0,complete:0,partial:0}));
   const ranges=rangesAt(data.events,asOf);
-  function spanIndex(id){
-   let low=0,high=ids.length;
-   while(low<high){
-    const mid=Math.floor((low+high)/2);
-    if(ids[mid]<id)low=mid+1;
-    else high=mid;
-   }
-   return ids[low]===id?low:-1;
-  }
   for(const [id,visits] of ranges){
-   const index=spanIndex(id);
+   const index=parkSpanIndex(ids,id);
    if(index===-1)continue;
    const length=visits.reduce((sum,[start,end])=>sum+end-start,0);
    const group=coverage[groupIds[index]];
@@ -1000,7 +1006,7 @@ const CampoVeraProgress=(()=>{
   }
   if(withSources)for(const event of data.events){
    if(event.day>asOf)break;
-   const index=spanIndex(event.id);
+   const index=parkSpanIndex(ids,event.id);
    if(index===-1)continue;
    const group=coverage[groupIds[index]];
    const source=event.source==='VERA'?'VERA '+event.day.slice(0,4):event.source;
@@ -1077,7 +1083,7 @@ const CampoVeraProgress=(()=>{
   return [...sections.values(),total].map(group=>({...group,done:Math.min(group.done,group.total),
    pending:Math.max(0,group.total-group.done),progress:group.total?Math.min(1,group.done/group.total):null}));
  }
- return {ledger,select,annual,parkCatalogue,parkCoverage,parkReport,pactuado,opportunities,pendingSpans,rangesAt,pruningPostId,pruningComparison,targets};
+ return {ledger,select,annual,parkCatalogue,parkCoverage,parkReport,parkSpanIndex,pactuado,opportunities,pendingSpans,rangesAt,pruningPostId,pruningComparison,targets};
 })();
 if(typeof module!=='undefined')module.exports=CampoVeraProgress;
 
@@ -1302,18 +1308,19 @@ async function routeKeyRanges(db,route,check){
  if(check.segments.some(id=>!byId.has(id)))throw sharedError('A chave ou derivação não pertence a esta rota.',409);
  return check.segments.flatMap(id=>byId.get(id).ids.map(spanId=>({spanId,start:0,end:CampoRoutes.FULL})));
 }
-async function inspectionCoverage(env,db){
- const [history,sgm,result]=await Promise.all([
+async function inspectionCoverage(env,db,manualRecords){
+ const [history,sgm,result,manual]=await Promise.all([
   env.LOGIN_GUARD?.get(VERA_PROGRESS_HISTORY,'json'),
   env.LOGIN_GUARD?.get(VERA_PROGRESS_SGM,'json'),
-  db.prepare("SELECT r.id,r.data route,v.data visit,t.data returned FROM campo_route_visits v JOIN campo_routes r ON r.id=v.route_id LEFT JOIN campo_route_returns t ON t.scope_id=COALESCE(json_extract(r.data,'$.campaign.id'),r.id)").all()
+  db.prepare("SELECT r.id,r.data route,v.data visit,t.data returned FROM campo_route_visits v JOIN campo_routes r ON r.id=v.route_id LEFT JOIN campo_route_returns t ON t.scope_id=COALESCE(json_extract(r.data,'$.campaign.id'),r.id)").all(),
+  manualRecords??veraManualRecords(db)
  ]);
  const routes=new Map(),visits=[];
  for(const row of result.results){
   if(!routes.has(row.id))routes.set(row.id,{...JSON.parse(row.route),...(row.returned?{returned:JSON.parse(row.returned)}:{})});
   visits.push(JSON.parse(row.visit));
  }
- const source=CampoVeraProgress.ledger(history||{},sgm||{},{routes:[...routes.values()],visits});
+ const source=CampoVeraProgress.ledger(history||{},sgm||{},{routes:[...routes.values()],visits},manual);
  return CampoVeraProgress.rangesAt(source.events,CampoRoutes.day(Date.now()));
 }
 function inspectionRemainder(ranges,coverage){
@@ -2804,7 +2811,7 @@ async function controlSuggestions(request,env,db){
 const VERA_GENERATION=/^[a-z0-9-]{8,40}$/,VERA_ID=/^[A-Za-z0-9_-]{1,40}$/,VERA_IMAGE=/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i;
 const veraMissingTable=e=>/no such table/i.test(String(e?.message||e));
 // Só o necessário para a prévia de risco: nunca fotos, nem identificação de quem inspecionou além do nome já exibido no painel.
-function veraLiveRecord(r,review){return {id:r.id,veraPositionOnly:r.veraPositionOnly===true,managementPosition:r.managementPosition===true,review:review||null,count:r.count??null,photoAsset:(r.photos||[]).find(p=>p.assetId)?.assetId||'',species:r.species||'',height:r.height??null,dap:r.dap??null,circ:r.circ??null,mt:r.mt===true,bt:r.bt===true,mtDistance:r.mtDistance??null,btDistance:r.btDistance??null,position:r.position||'',projection:r.projection||'',lat:r.lat??null,lon:r.lon??null,pole:r.pole||'',span:r.span||'',feeder:r.feeder||'',poda:r.poda||'',note:String(r.note||'').slice(0,300),createdAt:r.createdAt||null,updatedAt:r.updatedAt||null,actor:r.sharedActor||r.lastInspector||r.inspector||''};}
+function veraLiveRecord(r,review){return {id:r.id,veraPositionOnly:r.veraPositionOnly===true,managementPosition:r.managementPosition===true,review:review||null,count:r.count??null,photoAsset:(r.photos||[]).find(p=>p.assetId)?.assetId||'',species:r.species||'',height:r.height??null,dap:r.dap??null,circ:r.circ??null,mt:r.mt===true,bt:r.bt===true,mtDistance:r.mtDistance??null,btDistance:r.btDistance??null,position:r.position||'',projection:r.projection||'',lat:r.lat??null,lon:r.lon??null,pole:r.pole||'',span:r.span||'',feeder:r.feeder||'',key:r.key||r.chave||'',poda:r.poda||'',note:String(r.note||'').slice(0,300),createdAt:r.createdAt||null,updatedAt:r.updatedAt||null,actor:r.sharedActor||r.lastInspector||r.inspector||''};}
 // Para o mapa do inspetor: só o que ele precisa para achar e atualizar a árvore. Clientes e prioridade ficam no painel.
 function veraFieldRow(t){return {id:t.id,lat:t.lat,lon:t.lon,coordOriginal:t.coordOriginal,especies:t.especies,qtd:t.qtd,altura:t.altura,dap:t.dap,origemDap:t.origemDap,distMT:t.distMT,distBT:t.distBT,distAT:t.distAT,projecao:t.projecao,classe:t.classe,acao:t.acao,poste:t.poste,vao:t.vao,alimentador:t.alimentador,ano:t.ano,logradouro:t.logradouro,observacao:t.observacao,poda:t.poda,registro:t.registro,seq:t.seq,nArvores:t.nArvores,origemArvore:t.origemArvore,metodo:t.metodo,confianca:t.confianca,fonte:t.fonte,especieConf:t.especieConf};}
 // Volta para a planilha: tudo que o campo cadastrou, sem as fotos, que vêm uma a uma por field-photo.
@@ -2876,6 +2883,7 @@ const VERA_PROGRESS_PARK='arbora:vera-progress:park-v1';
 const VERA_PROGRESS_DEC='arbora:vera-progress:dec-v1';
 const VERA_PROGRESS_PRUNING='arbora:vera-progress:pruning-v1';
 const VERA_PROGRESS_LIMIT=8000000;
+const VERA_MANUAL_TABLE='CREATE TABLE IF NOT EXISTS campo_vera_manual (id TEXT PRIMARY KEY, data TEXT NOT NULL)';
 const progressTxt=(value,size)=>typeof value==='string'&&value.length<=size;
 const progressDay=value=>progressTxt(value,10)&&/^20\d\d-\d\d-\d\d$/.test(value)&&
  Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
@@ -2971,10 +2979,69 @@ async function veraPruningMapped(env){
  const archiveRequired=Boolean(env.GOOGLE_SCRIPT_URL&&env.GOOGLE_SCRIPT_TOKEN);
  return json({byPost:[...byPost],complete:!archiveRequired||data.archive.available&&!data.archive.error});
 }
+async function veraManualRecords(db){
+ try{
+  const {results}=await db.prepare('SELECT rowid revision,data FROM campo_vera_manual ORDER BY rowid').all();
+  return results.map(row=>({...JSON.parse(row.data),revision:row.revision}));
+ }catch(e){if(centralMissingTable(e))return [];throw e;}
+}
+async function veraManualConfirm(request,env){
+ const {id,feeder,block,groups,parkVersion,pendingSpans,pendingMetres,reason:raw}=await sharedBody(request,500000)||{};
+ const reason=typeof raw==='string'?raw.trim():'';
+ if(!CampoRoutes.identifier(id)||!progressTxt(feeder,100)||!feeder||!progressTxt(block,100)||
+  !reason||reason.length>480||!Array.isArray(groups)||!groups.length||groups.length>40000||
+  !groups.every(group=>Number.isInteger(group)&&group>=0)||!Number.isSafeInteger(pendingSpans)||pendingSpans<=0||
+  !Number.isFinite(pendingMetres)||pendingMetres<=0)throw sharedError('Informe o recorte e a evidência da vistoria realizada.');
+ const db=await adminDb(env);
+ await db.batch(ROUTE_TABLES.map(sql=>db.prepare(sql)));
+ await db.prepare(VERA_MANUAL_TABLE).run();
+ const saved=await db.prepare('SELECT data FROM campo_vera_manual WHERE id=?').bind(id).first();
+ if(saved)return json({manual:JSON.parse(saved.data)});
+ const [catalogue,manual]=await Promise.all([
+  env.LOGIN_GUARD.getWithMetadata(VERA_PROGRESS_PARK,'json'),veraManualRecords(db)
+ ]);
+ if(catalogue.value?.version!==2||!parkVersion||catalogue.metadata?.updatedAt!==parkVersion)
+  throw sharedError('O cadastro de vãos mudou. Atualize o painel e confira o recorte.',409);
+ const {ids,metres,groupIds,groups:catalogueGroups}=catalogue.value,selected=new Set(groups);
+ if(groups.some(index=>catalogueGroups[index]?.[0]!==feeder||catalogueGroups[index]?.[2]!==block))
+  throw sharedError('O recorte contém vãos de outra chave ou de outro alimentador.');
+ const verified=await inspectionCoverage(env,db,manual),ranges=[];
+ let number=0,distance=0;
+ for(let i=0;i<ids.length;i++){
+  if(!selected.has(groupIds[i]))continue;
+  const missing=CampoRoutes.remaining(verified.get(ids[i]));
+  if(missing.length)number++;
+  for(const [start,end] of missing){
+   ranges.push([ids[i],start,end]);
+   distance+=metres[i]*(end-start)/CampoRoutes.FULL;
+  }
+ }
+ if(number!==pendingSpans||Math.abs(distance-pendingMetres)>.005)
+  throw sharedError('O saldo mudou. Atualize o painel e confira os vãos antes de confirmar.',409);
+ const createdAt=new Date().toISOString(),day=CampoRoutes.day(createdAt);
+ const record={id,feeder,block,reason,day,createdAt,actor:env.CAMPO_USER?.id||'administrator',
+  actorName:env.CAMPO_USER?.name||'Administrador',spans:number,metres:distance,ranges};
+ const payload=JSON.stringify(record);
+ if(new TextEncoder().encode(payload).length>500000)throw sharedError('Recorte muito extenso. Filtre por trecho ou perímetro e confirme em partes.',413);
+ const write=await db.prepare(`INSERT OR IGNORE INTO campo_vera_manual(id,data) SELECT ?,?
+  WHERE NOT EXISTS (SELECT 1 FROM campo_vera_manual WHERE rowid>?)`)
+  .bind(id,payload,manual.at(-1)?.revision||0).run();
+ if(!write.meta?.changes){
+  const retry=await db.prepare('SELECT data FROM campo_vera_manual WHERE id=?').bind(id).first();
+  if(!retry)throw sharedError('Outra confirmação foi gravada. Atualize o painel e confira o saldo.',409);
+  return json({manual:JSON.parse(retry.data)});
+ }
+ await realtimePublish(env,'route-return');
+ return json({manual:record},201);
+}
 async function veraProgressAPI(request,env){
  try{
   if(!isAdministrator(request,env))throw sharedError('Acompanhamento VERA restrito ao administrador.',403);
   const scope=new URL(request.url).searchParams.get('dataset');
+  if(scope==='manual'){
+   if(request.method!=='POST')throw sharedError('Use POST.',405);
+   return await veraManualConfirm(request,env);
+  }
   if(scope==='pruning-mapped'){
    if(request.method!=='GET')throw sharedError('Use GET.',405);
    return await veraPruningMapped(env);
@@ -2993,13 +3060,15 @@ async function veraProgressAPI(request,env){
    if(!result.value)throw sharedError(scope==='park'?'Cadastro de vãos ainda não disponível.':'Histórico MO PODA ainda não disponível.',404);
    return new Response(result.value,{headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store'}});
   }
-  const [history,sgm,dec,park]=await Promise.all([
+  const [history,sgm,dec,park,manual]=await Promise.all([
    store.getWithMetadata(VERA_PROGRESS_HISTORY,'json'),store.getWithMetadata(VERA_PROGRESS_SGM,'json'),
-   store.getWithMetadata(VERA_PROGRESS_DEC,'json'),store.getWithMetadata(VERA_PROGRESS_PARK,'stream')
+   store.getWithMetadata(VERA_PROGRESS_DEC,'json'),store.getWithMetadata(VERA_PROGRESS_PARK,'stream'),
+   veraManualRecords(await adminDb(env))
   ]);
   if(park.value)await park.value.cancel().catch(()=>{});
   return json({history:history.value,historyUpdatedAt:history.metadata?.updatedAt||null,sgm:sgm.value,sgmUpdatedAt:sgm.metadata?.updatedAt||null,
-   dec:dec.value,decUpdatedAt:dec.metadata?.updatedAt||null,parkUpdatedAt:park.metadata?.updatedAt||null});
+   dec:dec.value,decUpdatedAt:dec.metadata?.updatedAt||null,parkUpdatedAt:park.metadata?.updatedAt||null,
+   manual:manual.map(({revision,...record})=>record)});
  }catch(e){return json({error:e.status?e.message:'Avanço VERA temporariamente indisponível.'},e.status||503);}
 }
 async function veraProgressSync(request,env){

@@ -90,18 +90,19 @@ async function routeKeyRanges(db,route,check){
  if(check.segments.some(id=>!byId.has(id)))throw sharedError('A chave ou derivação não pertence a esta rota.',409);
  return check.segments.flatMap(id=>byId.get(id).ids.map(spanId=>({spanId,start:0,end:CampoRoutes.FULL})));
 }
-async function inspectionCoverage(env,db){
- const [history,sgm,result]=await Promise.all([
+async function inspectionCoverage(env,db,manualRecords){
+ const [history,sgm,result,manual]=await Promise.all([
   env.LOGIN_GUARD?.get(VERA_PROGRESS_HISTORY,'json'),
   env.LOGIN_GUARD?.get(VERA_PROGRESS_SGM,'json'),
-  db.prepare("SELECT r.id,r.data route,v.data visit,t.data returned FROM campo_route_visits v JOIN campo_routes r ON r.id=v.route_id LEFT JOIN campo_route_returns t ON t.scope_id=COALESCE(json_extract(r.data,'$.campaign.id'),r.id)").all()
+  db.prepare("SELECT r.id,r.data route,v.data visit,t.data returned FROM campo_route_visits v JOIN campo_routes r ON r.id=v.route_id LEFT JOIN campo_route_returns t ON t.scope_id=COALESCE(json_extract(r.data,'$.campaign.id'),r.id)").all(),
+  manualRecords??veraManualRecords(db)
  ]);
  const routes=new Map(),visits=[];
  for(const row of result.results){
   if(!routes.has(row.id))routes.set(row.id,{...JSON.parse(row.route),...(row.returned?{returned:JSON.parse(row.returned)}:{})});
   visits.push(JSON.parse(row.visit));
  }
- const source=CampoVeraProgress.ledger(history||{},sgm||{},{routes:[...routes.values()],visits});
+ const source=CampoVeraProgress.ledger(history||{},sgm||{},{routes:[...routes.values()],visits},manual);
  return CampoVeraProgress.rangesAt(source.events,CampoRoutes.day(Date.now()));
 }
 function inspectionRemainder(ranges,coverage){

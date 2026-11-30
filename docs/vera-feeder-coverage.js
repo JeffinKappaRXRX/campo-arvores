@@ -15,7 +15,7 @@ const CampoVeraFeederCoverage=(()=>{
    return {...row,done,pending:Math.max(0,row.total-done),progress:row.total?done/row.total:null,sources:[...row.sources].sort()};
   };
   const requiredKey=upper(block);
-  for(const row of coverage){
+  for(const [index,row] of coverage.entries()){
    if(!eligible(row)||!row.feeder||feeder&&row.feeder!==feeder||perimeter&&row.zone!==perimeter||
     section&&(section==='12'?!['1','2'].includes(row.section):row.section!==section))continue;
    const electricalSet=reference?.(row)||'';
@@ -28,8 +28,10 @@ const CampoVeraFeederCoverage=(()=>{
    if(!groups.has(row.feeder))groups.set(row.feeder,{feeder:row.feeder,...metrics(),keys:new Map()});
    const group=groups.get(row.feeder);
    add(group,row);
-   if(!group.keys.has(row.block))group.keys.set(row.block,{block:row.block,...metrics()});
-   add(group.keys.get(row.block),row);
+   if(!group.keys.has(row.block))group.keys.set(row.block,{block:row.block,groups:[],...metrics()});
+   const detail=group.keys.get(row.block);
+   detail.groups.push(index);
+   add(detail,row);
   }
   const ordered=values=>[...values].sort((a,b)=>a.localeCompare(b,'pt-BR',{numeric:true}));
   const total=metrics(),feeders=[];
@@ -49,6 +51,20 @@ const CampoVeraFeederCoverage=(()=>{
   }
   return {feeders,total:format(total),complete,pending,completeKeys,pendingKeys,keys:ordered(availableKeys),conjuntos:ordered(availableSets)};
  }
+ const treeKey=(feeder,block)=>JSON.stringify([upper(feeder),upper(block)]);
+ function treeKeyCounts(trees,park,spanIndex){
+  const counts=new Map();
+  for(const tree of trees){
+   const feeder=upper(tree.alimentador);
+   if(!feeder)continue;
+   const group=park.totals[park.groupIds[spanIndex(park.ids,String(tree.vao??'').trim())]];
+   const block=park.territorial&&group?.feeder===feeder?group.block:
+    tree.raw?.key||tree.chave;
+   const id=treeKey(feeder,block);
+   counts.set(id,(counts.get(id)||0)+1);
+  }
+  return counts;
+ }
  function electricalSetReference(rows,names,indexReferences){
   const byFeeder=new Map();
   for(const row of rows){
@@ -63,6 +79,6 @@ const CampoVeraFeederCoverage=(()=>{
    return row.block?reference.key(row.block):reference.feeder(row.feeder);
   };
  }
- return {feederReport,electricalSetReference,completeForPlanning};
+ return {feederReport,electricalSetReference,completeForPlanning,treeKey,treeKeyCounts};
 })();
 if(typeof module!=='undefined')module.exports=CampoVeraFeederCoverage;

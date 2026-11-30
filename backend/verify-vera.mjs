@@ -110,7 +110,7 @@ assert.equal((await park('&park.alimentador=TAN-01I2')).data.rows.length,205);
 const dataStore=new Map();
 env.LOGIN_GUARD={
  async get(key,type){const saved=dataStore.get(key);return type==='json'&&saved?JSON.parse(saved.value):saved?.value??null;},
- async getWithMetadata(key,type){const saved=dataStore.get(key);return {value:saved?(type==='json'?JSON.parse(saved.value):saved.value):null,metadata:saved?.metadata??null};},
+ async getWithMetadata(key,type){const saved=dataStore.get(key);return {value:saved?(type==='json'?JSON.parse(saved.value):type==='stream'?new Response(saved.value).body:saved.value):null,metadata:saved?.metadata??null};},
  async put(key,value,{metadata}={}){dataStore.set(key,{value,metadata});}
 };
 const file={name:'VERA teste.xlsx',modified:'2026-11-26T12:00:00Z'};
@@ -218,4 +218,24 @@ assert.deepEqual((await call('/api/routes/visit',partial,inspector)).data.visit.
 assert.equal((await call('/api/routes/visit',partial,inspector)).status,200,'retry of a clipped visit is idempotent');
 assert.equal((await call('/api/routes/visit',makeVisit('visit-duplicate',normal.id,'2'),inspector)).status,409);
 assert.equal((await call('/api/routes/visit',makeVisit('visit-reinspection',approved.id,'1'),inspector)).status,200);
+const manualPath='/api/vera/progress?dataset=manual';
+const manualPark={...territorial,ids:['2','8','9'],metres:[800,800,800],groupIds:[0,1,0],groups:[
+ ['TAN-01I2','1','RBR111','URBANO','RIO BRANCO'],['TAN-01I2','3','RBR111','RURAL','RIO BRANCO']
+]};
+const updatedPark=await call('/api/vera/progress?dataset=park',manualPark,auth);
+assert.equal(updatedPark.status,200);
+const manualScope={id:'test-review',feeder:'TAN-01I2',block:'RBR111',groups:[0],parkVersion:updatedPark.data.updatedAt,
+ pendingSpans:1,pendingMetres:800,reason:'Conferido no relatório de vistoria'};
+assert.equal((await call(manualPath,manualScope,inspector)).status,403);
+assert.equal((await call(manualPath,{...manualScope,parkVersion:'old-version'},auth)).status,409);
+assert.equal((await call(manualPath,{...manualScope,pendingMetres:801},auth)).status,409);
+assert.equal((await call(manualPath,{...manualScope,block:'DIFFERENT'},auth)).status,400);
+const confirmation=await call(manualPath,manualScope,auth);
+assert.equal(confirmation.status,201,JSON.stringify(confirmation.data));
+assert.deepEqual(confirmation.data.manual.ranges,[['9',0,10000]]);
+assert.deepEqual((await call(manualPath,manualScope,auth)).data,confirmation.data);
+assert.equal((await call(manualPath,{...manualScope,id:'another-review'},auth)).status,409);
+assert.deepEqual((await call('/api/vera/progress',undefined,auth)).data.manual,[confirmation.data.manual]);
+assert.deepEqual((await call('/api/routes/inspection-check',{ids:['8','9']},auth)).data.completed,['9']);
+assert.equal((await call('/api/routes/visit',makeVisit('visit-after-review',wholeRoute.id,'9'),inspector)).data.code,'inspection_already_complete');
 console.log('PASS VERA: leitura só de administrador, token só para envio, validação, publicação atômica por geração, miniaturas e nenhuma escrita em shared_trees. Banco em memória.');

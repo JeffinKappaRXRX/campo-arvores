@@ -4,6 +4,7 @@ const VERA_PROGRESS_PARK='arbora:vera-progress:park-v1';
 const VERA_PROGRESS_DEC='arbora:vera-progress:dec-v1';
 const VERA_PROGRESS_PRUNING='arbora:vera-progress:pruning-v1';
 const VERA_PROGRESS_LIMIT=8000000;
+const VERA_MANUAL_TABLE='CREATE TABLE IF NOT EXISTS campo_vera_manual (id TEXT PRIMARY KEY, data TEXT NOT NULL)';
 const progressTxt=(value,size)=>typeof value==='string'&&value.length<=size;
 const progressDay=value=>progressTxt(value,10)&&/^20\d\d-\d\d-\d\d$/.test(value)&&
  Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
@@ -99,10 +100,69 @@ async function veraPruningMapped(env){
  const archiveRequired=Boolean(env.GOOGLE_SCRIPT_URL&&env.GOOGLE_SCRIPT_TOKEN);
  return json({byPost:[...byPost],complete:!archiveRequired||data.archive.available&&!data.archive.error});
 }
+async function veraManualRecords(db){
+ try{
+  const {results}=await db.prepare('SELECT rowid revision,data FROM campo_vera_manual ORDER BY rowid').all();
+  return results.map(row=>({...JSON.parse(row.data),revision:row.revision}));
+ }catch(e){if(centralMissingTable(e))return [];throw e;}
+}
+async function veraManualConfirm(request,env){
+ const {id,feeder,block,groups,parkVersion,pendingSpans,pendingMetres,reason:raw}=await sharedBody(request,500000)||{};
+ const reason=typeof raw==='string'?raw.trim():'';
+ if(!CampoRoutes.identifier(id)||!progressTxt(feeder,100)||!feeder||!progressTxt(block,100)||
+  !reason||reason.length>480||!Array.isArray(groups)||!groups.length||groups.length>40000||
+  !groups.every(group=>Number.isInteger(group)&&group>=0)||!Number.isSafeInteger(pendingSpans)||pendingSpans<=0||
+  !Number.isFinite(pendingMetres)||pendingMetres<=0)throw sharedError('Informe o recorte e a evidência da vistoria realizada.');
+ const db=await adminDb(env);
+ await db.batch(ROUTE_TABLES.map(sql=>db.prepare(sql)));
+ await db.prepare(VERA_MANUAL_TABLE).run();
+ const saved=await db.prepare('SELECT data FROM campo_vera_manual WHERE id=?').bind(id).first();
+ if(saved)return json({manual:JSON.parse(saved.data)});
+ const [catalogue,manual]=await Promise.all([
+  env.LOGIN_GUARD.getWithMetadata(VERA_PROGRESS_PARK,'json'),veraManualRecords(db)
+ ]);
+ if(catalogue.value?.version!==2||!parkVersion||catalogue.metadata?.updatedAt!==parkVersion)
+  throw sharedError('O cadastro de vãos mudou. Atualize o painel e confira o recorte.',409);
+ const {ids,metres,groupIds,groups:catalogueGroups}=catalogue.value,selected=new Set(groups);
+ if(groups.some(index=>catalogueGroups[index]?.[0]!==feeder||catalogueGroups[index]?.[2]!==block))
+  throw sharedError('O recorte contém vãos de outra chave ou de outro alimentador.');
+ const verified=await inspectionCoverage(env,db,manual),ranges=[];
+ let number=0,distance=0;
+ for(let i=0;i<ids.length;i++){
+  if(!selected.has(groupIds[i]))continue;
+  const missing=CampoRoutes.remaining(verified.get(ids[i]));
+  if(missing.length)number++;
+  for(const [start,end] of missing){
+   ranges.push([ids[i],start,end]);
+   distance+=metres[i]*(end-start)/CampoRoutes.FULL;
+  }
+ }
+ if(number!==pendingSpans||Math.abs(distance-pendingMetres)>.005)
+  throw sharedError('O saldo mudou. Atualize o painel e confira os vãos antes de confirmar.',409);
+ const createdAt=new Date().toISOString(),day=CampoRoutes.day(createdAt);
+ const record={id,feeder,block,reason,day,createdAt,actor:env.CAMPO_USER?.id||'administrator',
+  actorName:env.CAMPO_USER?.name||'Administrador',spans:number,metres:distance,ranges};
+ const payload=JSON.stringify(record);
+ if(new TextEncoder().encode(payload).length>500000)throw sharedError('Recorte muito extenso. Filtre por trecho ou perímetro e confirme em partes.',413);
+ const write=await db.prepare(`INSERT OR IGNORE INTO campo_vera_manual(id,data) SELECT ?,?
+  WHERE NOT EXISTS (SELECT 1 FROM campo_vera_manual WHERE rowid>?)`)
+  .bind(id,payload,manual.at(-1)?.revision||0).run();
+ if(!write.meta?.changes){
+  const retry=await db.prepare('SELECT data FROM campo_vera_manual WHERE id=?').bind(id).first();
+  if(!retry)throw sharedError('Outra confirmação foi gravada. Atualize o painel e confira o saldo.',409);
+  return json({manual:JSON.parse(retry.data)});
+ }
+ await realtimePublish(env,'route-return');
+ return json({manual:record},201);
+}
 async function veraProgressAPI(request,env){
  try{
   if(!isAdministrator(request,env))throw sharedError('Acompanhamento VERA restrito ao administrador.',403);
   const scope=new URL(request.url).searchParams.get('dataset');
+  if(scope==='manual'){
+   if(request.method!=='POST')throw sharedError('Use POST.',405);
+   return await veraManualConfirm(request,env);
+  }
   if(scope==='pruning-mapped'){
    if(request.method!=='GET')throw sharedError('Use GET.',405);
    return await veraPruningMapped(env);
@@ -121,13 +181,15 @@ async function veraProgressAPI(request,env){
    if(!result.value)throw sharedError(scope==='park'?'Cadastro de vãos ainda não disponível.':'Histórico MO PODA ainda não disponível.',404);
    return new Response(result.value,{headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store'}});
   }
-  const [history,sgm,dec,park]=await Promise.all([
+  const [history,sgm,dec,park,manual]=await Promise.all([
    store.getWithMetadata(VERA_PROGRESS_HISTORY,'json'),store.getWithMetadata(VERA_PROGRESS_SGM,'json'),
-   store.getWithMetadata(VERA_PROGRESS_DEC,'json'),store.getWithMetadata(VERA_PROGRESS_PARK,'stream')
+   store.getWithMetadata(VERA_PROGRESS_DEC,'json'),store.getWithMetadata(VERA_PROGRESS_PARK,'stream'),
+   veraManualRecords(await adminDb(env))
   ]);
   if(park.value)await park.value.cancel().catch(()=>{});
   return json({history:history.value,historyUpdatedAt:history.metadata?.updatedAt||null,sgm:sgm.value,sgmUpdatedAt:sgm.metadata?.updatedAt||null,
-   dec:dec.value,decUpdatedAt:dec.metadata?.updatedAt||null,parkUpdatedAt:park.metadata?.updatedAt||null});
+   dec:dec.value,decUpdatedAt:dec.metadata?.updatedAt||null,parkUpdatedAt:park.metadata?.updatedAt||null,
+   manual:manual.map(({revision,...record})=>record)});
  }catch(e){return json({error:e.status?e.message:'Avanço VERA temporariamente indisponível.'},e.status||503);}
 }
 async function veraProgressSync(request,env){

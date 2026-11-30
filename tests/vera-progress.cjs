@@ -72,7 +72,24 @@ assert.deepEqual(macro.keys.map(row=>[row.block,row.pending]),[['TRQ111',1200],[
 assert.equal(macro.municipalities.length,2);
 const onlyRural=opportunity.opportunities(territorialCoverage,{scope:'rural'});
 assert.deepEqual([onlyRural.total.total,onlyRural.total.pending],[1200,400]);
-const {feederReport,electricalSetReference}=require('../docs/vera-feeder-coverage.js');
+const {feederReport,electricalSetReference,treeKeyCounts,treeKey}=require('../docs/vera-feeder-coverage.js');
+const treeCounts=treeKeyCounts([
+ {alimentador:'aal-01c9',chave:'old',vao:'1'},
+ {alimentador:'AAL-01C9',raw:{key:'rbr111'}},
+ {alimentador:'TAN-01C5',chave:'RBR111'},
+ {alimentador:'TAN-01C5',vao:'1'}
+],territory,opportunity.parkSpanIndex);
+assert.equal(treeCounts.get(treeKey('AAL-01C9','RBR111')),2);
+assert.equal(treeCounts.get(treeKey('TAN-01C5','RBR111')),1);
+assert.equal(treeCounts.get(treeKey('TAN-01C5','')),1);
+const attested=ledger({coverage:[span('2025-10-18','1',800)]},{},{},[
+ {id:'manual',day:'2026-11-30',ranges:[['2',0,10000]]}
+]);
+assert.equal(parkCoverage(attested,territory,'2026-11-29')[1].done,0);
+const withManual=parkCoverage(attested,territory,'2026-11-30',true);
+assert.equal(withManual[1].done,600);
+assert.deepEqual([...withManual[1].sources],['Confirmação manual']);
+assert.equal(attested.credited.length,1,'ajuste administrativo não atribui uma OS ou uma visita');
 const {indexReferences}=require('../docs/ciclo-conjuntos.js');
 const reference=electricalSetReference([
  {alim:'AAL-01C9',chave:'RBR111',conj:123},
