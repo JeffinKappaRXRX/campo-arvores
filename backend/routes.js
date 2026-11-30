@@ -174,14 +174,14 @@ async function routeAPI(request,env){
    const derive=input.fromNetwork===true;
    if(derive)spans=spans.map(s=>({...s,locality:s.locality||fallback.locality,feeder:s.feeder||fallback.feeder,zone:s.zone||fallback.zone,section:s.section||fallback.section}));
    if(!name||new Set(spans.map(s=>s.id)).size!==spans.length)throw sharedError('Informe o nome da rota e revise os vãos repetidos.');
-   if(derive&&spans.some(s=>!s.feeder||!s.locality||!priority(s.zone,s.section)))throw sharedError('Complete os dados ausentes na rede: localidade, alimentador, zona ou trecho.');
+   if(derive&&spans.some(s=>!s.feeder||!validSections([s.section]).length))throw sharedError('Complete os dados ausentes na rede: alimentador ou trecho.');
    if(!derive&&(!fallback.locality||!fallback.feeder||!priority(fallback.zone,fallback.section)||spans.some(s=>Object.keys(fallback).some(k=>s[k]&&s[k]!==fallback[k]))))throw sharedError('Revise localidade, alimentador, zona e trecho dos vãos.');
-   const values=field=>[...new Set(spans.map(s=>s[field]))].sort();
+   const values=field=>[...new Set(spans.map(s=>s[field]).filter(Boolean))].sort();
    const sections=derive?validSections(values('section')):[fallback.section];
    const locality=derive?values('locality').join(' / '):fallback.locality;
    const feeder=derive?values('feeder').join(' / '):fallback.feeder;
    const zone=derive?values('zone').join(' / '):fallback.zone;
-   const section=sections[0],phase=derive?Math.min(...spans.map(s=>priority(s.zone,s.section))):priority(zone,section);
+   const section=sections[0],phase=derive?Math.min(...spans.map(s=>priority(s.zone,s.section)||5)):priority(zone,section);
    const buffer=CampoRoutes.bufferMetres(input.buffer),plan=CampoRoutes.routePlan(input.plan);
    if(input.plan!=null&&!plan)throw sharedError('Informe a data inicial e uma capacidade diária válida.');
    const campaign=input.campaign;
