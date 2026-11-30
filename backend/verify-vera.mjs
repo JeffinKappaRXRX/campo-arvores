@@ -115,6 +115,14 @@ env.LOGIN_GUARD={
 };
 const file={name:'VERA teste.xlsx',modified:'2026-11-26T12:00:00Z'};
 const territorial={version:2,file,ids:['1'],metres:[800],groupIds:[0],groups:[['TAN-01I2','1','RBR111','URBANO','RIO BRANCO']]};
+const sgmEndpoint='/api/vera/progress?dataset=sgm',sgmFixture={version:1,catalog:'teste',files:[
+ {...file,name:'SGM OS EXEC.txt'},{...file,name:'SGM OS.txt'}
+],coverage:[],orders:[]};
+assert.equal((await call(sgmEndpoint,sgmFixture,inspector)).status,403);
+assert.equal((await call(sgmEndpoint,{...sgmFixture,files:[]},auth)).status,400);
+assert.equal((await call(sgmEndpoint,sgmFixture,auth)).status,200);
+assert.deepEqual((await call('/api/vera/progress',undefined,auth)).data.sgm,sgmFixture);
+assert.equal((await call(sgmEndpoint,{...sgmFixture,files:sgmFixture.files.map(entry=>({...entry,modified:'2026-11-25T12:00:00Z'}))},auth)).status,409);
 assert.equal((await call('/api/vera/progress?dataset=park',territorial,auth)).status,200);
 const pruning={version:1,file,rows:[['226-1','TAN-01I2','RBR111','1','URBANO','pendente',8,'',-9.9,-67.8,'OS-1']]};
 assert.equal((await call('/api/vera/progress?dataset=pruning',pruning,auth)).status,200);

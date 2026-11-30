@@ -14,18 +14,16 @@
  root.innerHTML=`
   <div class="panel-head"><h3 id="veraProgressTitle">Avanço de inspeção VERA · EAC</h3></div>
   <p data-progress="status" class="small" role="status"></p>
-  <div class="vera-progress-filters">
-   <label>Visão<select data-progress="view"><option value="day">Por dia</option><option value="month" selected>Por mês</option></select></label>
-   <label data-progress="monthLabel" hidden>Mês<input type="month" data-progress="month" min="2025-01"></label>
-   <label data-progress="yearLabel">Ano<input type="number" data-progress="year" min="2025" max="2099" step="1"></label>
-   <label>Alimentador<select data-progress="feeder"><option value="">Todos</option></select></label>
-   <label>Trecho<select data-progress="section"><option value="12">T1 + T2</option><option value="">Todos</option><option value="1">T1</option><option value="2">T2</option><option value="3">T3</option></select></label>
-  </div>
   <section id="veraFeederCoverage" aria-labelledby="veraFeederCoverageTitle">
-   <h4 id="veraFeederCoverageTitle">Alimentadores inspecionados / a inspecionar</h4>
+   <h4 id="veraFeederCoverageTitle">Cobertura por alimentador e chave</h4>
    <p class="small" data-progress="feederCoverageNote"></p>
+   <p class="small" data-progress="feederSourcesNote" role="status"></p>
    <div class="vera-progress-filters vera-feeder-filters">
-    <label>Situação<select data-progress="feederStatus"><option value="">Todos</option><option value="complete">Inspecionados (100%)</option><option value="pending">A inspecionar (com saldo)</option></select></label>
+    <label>Escopo<select data-progress="feederScope"><option value="pactuado">Pactuado VERA · T1 + T2 geral e T3 urbano</option><option value="all">Rede geral · todos os trechos e perímetros</option></select></label>
+    <label>Cobertura até<select data-progress="feederYear"><option value="">Todos os anos até hoje</option></select></label>
+    <label>Alimentador<select data-progress="coverageFeeder"><option value="">Todos</option></select></label>
+    <label>Trecho<select data-progress="feederSection"><option value="">Todos do escopo</option><option value="12">T1 + T2</option><option value="1">T1</option><option value="2">T2</option><option value="3">T3</option></select></label>
+    <label>Situação<select data-progress="feederStatus"><option value="">Todas</option><option value="complete">Inspecionados (100%)</option><option value="pending">A inspecionar (com saldo)</option><option value="partial">Inspecionados em parte</option><option value="uninspected">Sem vistoria registrada</option></select></label>
     <label>Chave<input type="search" list="veraFeederKeys" data-progress="feederKey" placeholder="Todas as chaves"></label>
     <datalist id="veraFeederKeys" data-progress="feederKeyList"></datalist>
     <label>Perímetro<select data-progress="feederPerimeter"><option value="">Todos</option><option value="RURAL">Rural</option><option value="URBANO">Urbano</option></select></label>
@@ -34,6 +32,13 @@
    <div class="vera-progress-totals vera-feeder-totals" data-progress="feederCoverageTotals"></div>
    <div class="vera-feeder-scroll" data-progress="feederCoverage"></div>
   </section>
+  <div class="vera-progress-filters">
+   <label>Visão<select data-progress="view"><option value="day">Por dia</option><option value="month" selected>Por mês</option></select></label>
+   <label data-progress="monthLabel" hidden>Mês<input type="month" data-progress="month" min="2025-01"></label>
+   <label data-progress="yearLabel">Ano<input type="number" data-progress="year" min="2025" max="2099" step="1"></label>
+   <label>Alimentador<select data-progress="feeder"><option value="">Todos</option></select></label>
+   <label>Trecho<select data-progress="section"><option value="12">T1 + T2</option><option value="">Todos</option><option value="1">T1</option><option value="2">T2</option><option value="3">T3</option></select></label>
+  </div>
   <h4>Avanço acumulado no parque por trecho</h4>
   <p data-progress="parkNote" class="small"></p>
   <div class="vera-progress-scroll" data-progress="park"></div>
@@ -97,6 +102,9 @@
    <details><summary>Enviar histórico VERA</summary>
     <label>Extrato histórico JSON<input type="file" data-progress="file" accept=".json,application/json"></label>
    </details>
+  <details><summary>Atualizar base SGM</summary>
+   <label>Extrato conciliado do SGM (sgm-vera.json)<input type="file" data-progress="sgmFile" accept=".json,application/json"></label>
+  </details>
    <details><summary>Enviar cadastro completo de vãos</summary>
     <label>Cadastro de vãos JSON<input type="file" data-progress="parkFile" accept=".json,application/json"></label>
    </details>
@@ -107,6 +115,7 @@
  const get=name=>root.querySelector('[data-progress="'+name+'"]');
  let history,sgm,historyUpdatedAt,sgmUpdatedAt,snapshot={},ledger=null,selection=null;
  let park=null,parkUpdatedAt=null,parkSource=null,parkAt='',covered=null,parkError='',dec=null,decUpdatedAt=null;
+ let feederCovered=null,feederAt='';
  let pruning=null,pruningError='',pruningRequest=null,mapped=null,mappedError='',mappedRequest=null;
  let keyPage=0,pruningPage=0,ranges=null,mapRequest=0,pruningVisible=[];
  const selectedPruning=new Set(),expandedFeeders=new Set();
@@ -136,14 +145,21 @@
  function rebuild(){
   ledger=core.ledger(history||{},sgm||{},snapshot);
   covered=null;
+  feederCovered=null;
   ranges=null;
   const feeders=[...new Set([
    ...ledger.credited.map(row=>row.feeder),...ledger.trees.map(row=>row[1]),...ledger.orders.map(row=>row.feeder),
    ...(park?.totals.map(row=>row.feeder)||[])
   ])].filter(Boolean).sort();
-  const choice=get('feeder').value;
-  get('feeder').replaceChildren(new Option('Todos',''),...feeders.map(feeder=>new Option(feeder,feeder)));
-  get('feeder').value=feeders.includes(choice)?choice:'';
+  for(const name of ['feeder','coverageFeeder']){
+   const field=get(name),choice=field.value;
+   field.replaceChildren(new Option('Todos',''),...feeders.map(feeder=>new Option(feeder,feeder)));
+   field.value=feeders.includes(choice)?choice:'';
+  }
+  const years=[...new Set([localDay().slice(0,4),...ledger.events.map(event=>event.day.slice(0,4))])].sort().reverse();
+  const yearField=get('feederYear'),year=yearField.value;
+  yearField.replaceChildren(new Option('Todos os anos até hoje',''),...years.map(value=>new Option('Até o fim de '+value,value)));
+  yearField.value=years.includes(year)?year:'';
   render();
  }
  function renderSpans(){
@@ -191,19 +207,29 @@
   ]),'');
  }
  const feederPercent=row=>row.pending>0&&row.progress>=.9995?'> 99,9%':percent(row.progress);
- const coverageCells=row=>[feederPercent(row),km(row.total),km(row.done),km(row.pending)];
- const coverageLabels=['Avanço','Rede (km)','Inspecionado (km)','Falta (km)'];
- function renderFeeders(filter=options()){
+ const coverageCells=row=>[feederPercent(row),km(row.total),km(row.done),km(row.pending),
+  row.lastInspection?dateBR(row.lastInspection):'—',row.sources.length?row.sources.join(' · '):'—'];
+ const coverageLabels=['Avanço','Rede (km)','Inspecionado (km)','Falta (km)','Último registro','Fontes'];
+ function renderFeeders(){
   const target=get('feederCoverage'),totals=get('feederCoverageTotals'),note=get('feederCoverageNote');
+  const sourcesNote=get('feederSourcesNote');
   totals.replaceChildren();
-  if(!covered){
+  if(!park||!ledger){
    table(target,[],[],'Aguardando o cadastro completo de vãos.');
    note.textContent='';
+   sourcesNote.textContent='';
    return;
   }
+  const today=localDay(),year=get('feederYear').value,end=year&&year+'-12-31',asOf=end&&end<today?end:today;
+  if(!feederCovered||feederAt!==asOf){
+   feederCovered=core.parkCoverage(ledger,park,asOf,true);
+   feederAt=asOf;
+  }
   const key=get('feederKey').value.trim(),selector=get('feederSet');
-  const result=CampoVeraFeederCoverage.feederReport(covered,{feeder:filter.feeder,section:filter.section,perimeter:get('feederPerimeter').value,
-   block:key,conjunto:conjuntoRef?selector.value:'',status:get('feederStatus').value,reference:conjuntoRef});
+  const pactuado=get('feederScope').value==='pactuado';
+  const result=CampoVeraFeederCoverage.feederReport(feederCovered,{feeder:get('coverageFeeder').value,section:get('feederSection').value,
+   perimeter:get('feederPerimeter').value,block:key,conjunto:conjuntoRef?selector.value:'',status:get('feederStatus').value,
+   reference:conjuntoRef,eligible:pactuado?core.pactuado:undefined});
   const keySignature=result.keys.join('|');
   if(feederKeySignature!==keySignature){
    feederKeySignature=keySignature;
@@ -217,11 +243,16 @@
    selector.value=selected;
   }
   selector.disabled=!conjuntoRef;
-  const section=filter.section?(filter.section==='12'?'T1 + T2':'T'+filter.section):'Todos os trechos';
-  note.textContent=section+' · Rede acumulada até '+dateBR(parkAt)+
+  note.textContent=(pactuado?'Pactuado VERA':'Rede geral')+' · Cobertura até '+dateBR(asOf)+
    (conjuntoError?' · '+conjuntoError:conjuntoRef?' · Conjunto vinculado pelo cadastro central de chaves.':' · Carregando referência de conjuntos…');
+  sourcesNote.textContent=sgm?(sgmUpdatedAt?'SGM recebido em '+stamp(sgmUpdatedAt)+'. ':'SGM disponível. ')+
+   'Cada faixa do vão conta uma vez no cadastro de rede.':
+   'A carga diária do SGM ainda está pendente. O saldo usa '+(history?'a planilha VERA, incluindo OS_VERA, e ':'')+
+    'as vistorias confirmadas no ARBORA. Confira o SGM antes de redistribuir uma vistoria.';
   summary(totals,int(result.complete),'Alimentadores inspecionados');
   summary(totals,int(result.pending),'Alimentadores a inspecionar');
+  summary(totals,int(result.completeKeys),'Chaves inspecionadas');
+  summary(totals,int(result.pendingKeys),'Chaves com saldo');
   summary(totals,feederPercent(result.total),'Avanço no recorte');
   const rows=result.feeders.map(row=>{
    const toggle=button('',()=>{
@@ -478,10 +509,10 @@
   get('monthLabel').hidden=field!=='day';
   get('yearLabel').hidden=field!=='month';
   renderPruning();
+  renderFeeders();
   if(!ledger||!period)return;
   const today=localDay();
   renderPark(filter,today);
-  renderFeeders(filter);
   renderOpportunity(filter.feeder);
   selection=core.select(ledger,filter);
   const {periods,metres,routeMetres,netRouteMetres,trees,orders}=selection;
@@ -511,7 +542,8 @@
   renderSpans();renderOrders();
  }
  function status(){
-  const parts=[history?'Histórico VERA de 2025 e 2026':'Histórico VERA aguardando envio',
+  const years=[...new Set(history?.coverage.map(row=>row[0].slice(0,4)))].sort();
+  const parts=[history?'Histórico VERA'+(years.length?' · '+years.join(', '):''):'Histórico VERA aguardando envio',
    sgm?'SGM · '+sgm.files.map(file=>file.name+' de '+stamp(file.modified)).join(' / ')+
     (sgmUpdatedAt?' · recebido '+stamp(sgmUpdatedAt):''):'SGM diário aguardando primeiro envio',
    dec?'DEC/FEC · ocorrências até '+dateBR(dec.lastDay)+
@@ -547,7 +579,8 @@
  }
  get('reload').onclick=()=>void load(true);
  for(const name of ['view','month','year','section','feeder'])get(name).addEventListener('change',render);
- for(const name of ['feederStatus','feederPerimeter','feederKey','feederSet'])get(name).addEventListener('change',()=>renderFeeders());
+ for(const name of ['feederScope','feederYear','coverageFeeder','feederSection','feederStatus','feederPerimeter','feederKey','feederSet'])
+  get(name).addEventListener('change',renderFeeders);
  get('spanQuery').addEventListener('input',renderSpans);
  get('details').addEventListener('toggle',renderSpans);
  get('orderDetails').addEventListener('toggle',renderOrders);
@@ -570,6 +603,7 @@
  get('reviewPruningCsv').onclick=downloadPruningDraft;
  for(const [id,url,label] of [
   ['file','/api/vera/progress','o histórico VERA'],
+  ['sgmFile','/api/vera/progress?dataset=sgm','a base SGM'],
   ['parkFile','/api/vera/progress?dataset=park','o cadastro completo de vãos'],
   ['pruningFile','/api/vera/progress?dataset=pruning','os pontos de poda']
  ]){
@@ -591,14 +625,16 @@
  window.addEventListener('campo-control-logout',()=>{
   generation++;lastLoad=0;pending=false;requestError='';
   history=sgm=historyUpdatedAt=sgmUpdatedAt=null;snapshot={};ledger=selection=null;
-  park=parkUpdatedAt=parkSource=covered=dec=decUpdatedAt=null;parkAt=parkError='';
+  park=parkUpdatedAt=parkSource=covered=feederCovered=dec=decUpdatedAt=null;parkAt=feederAt=parkError='';
   pruning=mapped=pruningRequest=mappedRequest=null;pruningError=mappedError='';
   selectedPruning.clear();pruningVisible=[];keyPage=pruningPage=0;ranges=null;mapRequest++;
   for(const name of ['annual','annualNote','periods','routeNote','treeNote','feeders','spans','orders','totals','status','park','parkNote','opportunitySummary','pendingCities','pendingKeys','pruningTable','pendingMapStatus','pruningNote','pruningTotals','pruningSelection'])get(name).replaceChildren();
   get('feeder').replaceChildren(new Option('Todos',''));
+  get('coverageFeeder').replaceChildren(new Option('Todos',''));
+  get('feederYear').replaceChildren(new Option('Todos os anos até hoje',''));
   conjuntoRef=conjuntoGeneration=feederKeySignature=feederSetSignature=null;conjuntoLoading=false;conjuntoError='';
   expandedFeeders.clear();
-  for(const name of ['feederCoverage','feederCoverageTotals','feederCoverageNote','feederKeyList'])get(name).replaceChildren();
+  for(const name of ['feederCoverage','feederCoverageTotals','feederCoverageNote','feederSourcesNote','feederKeyList'])get(name).replaceChildren();
   get('feederKey').value='';
   get('feederSet').replaceChildren(new Option('Todos',''));
   get('feederSet').disabled=true;

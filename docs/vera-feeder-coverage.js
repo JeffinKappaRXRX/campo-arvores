@@ -1,17 +1,21 @@
 'use strict';
 const CampoVeraFeederCoverage=(()=>{
  const upper=value=>String(value||'').trim().toUpperCase();
- function feederReport(coverage,{feeder='',section='',perimeter='',block='',conjunto='',status='',reference=null}={}){
+ function feederReport(coverage,{feeder='',section='',perimeter='',block='',conjunto='',status='',reference=null,eligible=()=>true}={}){
   const groups=new Map(),availableKeys=new Set(),availableSets=new Set();
-  const metrics=()=>({total:0,done:0,spans:0,complete:0});
-  const add=(target,row)=>{for(const field of ['total','done','spans','complete'])target[field]+=row[field];};
+  const metrics=()=>({total:0,done:0,spans:0,complete:0,sources:new Set(),lastInspection:''});
+  const add=(target,row)=>{
+   for(const field of ['total','done','spans','complete'])target[field]+=row[field];
+   for(const source of row.sources||[])target.sources.add(source);
+   if(row.lastInspection>target.lastInspection)target.lastInspection=row.lastInspection;
+  };
   const format=row=>{
    const done=row.spans===row.complete?row.total:Math.min(row.done,row.total);
-   return {...row,done,pending:Math.max(0,row.total-done),progress:row.total?done/row.total:null};
+   return {...row,done,pending:Math.max(0,row.total-done),progress:row.total?done/row.total:null,sources:[...row.sources].sort()};
   };
   const requiredKey=upper(block);
   for(const row of coverage){
-   if(!row.feeder||feeder&&row.feeder!==feeder||perimeter&&row.zone!==perimeter||
+   if(!eligible(row)||!row.feeder||feeder&&row.feeder!==feeder||perimeter&&row.zone!==perimeter||
     section&&(section==='12'?!['1','2'].includes(row.section):row.section!==section))continue;
    const electricalSet=reference?.(row)||'';
    if(!requiredKey||row.block===requiredKey){
@@ -28,15 +32,21 @@ const CampoVeraFeederCoverage=(()=>{
   }
   const ordered=values=>[...values].sort((a,b)=>a.localeCompare(b,'pt-BR',{numeric:true}));
   const total=metrics(),feeders=[];
-  let complete=0,pending=0;
+  let complete=0,pending=0,completeKeys=0,pendingKeys=0;
   for(const name of ordered(groups.keys())){
    const item=format(groups.get(name)),isComplete=item.pending===0;
    if(isComplete)complete++;else pending++;
-   if(status==='complete'&&!isComplete||status==='pending'&&isComplete)continue;
+   if(status==='complete'&&!isComplete||status==='pending'&&isComplete||
+    status==='partial'&&(isComplete||item.done===0)||status==='uninspected'&&item.done>0)continue;
    add(total,item);
-   feeders.push({...item,keys:ordered(item.keys.keys()).map(block=>format(item.keys.get(block)))});
+   const keys=ordered(item.keys.keys()).map(block=>format(item.keys.get(block)));
+   for(const key of keys){
+    if(!key.block)continue;
+    if(key.pending===0)completeKeys++;else pendingKeys++;
+   }
+   feeders.push({...item,keys});
   }
-  return {feeders,total:format(total),complete,pending,keys:ordered(availableKeys),conjuntos:ordered(availableSets)};
+  return {feeders,total:format(total),complete,pending,completeKeys,pendingKeys,keys:ordered(availableKeys),conjuntos:ordered(availableSets)};
  }
  function electricalSetReference(rows,names,indexReferences){
   const byFeeder=new Map();

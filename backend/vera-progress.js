@@ -107,6 +107,10 @@ async function veraProgressAPI(request,env){
    if(request.method!=='GET')throw sharedError('Use GET.',405);
    return await veraPruningMapped(env);
   }
+  if(scope==='sgm'){
+   if(request.method!=='POST')throw sharedError('Use POST para atualizar a base SGM.',405);
+   return await veraProgressWrite(request,env,VERA_PROGRESS_SGM);
+  }
   if(scope&&!['park','pruning'].includes(scope))throw sharedError('Base desconhecida.');
   const dataset=scope==='park'?VERA_PROGRESS_PARK:scope==='pruning'?VERA_PROGRESS_PRUNING:VERA_PROGRESS_HISTORY;
   if(request.method==='POST')return await veraProgressWrite(request,env,dataset);

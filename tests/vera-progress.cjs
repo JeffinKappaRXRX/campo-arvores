@@ -93,6 +93,18 @@ assert.equal(filtered.feeders[0].keys[0].block,'RBR111');
 assert.equal(feederReport(territorialCoverage,{perimeter:'URBANO',conjunto:'ACRELÂNDIA',status:'pending',reference}).total.progress,.5);
 assert.equal(feederReport(territorialCoverage,{conjunto:'unassigned',reference}).total.total,400);
 assert.equal(feederReport(territorialCoverage,{section:'3',block:'RBR111',reference}).feeders.length,0);
+const allYears=parkCoverage(db,territory,'2026-12-31',true);
+const pactuado=feederReport(allYears,{eligible:opportunity.pactuado,reference});
+assert.equal(pactuado.total.total,2600,'T3 rural só entra na rede geral');
+assert.equal(pactuado.total.done,1400,'vão repetido em VERA 2025, VERA 2026 e SGM conta uma vez');
+assert.deepEqual([pactuado.completeKeys,pactuado.pendingKeys],[1,1]);
+assert.deepEqual(pactuado.feeders[0].keys[0].sources,['ARBORA','SGM','VERA 2025','VERA 2026']);
+assert.equal(pactuado.feeders[0].lastInspection,'2026-05-08');
+const earlyReport=feederReport(parkCoverage(db,territory,'2025-12-31',true),{eligible:opportunity.pactuado});
+assert.equal(earlyReport.total.done,800);
+assert.deepEqual(earlyReport.feeders[0].sources,['VERA 2025']);
+assert.deepEqual(feederReport(allYears,{eligible:opportunity.pactuado,status:'uninspected'}).feeders.map(row=>row.feeder),['TAN-01C5']);
+assert.equal(feederReport(allYears,{eligible:opportunity.pactuado,section:'3',perimeter:'RURAL'}).feeders.length,0);
 const ambiguous=electricalSetReference([
  {alim:'AAL-01C9',chave:'RBR111',conj:'Primeiro'},
  {alim:'AAL-01C9',chave:'RBR111',conj:'Segundo'},

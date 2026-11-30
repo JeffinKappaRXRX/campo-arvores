@@ -945,7 +945,7 @@ const CampoVeraProgress=(()=>{
   for(const [id,visits] of ranges)ranges.set(id,CampoRoutes.merge(visits));
   return ranges;
  }
- function parkCoverage(data,catalogue,asOf){
+ function parkCoverage(data,catalogue,asOf,withSources=false){
   const {ids,metres,groupIds,totals}=catalogue;
   const coverage=totals.map(group=>({...group,done:0,complete:0,partial:0}));
   const ranges=rangesAt(data.events,asOf);
@@ -967,10 +967,20 @@ const CampoVeraProgress=(()=>{
    if(length===FULL)group.complete++;
    else group.partial++;
   }
+  if(withSources)for(const event of data.events){
+   if(event.day>asOf)break;
+   const index=spanIndex(event.id);
+   if(index===-1)continue;
+   const group=coverage[groupIds[index]];
+   const source=event.source==='VERA'?'VERA '+event.day.slice(0,4):event.source;
+   (group.sources??=new Set()).add(source);
+   group.lastInspection=event.day;
+  }
   return coverage;
  }
+ const pactuado=group=>['1','2'].includes(group.section)||group.section==='3'&&group.zone==='URBANO';
  const scopes={
-  opportunity:group=>['1','2'].includes(group.section)||group.section==='3'&&group.zone==='URBANO',
+  opportunity:pactuado,
   urban:group=>group.zone==='URBANO',
   rural:group=>group.zone==='RURAL',
   all:()=>true
@@ -1036,7 +1046,7 @@ const CampoVeraProgress=(()=>{
   return [...sections.values(),total].map(group=>({...group,done:Math.min(group.done,group.total),
    pending:Math.max(0,group.total-group.done),progress:group.total?Math.min(1,group.done/group.total):null}));
  }
- return {ledger,select,annual,parkCatalogue,parkCoverage,parkReport,opportunities,pendingSpans,rangesAt,pruningPostId,pruningComparison,targets};
+ return {ledger,select,annual,parkCatalogue,parkCoverage,parkReport,pactuado,opportunities,pendingSpans,rangesAt,pruningPostId,pruningComparison,targets};
 })();
 if(typeof module!=='undefined')module.exports=CampoVeraProgress;
 
@@ -2920,6 +2930,10 @@ async function veraProgressAPI(request,env){
   if(scope==='pruning-mapped'){
    if(request.method!=='GET')throw sharedError('Use GET.',405);
    return await veraPruningMapped(env);
+  }
+  if(scope==='sgm'){
+   if(request.method!=='POST')throw sharedError('Use POST para atualizar a base SGM.',405);
+   return await veraProgressWrite(request,env,VERA_PROGRESS_SGM);
   }
   if(scope&&!['park','pruning'].includes(scope))throw sharedError('Base desconhecida.');
   const dataset=scope==='park'?VERA_PROGRESS_PARK:scope==='pruning'?VERA_PROGRESS_PRUNING:VERA_PROGRESS_HISTORY;
