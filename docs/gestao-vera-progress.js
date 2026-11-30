@@ -206,7 +206,8 @@
    int(row.complete)+' / '+int(row.spans)+(row.partial?' · '+int(row.partial)+' parciais':'')
   ]),'');
  }
- const feederPercent=row=>row.pending>0&&row.progress>=.9995?'> 99,9%':percent(row.progress);
+ const feederPercent=row=>CampoVeraFeederCoverage.completeForPlanning(row)?'100%':
+  row.progress>=.9985?'< 99,9%':percent(row.progress);
  const coverageCells=row=>[feederPercent(row),km(row.total),km(row.done),km(row.pending),
   row.lastInspection?dateBR(row.lastInspection):'—',row.sources.length?row.sources.join(' · '):'—'];
  const coverageLabels=['Avanço','Rede (km)','Inspecionado (km)','Falta (km)','Último registro','Fontes'];
@@ -226,7 +227,7 @@
    feederAt=asOf;
   }
   const key=get('feederKey').value.trim(),selector=get('feederSet');
-  const pactuado=get('feederScope').value==='pactuado';
+  const pactuado=get('feederScope').value==='pactuado',treeCounts=window.CampoParque?.treeCounts?.();
   const result=CampoVeraFeederCoverage.feederReport(feederCovered,{feeder:get('coverageFeeder').value,section:get('feederSection').value,
    perimeter:get('feederPerimeter').value,block:key,conjunto:conjuntoRef?selector.value:'',status:get('feederStatus').value,
    reference:conjuntoRef,eligible:pactuado?core.pactuado:undefined});
@@ -244,6 +245,7 @@
   }
   selector.disabled=!conjuntoRef;
   note.textContent=(pactuado?'Pactuado VERA':'Rede geral')+' · Cobertura até '+dateBR(asOf)+
+   ' · A partir de 99,9%, o avanço aparece como 100%. O saldo em km mantém a medição original. Árvores são contadas no parque ativo por alimentador.'+
    (conjuntoError?' · '+conjuntoError:conjuntoRef?' · Conjunto vinculado pelo cadastro central de chaves.':' · Carregando referência de conjuntos…');
   sourcesNote.textContent=sgm?(sgmUpdatedAt?'SGM recebido em '+stamp(sgmUpdatedAt)+'. ':'SGM disponível. ')+
    'Cada faixa do vão conta uma vez no cadastro de rede.':
@@ -274,17 +276,19 @@
    }
    return {row,toggle,paintDetail};
   });
-  table(target,['Alimentador',...coverageLabels],rows.map(({row,toggle})=>[toggle,...coverageCells(row)]),'Nenhum alimentador neste recorte.');
+  const count=row=>treeCounts?int(treeCounts.get(row.feeder)||0):'—';
+  table(target,['Alimentador','Árvores no alimentador',...coverageLabels],rows.map(({row,toggle})=>[toggle,count(row),...coverageCells(row)]),'Nenhum alimentador neste recorte.');
   for(const {toggle,paintDetail} of rows){
    const detail=el('tr'),cell=detail.insertCell();
-   cell.colSpan=coverageLabels.length+1;
+   cell.colSpan=coverageLabels.length+2;
    cell.className='vera-feeder-keys';
    toggle.closest('tr').after(detail);
    paintDetail();
   }
   if(rows.length){
    const foot=target.querySelector('table').createTFoot().insertRow();
-   for(const value of ['Total do recorte',...coverageCells(result.total)])foot.insertCell().textContent=value;
+   const totalTrees=treeCounts?int(result.feeders.reduce((sum,row)=>sum+(treeCounts.get(row.feeder)||0),0)):'—';
+   for(const value of ['Total do recorte',totalTrees,...coverageCells(result.total)])foot.insertCell().textContent=value;
   }
  }
  async function loadConjuntos(){
@@ -581,6 +585,13 @@
  for(const name of ['view','month','year','section','feeder'])get(name).addEventListener('change',render);
  for(const name of ['feederScope','feederYear','coverageFeeder','feederSection','feederStatus','feederPerimeter','feederKey','feederSet'])
   get(name).addEventListener('change',renderFeeders);
+ let renderedTreeCounts=null;
+ window.addEventListener('campo-unified-data',()=>{
+  const counts=window.CampoParque?.treeCounts?.();
+  if(counts===renderedTreeCounts)return;
+  renderedTreeCounts=counts;
+  if(ledger&&park)renderFeeders();
+ });
  get('spanQuery').addEventListener('input',renderSpans);
  get('details').addEventListener('toggle',renderSpans);
  get('orderDetails').addEventListener('toggle',renderOrders);

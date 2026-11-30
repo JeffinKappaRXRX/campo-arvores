@@ -511,14 +511,14 @@
    const route=parts[0],spans=parts.flatMap(part=>part.spans),ids=new Set(parts.map(part=>part.id));
    const cover=M.coverage(spans,snapshot.visits.filter(visit=>ids.has(visit.routeId)));
    const historical=M.coverage(spans,[],undefined,parts.flatMap(part=>part.coveredBefore||[]));
-   return {spans,covered:cover.bySpan,historical:historical.bySpan,buffer:M.bufferMetres(route.buffer),outlet:route.outlet,
+   return {spans,scopeId:routeScope(route),covered:cover.bySpan,historical:historical.bySpan,buffer:M.bufferMetres(route.buffer),outlet:route.outlet,
     label:teamLabel(route.assignee,route.operator)+' · '+(route.campaign?.name||route.name),accent:colors[index%colors.length]};
   });
   shownPublished=groups.map(group=>group[0].id);
   if(window.CampoControlMap?.routeOverlayGroups)window.CampoControlMap.routeOverlayGroups(overlays,focus);
   else if(overlays.length===1){
-   const {spans,covered,buffer,outlet,historical}=overlays[0];
-   window.CampoControlMap?.routeOverlay?.(spans,covered,focus,buffer,outlet,historical);
+   const {spans,covered,buffer,outlet,historical,scopeId}=overlays[0];
+   window.CampoControlMap?.routeOverlay?.(spans,covered,focus,buffer,outlet,historical,scopeId);
   }
   $('routeHistoryStatus').textContent=groups.length?groups.length+' rota(s) no mapa. Verde indica vistoria confirmada nesta rota. Vermelho indica pendência. Cinza indica cobertura anterior.':'';
   paintRouteMapButtons();

@@ -405,6 +405,37 @@ const CampoRoutes=(()=>{
   }
   return result;
  }
+ function routeTreeMatcher(groups){
+  const byId=new Map(),grid=new Map(),wide=[],cell=.003;
+  const add=(map,id,value)=>{
+   if(!map.has(id))map.set(id,[]);
+   map.get(id).push(value);
+  };
+  for(const {spans,buffer} of groups){
+   const metres=bufferMetres(buffer),dy=metres/111000;
+   for(const span of spans){
+    const feeder=key(span.feeder),lat=span.line.map(p=>p[1]),lon=span.line.map(p=>p[0]);
+    const spanId=key(span.id);
+    if(spanId)add(byId,spanId,feeder);
+    const dx=dy/Math.max(.01,Math.cos(Math.max(...lat.map(Math.abs))*Math.PI/180));
+    const left=Math.floor((Math.min(...lon)-dx)/cell),right=Math.floor((Math.max(...lon)+dx)/cell);
+    const bottom=Math.floor((Math.min(...lat)-dy)/cell),top=Math.floor((Math.max(...lat)+dy)/cell);
+    const candidate={feeder,metres,line:{type:'LineString',coordinates:span.line}};
+    if((right-left+1)*(top-bottom+1)>64){wide.push(candidate);continue;}
+    for(let x=left;x<=right;x++)for(let y=bottom;y<=top;y++)add(grid,x+':'+y,candidate);
+   }
+  }
+  return tree=>{
+   const feeder=key(tree.feeder||tree.alimentador),span=key(tree.span||tree.vao);
+   const matches=value=>!feeder||!value||feeder===value;
+   if(byId.get(span)?.some(matches))return true;
+   if(span||tree.lat==null||tree.lon==null||tree.lat===''||tree.lon==='')return false;
+   const lat=Number(tree.lat),lon=Number(tree.lon);
+   const local=grid.get(Math.floor(lon/cell)+':'+Math.floor(lat/cell))||[];
+   return [...local,...wide].some(item=>matches(item.feeder)&&
+    (CampoSpanQuality.measure(lat,lon,item.line)?.metres??Infinity)<=item.metres);
+  };
+ }
  // Area review only selects whole spans. Check every open interval between crossings
  // so a line whose endpoints lie inside a concave boundary is handled correctly.
  function spansInsideArea(spans,ring){
@@ -790,7 +821,7 @@ const CampoRoutes=(()=>{
   return ({'URBANO:1':1,'URBANO:2':1,'URBANO:3':2,'RURAL:1':3,'RURAL:2':3,'RURAL:3':4})[key(zone)+':'+key(section).replace(/^T/,'').trim()]||0;
  }
  const day=at=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(at));
- return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,plannedRouteMetres,mapLines,dailyCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,routeMapColors,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
+ return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,routeTreeMatcher,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,plannedRouteMetres,mapLines,dailyCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,routeMapColors,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
 })();
 if(typeof module!=='undefined')module.exports=CampoRoutes;
 
@@ -2266,14 +2297,31 @@ async function controlAPI(request,env){try{
  if(new URL(request.url).pathname==='/api/control/vera-delete')return await controlDeleteVera(request,env,await adminDb(env));
  if(new URL(request.url).pathname==='/api/control/create')return await controlCreateAPI(request,env,await adminDb(env));
  if(new URL(request.url).pathname==='/api/control/suggestions')return await controlSuggestions(request,env,await adminDb(env));
- if(request.method!=='GET')throw sharedError('Use GET para consultar o painel.',405);
  const u=new URL(request.url),p=u.pathname,db=await adminDb(env);
+ if(p==='/api/control/map'){
+  let inRoute=null;
+  if(request.method==='POST'){
+   const body=await sharedBody(request,100000),ids=body?.routeIds;
+   if(!Array.isArray(ids)||!ids.length||!ids.every(CampoRoutes.identifier))throw sharedError('Selecione rotas válidas para filtrar as árvores.');
+   const query=`SELECT r.data FROM campo_routes r
+    LEFT JOIN campo_route_returns t ON t.scope_id=COALESCE(json_extract(r.data,'$.campaign.id'),r.id)
+    WHERE COALESCE(json_extract(r.data,'$.campaign.id'),r.id) IN (SELECT value FROM json_each(?))
+    AND json_extract(r.data,'$.deletedAt') IS NULL AND json_extract(t.data,'$.historyArchivedAt') IS NULL`;
+   const {results}=await db.prepare(query).bind(JSON.stringify(ids)).all();
+   inRoute=CampoRoutes.routeTreeMatcher(visibleRoutes(results.map(row=>JSON.parse(row.data))));
+  }else if(request.method!=='GET')throw sharedError('Use GET ou POST para consultar o mapa.',405);
+  const data=await (u.searchParams.get('archive')==='1'?controlUniverse(env):controlLiveUniverse(env));
+  const filters=controlFilters(u.searchParams),all=data.records.filter(r=>!r.archiveCleanupPending);
+  const rows=all.filter(r=>controlMatches(r,filters)&&(!inRoute||inRoute(r)));
+  return json({map:controlMap(rows,u.searchParams),bounds:controlBounds(rows),total:rows.length,available:all.length,
+   filtered:Boolean(inRoute)||Object.values(filters).some(v=>v.length>0),generatedAt:data.generatedAt});
+ }
+ if(request.method!=='GET')throw sharedError('Use GET para consultar o painel.',405);
  if(p==='/api/control/live'){if(!env.CAMPO_REALTIME)throw sharedError('Canal em tempo real ainda não configurado.',503);if(request.headers.get('Upgrade')?.toLowerCase()!=='websocket')return new Response('WebSocket obrigatório.',{status:426,headers:{Upgrade:'websocket','Cache-Control':'no-store'}});return env.CAMPO_REALTIME.getByName('management').fetch(new Request('https://campo-realtime/connect',{headers:request.headers}));}
  if(p==='/api/control/revision'){const r=await db.prepare('SELECT COALESCE(MAX(seq),0) seq FROM shared_changes').first(),labels=await db.prepare('SELECT MAX(updated_at) stamp FROM campo_record_labels').first();return json({revision:r.seq+':'+(labels.stamp||''),intervalSeconds:10,version:'4.7.3',at:new Date().toISOString()});}
  if(p==='/api/control/quality')return await controlQuality(request,env,db);
  if(p==='/api/control/span-quality')return await adminSpanChecks(env,db,await controlUniverse(env),u.searchParams);
  if(p==='/api/control/export')return await controlExport(env,u.searchParams);
- if(p==='/api/control/map'){const data=await (u.searchParams.get('archive')==='1'?controlUniverse(env):controlLiveUniverse(env)),filters=controlFilters(u.searchParams),all=data.records.filter(r=>!r.archiveCleanupPending),rows=all.filter(r=>controlMatches(r,filters));return json({map:controlMap(rows,u.searchParams),bounds:controlBounds(rows),total:rows.length,available:all.length,filtered:Object.values(filters).some(v=>v.length>0),generatedAt:data.generatedAt});}
  if(p!=='/api/control/data'&&p!=='/api/control/tree')throw sharedError('Consulta não encontrada.',404);
  let data=p==='/api/control/tree'?await controlLiveUniverse(env):await controlUniverse(env,u.searchParams.get('refresh')==='1');
  if(p==='/api/control/tree'&&!data.records.some(r=>r.id===u.searchParams.get('id')))data=await controlUniverse(env);

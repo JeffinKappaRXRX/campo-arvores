@@ -105,6 +105,12 @@ assert.equal(earlyReport.total.done,800);
 assert.deepEqual(earlyReport.feeders[0].sources,['VERA 2025']);
 assert.deepEqual(feederReport(allYears,{eligible:opportunity.pactuado,status:'uninspected'}).feeders.map(row=>row.feeder),['TAN-01C5']);
 assert.equal(feederReport(allYears,{eligible:opportunity.pactuado,section:'3',perimeter:'RURAL'}).feeders.length,0);
+const almost=feederReport([
+ {feeder:'A',block:'ONE',zone:'URBANO',section:'1',total:1000,done:999,spans:1000,complete:999},
+ {feeder:'B',block:'TWO',zone:'URBANO',section:'1',total:1000,done:998.999,spans:1000,complete:999}
+],{status:'complete'});
+assert.deepEqual(almost.feeders.map(row=>[row.feeder,row.pending]),[['A',1]]);
+assert.deepEqual([almost.complete,almost.pending,almost.completeKeys],[1,1,1]);
 const ambiguous=electricalSetReference([
  {alim:'AAL-01C9',chave:'RBR111',conj:'Primeiro'},
  {alim:'AAL-01C9',chave:'RBR111',conj:'Segundo'},

@@ -136,6 +136,37 @@ const CampoRoutes=(()=>{
   }
   return result;
  }
+ function routeTreeMatcher(groups){
+  const byId=new Map(),grid=new Map(),wide=[],cell=.003;
+  const add=(map,id,value)=>{
+   if(!map.has(id))map.set(id,[]);
+   map.get(id).push(value);
+  };
+  for(const {spans,buffer} of groups){
+   const metres=bufferMetres(buffer),dy=metres/111000;
+   for(const span of spans){
+    const feeder=key(span.feeder),lat=span.line.map(p=>p[1]),lon=span.line.map(p=>p[0]);
+    const spanId=key(span.id);
+    if(spanId)add(byId,spanId,feeder);
+    const dx=dy/Math.max(.01,Math.cos(Math.max(...lat.map(Math.abs))*Math.PI/180));
+    const left=Math.floor((Math.min(...lon)-dx)/cell),right=Math.floor((Math.max(...lon)+dx)/cell);
+    const bottom=Math.floor((Math.min(...lat)-dy)/cell),top=Math.floor((Math.max(...lat)+dy)/cell);
+    const candidate={feeder,metres,line:{type:'LineString',coordinates:span.line}};
+    if((right-left+1)*(top-bottom+1)>64){wide.push(candidate);continue;}
+    for(let x=left;x<=right;x++)for(let y=bottom;y<=top;y++)add(grid,x+':'+y,candidate);
+   }
+  }
+  return tree=>{
+   const feeder=key(tree.feeder||tree.alimentador),span=key(tree.span||tree.vao);
+   const matches=value=>!feeder||!value||feeder===value;
+   if(byId.get(span)?.some(matches))return true;
+   if(span||tree.lat==null||tree.lon==null||tree.lat===''||tree.lon==='')return false;
+   const lat=Number(tree.lat),lon=Number(tree.lon);
+   const local=grid.get(Math.floor(lon/cell)+':'+Math.floor(lat/cell))||[];
+   return [...local,...wide].some(item=>matches(item.feeder)&&
+    (CampoSpanQuality.measure(lat,lon,item.line)?.metres??Infinity)<=item.metres);
+  };
+ }
  // Area review only selects whole spans. Check every open interval between crossings
  // so a line whose endpoints lie inside a concave boundary is handled correctly.
  function spansInsideArea(spans,ring){
@@ -521,6 +552,6 @@ const CampoRoutes=(()=>{
   return ({'URBANO:1':1,'URBANO:2':1,'URBANO:3':2,'RURAL:1':3,'RURAL:2':3,'RURAL:3':4})[key(zone)+':'+key(section).replace(/^T/,'').trim()]||0;
  }
  const day=at=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(at));
- return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,plannedRouteMetres,mapLines,dailyCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,routeMapColors,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
+ return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,routeTreeMatcher,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,plannedRouteMetres,mapLines,dailyCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,routeMapColors,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
 })();
 if(typeof module!=='undefined')module.exports=CampoRoutes;

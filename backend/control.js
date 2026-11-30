@@ -206,14 +206,31 @@ async function controlAPI(request,env){try{
  if(new URL(request.url).pathname==='/api/control/vera-delete')return await controlDeleteVera(request,env,await adminDb(env));
  if(new URL(request.url).pathname==='/api/control/create')return await controlCreateAPI(request,env,await adminDb(env));
  if(new URL(request.url).pathname==='/api/control/suggestions')return await controlSuggestions(request,env,await adminDb(env));
- if(request.method!=='GET')throw sharedError('Use GET para consultar o painel.',405);
  const u=new URL(request.url),p=u.pathname,db=await adminDb(env);
+ if(p==='/api/control/map'){
+  let inRoute=null;
+  if(request.method==='POST'){
+   const body=await sharedBody(request,100000),ids=body?.routeIds;
+   if(!Array.isArray(ids)||!ids.length||!ids.every(CampoRoutes.identifier))throw sharedError('Selecione rotas válidas para filtrar as árvores.');
+   const query=`SELECT r.data FROM campo_routes r
+    LEFT JOIN campo_route_returns t ON t.scope_id=COALESCE(json_extract(r.data,'$.campaign.id'),r.id)
+    WHERE COALESCE(json_extract(r.data,'$.campaign.id'),r.id) IN (SELECT value FROM json_each(?))
+    AND json_extract(r.data,'$.deletedAt') IS NULL AND json_extract(t.data,'$.historyArchivedAt') IS NULL`;
+   const {results}=await db.prepare(query).bind(JSON.stringify(ids)).all();
+   inRoute=CampoRoutes.routeTreeMatcher(visibleRoutes(results.map(row=>JSON.parse(row.data))));
+  }else if(request.method!=='GET')throw sharedError('Use GET ou POST para consultar o mapa.',405);
+  const data=await (u.searchParams.get('archive')==='1'?controlUniverse(env):controlLiveUniverse(env));
+  const filters=controlFilters(u.searchParams),all=data.records.filter(r=>!r.archiveCleanupPending);
+  const rows=all.filter(r=>controlMatches(r,filters)&&(!inRoute||inRoute(r)));
+  return json({map:controlMap(rows,u.searchParams),bounds:controlBounds(rows),total:rows.length,available:all.length,
+   filtered:Boolean(inRoute)||Object.values(filters).some(v=>v.length>0),generatedAt:data.generatedAt});
+ }
+ if(request.method!=='GET')throw sharedError('Use GET para consultar o painel.',405);
  if(p==='/api/control/live'){if(!env.CAMPO_REALTIME)throw sharedError('Canal em tempo real ainda não configurado.',503);if(request.headers.get('Upgrade')?.toLowerCase()!=='websocket')return new Response('WebSocket obrigatório.',{status:426,headers:{Upgrade:'websocket','Cache-Control':'no-store'}});return env.CAMPO_REALTIME.getByName('management').fetch(new Request('https://campo-realtime/connect',{headers:request.headers}));}
  if(p==='/api/control/revision'){const r=await db.prepare('SELECT COALESCE(MAX(seq),0) seq FROM shared_changes').first(),labels=await db.prepare('SELECT MAX(updated_at) stamp FROM campo_record_labels').first();return json({revision:r.seq+':'+(labels.stamp||''),intervalSeconds:10,version:'4.7.3',at:new Date().toISOString()});}
  if(p==='/api/control/quality')return await controlQuality(request,env,db);
  if(p==='/api/control/span-quality')return await adminSpanChecks(env,db,await controlUniverse(env),u.searchParams);
  if(p==='/api/control/export')return await controlExport(env,u.searchParams);
- if(p==='/api/control/map'){const data=await (u.searchParams.get('archive')==='1'?controlUniverse(env):controlLiveUniverse(env)),filters=controlFilters(u.searchParams),all=data.records.filter(r=>!r.archiveCleanupPending),rows=all.filter(r=>controlMatches(r,filters));return json({map:controlMap(rows,u.searchParams),bounds:controlBounds(rows),total:rows.length,available:all.length,filtered:Object.values(filters).some(v=>v.length>0),generatedAt:data.generatedAt});}
  if(p!=='/api/control/data'&&p!=='/api/control/tree')throw sharedError('Consulta não encontrada.',404);
  let data=p==='/api/control/tree'?await controlLiveUniverse(env):await controlUniverse(env,u.searchParams.get('refresh')==='1');
  if(p==='/api/control/tree'&&!data.records.some(r=>r.id===u.searchParams.get('id')))data=await controlUniverse(env);

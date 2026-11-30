@@ -1,6 +1,7 @@
 'use strict';
 const CampoVeraFeederCoverage=(()=>{
  const upper=value=>String(value||'').trim().toUpperCase();
+ const completeForPlanning=row=>row.total>0&&row.done>=row.total*.999;
  function feederReport(coverage,{feeder='',section='',perimeter='',block='',conjunto='',status='',reference=null,eligible=()=>true}={}){
   const groups=new Map(),availableKeys=new Set(),availableSets=new Set();
   const metrics=()=>({total:0,done:0,spans:0,complete:0,sources:new Set(),lastInspection:''});
@@ -34,7 +35,7 @@ const CampoVeraFeederCoverage=(()=>{
   const total=metrics(),feeders=[];
   let complete=0,pending=0,completeKeys=0,pendingKeys=0;
   for(const name of ordered(groups.keys())){
-   const item=format(groups.get(name)),isComplete=item.pending===0;
+   const item=format(groups.get(name)),isComplete=completeForPlanning(item);
    if(isComplete)complete++;else pending++;
    if(status==='complete'&&!isComplete||status==='pending'&&isComplete||
     status==='partial'&&(isComplete||item.done===0)||status==='uninspected'&&item.done>0)continue;
@@ -42,7 +43,7 @@ const CampoVeraFeederCoverage=(()=>{
    const keys=ordered(item.keys.keys()).map(block=>format(item.keys.get(block)));
    for(const key of keys){
     if(!key.block)continue;
-    if(key.pending===0)completeKeys++;else pendingKeys++;
+    if(completeForPlanning(key))completeKeys++;else pendingKeys++;
    }
    feeders.push({...item,keys});
   }
@@ -62,6 +63,6 @@ const CampoVeraFeederCoverage=(()=>{
    return row.block?reference.key(row.block):reference.feeder(row.feeder);
   };
  }
- return {feederReport,electricalSetReference};
+ return {feederReport,electricalSetReference,completeForPlanning};
 })();
 if(typeof module!=='undefined')module.exports=CampoVeraFeederCoverage;

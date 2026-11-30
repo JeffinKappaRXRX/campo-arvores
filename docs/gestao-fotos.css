@@ -23,6 +23,7 @@ html.gestao-cadastro #desktopPublishStatus { margin-top:.5rem; }
 .overview-grid:has(> .is-collecting) { grid-template-columns:minmax(0,1fr); }
 .map-heading-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .map-heading-actions .desktop-collect-toggle { margin:0; }
+#routeTreesOption[hidden] { display:none; }
 .is-collecting #mapFrame { height:clamp(265px,45vh,500px); }
 .desktop-cadastro-grid { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); align-items:start; gap:20px; }
 #desktopFormPanel,#desktopFormHost,.desktop-photo-library { min-width:0; }

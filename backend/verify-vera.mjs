@@ -182,6 +182,23 @@ const completedPart=await call('/api/routes',campaign(1,'1'),auth);
 assert.equal(completedPart.status,201,JSON.stringify(completedPart.data));
 assert.equal(completedPart.data.route.pendingAtDispatchMetres,0);
 assert.equal((await call('/api/routes',campaign(2,'10'),auth)).status,201);
+const place=(id,fields)=>{
+ const data={id,lat:-9.895,lon:-67.795,feeder:'TAN-01I2',...fields};
+ sql.prepare('INSERT INTO shared_trees(id,data,version,updated_at,last_op,actor) VALUES(?,?,1,?,?,?)')
+  .run(id,JSON.stringify(data),file.modified,'op-'+id,'inspetor');
+};
+place('map-route-linked',{span:'10',lat:-9.88});
+place('map-route-near',{});
+place('map-route-wrong-span',{span:'99'});
+place('map-route-neighbor',{feeder:'TAN-01I3'});
+place('map-route-far',{lat:-9.8});
+const mapUrl='/api/control/map?q=map-route';
+assert.equal((await call(mapUrl,undefined,auth)).data.map.count,5);
+assert.equal((await call(mapUrl,{routeIds:['campaign-whole']},inspector)).status,403);
+const routeMap=await call(mapUrl,{routeIds:['campaign-whole']},auth);
+assert.equal(routeMap.status,200,JSON.stringify(routeMap.data));
+assert.deepEqual(routeMap.data.map.points.map(row=>row.id).sort(),['map-route-linked','map-route-near']);
+assert.equal((await call(mapUrl,{routeIds:['missing-route']},auth)).data.map.count,0);
 for(const who of [auth,inspector]){
  const result=await call('/api/routes?coverage=1',undefined,who);
  assert.equal(result.status,200,JSON.stringify(result.data));
