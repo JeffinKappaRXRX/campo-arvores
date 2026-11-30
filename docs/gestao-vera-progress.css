@@ -1,4 +1,4 @@
-#veraProgress{border-top:1px solid var(--line);margin-top:18px;padding-top:16px;display:grid;gap:12px}
+#veraProgress{display:grid;gap:12px}
 #veraProgress .panel-head,#veraProgress h4,#veraProgress p{margin:0}
 #veraProgress h4{margin-top:7px}
 .vera-progress-filters,.vera-progress-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
@@ -16,3 +16,11 @@
 #veraProgress details{min-width:0}
 #veraProgress details>label{margin:8px 0}
 #veraProgress summary{cursor:pointer}
+
+#veraFeederCoverage{display:grid;gap:10px;min-width:0}
+.vera-feeder-filters,.vera-feeder-totals{grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr))}
+.vera-feeder-scroll{max-width:100%;overflow:auto}
+.vera-feeder-scroll table{width:100%}
+.vera-feeder-toggle{justify-content:flex-start;text-align:left;white-space:nowrap}
+.vera-feeder-keys{padding:6px 12px 10px 24px;background:var(--soft)}
+.vera-feeder-keys table{font-size:.8rem}

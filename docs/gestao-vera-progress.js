@@ -21,6 +21,19 @@
    <label>Alimentador<select data-progress="feeder"><option value="">Todos</option></select></label>
    <label>Trecho<select data-progress="section"><option value="12">T1 + T2</option><option value="">Todos</option><option value="1">T1</option><option value="2">T2</option><option value="3">T3</option></select></label>
   </div>
+  <section id="veraFeederCoverage" aria-labelledby="veraFeederCoverageTitle">
+   <h4 id="veraFeederCoverageTitle">Alimentadores inspecionados / a inspecionar</h4>
+   <p class="small" data-progress="feederCoverageNote"></p>
+   <div class="vera-progress-filters vera-feeder-filters">
+    <label>Situação<select data-progress="feederStatus"><option value="">Todos</option><option value="complete">Inspecionados (100%)</option><option value="pending">A inspecionar (com saldo)</option></select></label>
+    <label>Chave<input type="search" list="veraFeederKeys" data-progress="feederKey" placeholder="Todas as chaves"></label>
+    <datalist id="veraFeederKeys" data-progress="feederKeyList"></datalist>
+    <label>Perímetro<select data-progress="feederPerimeter"><option value="">Todos</option><option value="RURAL">Rural</option><option value="URBANO">Urbano</option></select></label>
+    <label>Conjunto<select data-progress="feederSet" disabled><option value="">Todos</option></select></label>
+   </div>
+   <div class="vera-progress-totals vera-feeder-totals" data-progress="feederCoverageTotals"></div>
+   <div class="vera-feeder-scroll" data-progress="feederCoverage"></div>
+  </section>
   <h4>Avanço acumulado no parque por trecho</h4>
   <p data-progress="parkNote" class="small"></p>
   <div class="vera-progress-scroll" data-progress="park"></div>
@@ -96,7 +109,8 @@
  let park=null,parkUpdatedAt=null,parkSource=null,parkAt='',covered=null,parkError='',dec=null,decUpdatedAt=null;
  let pruning=null,pruningError='',pruningRequest=null,mapped=null,mappedError='',mappedRequest=null;
  let keyPage=0,pruningPage=0,ranges=null,mapRequest=0,pruningVisible=[];
- const selectedPruning=new Set();
+ const selectedPruning=new Set(),expandedFeeders=new Set();
+ let conjuntoRef=null,conjuntoGeneration=null,conjuntoLoading=false,conjuntoError='',feederKeySignature=null,feederSetSignature=null;
  let generation=0,lastLoad=0,pending=false,requestError='';
  const setupDate=localDay();
  get('month').value=setupDate.slice(0,7);
@@ -175,6 +189,94 @@
    row.progress==null?'—':row.progress.toLocaleString('pt-BR',{style:'percent',maximumFractionDigits:1}),
    int(row.complete)+' / '+int(row.spans)+(row.partial?' · '+int(row.partial)+' parciais':'')
   ]),'');
+ }
+ const feederPercent=row=>row.pending>0&&row.progress>=.9995?'> 99,9%':percent(row.progress);
+ const coverageCells=row=>[feederPercent(row),km(row.total),km(row.done),km(row.pending)];
+ const coverageLabels=['Avanço','Rede (km)','Inspecionado (km)','Falta (km)'];
+ function renderFeeders(filter=options()){
+  const target=get('feederCoverage'),totals=get('feederCoverageTotals'),note=get('feederCoverageNote');
+  totals.replaceChildren();
+  if(!covered){
+   table(target,[],[],'Aguardando o cadastro completo de vãos.');
+   note.textContent='';
+   return;
+  }
+  const key=get('feederKey').value.trim(),selector=get('feederSet');
+  const result=CampoVeraFeederCoverage.feederReport(covered,{feeder:filter.feeder,section:filter.section,perimeter:get('feederPerimeter').value,
+   block:key,conjunto:conjuntoRef?selector.value:'',status:get('feederStatus').value,reference:conjuntoRef});
+  const keySignature=result.keys.join('|');
+  if(feederKeySignature!==keySignature){
+   feederKeySignature=keySignature;
+   get('feederKeyList').replaceChildren(...result.keys.map(value=>new Option(value,value)));
+  }
+  const selected=selector.value,setOptions=[...new Set([...result.conjuntos,...(selected&&selected!=='unassigned'?[selected]:[])])];
+  const setSignature=setOptions.join('|');
+  if(feederSetSignature!==setSignature){
+   feederSetSignature=setSignature;
+   selector.replaceChildren(new Option('Todos',''),...setOptions.map(name=>new Option(name,name)),new Option('Sem conjunto vinculado','unassigned'));
+   selector.value=selected;
+  }
+  selector.disabled=!conjuntoRef;
+  const section=filter.section?(filter.section==='12'?'T1 + T2':'T'+filter.section):'Todos os trechos';
+  note.textContent=section+' · Rede acumulada até '+dateBR(parkAt)+
+   (conjuntoError?' · '+conjuntoError:conjuntoRef?' · Conjunto vinculado pelo cadastro central de chaves.':' · Carregando referência de conjuntos…');
+  summary(totals,int(result.complete),'Alimentadores inspecionados');
+  summary(totals,int(result.pending),'Alimentadores a inspecionar');
+  summary(totals,feederPercent(result.total),'Avanço no recorte');
+  const rows=result.feeders.map(row=>{
+   const toggle=button('',()=>{
+    if(expandedFeeders.has(row.feeder))expandedFeeders.delete(row.feeder);
+    else expandedFeeders.add(row.feeder);
+    paintDetail();
+   });
+   toggle.className='vera-feeder-toggle';
+   function paintDetail(){
+    const open=expandedFeeders.has(row.feeder);
+    toggle.textContent=(open?'− ':'+ ')+row.feeder;
+    toggle.setAttribute('aria-expanded',String(open));
+    const parent=toggle.closest('tr');
+    if(!parent)return;
+    const detail=parent.nextElementSibling;
+    detail.hidden=!open;
+    if(open&&!detail.cells[0].firstChild)table(detail.cells[0],['Chave',...coverageLabels],
+     row.keys.map(item=>[item.block||'Sem chave',...coverageCells(item)]),'');
+   }
+   return {row,toggle,paintDetail};
+  });
+  table(target,['Alimentador',...coverageLabels],rows.map(({row,toggle})=>[toggle,...coverageCells(row)]),'Nenhum alimentador neste recorte.');
+  for(const {toggle,paintDetail} of rows){
+   const detail=el('tr'),cell=detail.insertCell();
+   cell.colSpan=coverageLabels.length+1;
+   cell.className='vera-feeder-keys';
+   toggle.closest('tr').after(detail);
+   paintDetail();
+  }
+  if(rows.length){
+   const foot=target.querySelector('table').createTFoot().insertRow();
+   for(const value of ['Total do recorte',...coverageCells(result.total)])foot.insertCell().textContent=value;
+  }
+ }
+ async function loadConjuntos(){
+  if(conjuntoLoading||!window.CampoControl?.authorized())return;
+  const current=generation;
+  conjuntoLoading=true;
+  try{
+   const meta=await window.CampoControl.api('/api/central/meta');
+   if(current!==generation)return;
+   if(conjuntoRef&&conjuntoGeneration===meta.generation){conjuntoError='';return;}
+   if(!meta.manifest?.chaves)throw Error('Cadastro central de chaves indisponível');
+   const [keys,metadata]=await Promise.all([Central.rowsFromGeneration(meta,'chaves'),
+    meta.manifest.resumo?Central.dataFromGeneration(meta,'resumo'):{}]);
+   if(current!==generation)return;
+   const names=metadata.conjuntos||{};
+   conjuntoRef=CampoVeraFeederCoverage.electricalSetReference(keys,names,CycleConjuntos.indexReferences);
+   conjuntoGeneration=meta.generation;
+   conjuntoError='';
+  }catch(e){
+   if(current===generation)conjuntoError=conjuntoRef?'Mantido o último vínculo de conjuntos.':'Filtro de conjunto indisponível: '+e.message+'.';
+  }finally{
+   if(current===generation){conjuntoLoading=false;renderFeeders();}
+  }
  }
  const percent=value=>value==null?'—':value.toLocaleString('pt-BR',{style:'percent',maximumFractionDigits:1});
  const lineSummary=row=>[km(row.total),km(row.done),km(row.pending),percent(row.progress),int(row.spans-row.complete)];
@@ -379,6 +481,7 @@
   if(!ledger||!period)return;
   const today=localDay();
   renderPark(filter,today);
+  renderFeeders(filter);
   renderOpportunity(filter.feeder);
   selection=core.select(ledger,filter);
   const {periods,metres,routeMetres,netRouteMetres,trees,orders}=selection;
@@ -437,12 +540,14 @@
     }catch(error){if(current!==generation)return;parkError='Cadastro de vãos indisponível para atualização.';}
    }
    rebuild();
+   if(park)void loadConjuntos();
    if(get('pruningDetails').open)openPruning();
   }catch(error){if(current===generation)requestError=error.message+(historyUpdatedAt?' · Mantido o histórico anterior.':'');}
   finally{if(current===generation){pending=false;get('reload').disabled=false;status();}}
  }
  get('reload').onclick=()=>void load(true);
  for(const name of ['view','month','year','section','feeder'])get(name).addEventListener('change',render);
+ for(const name of ['feederStatus','feederPerimeter','feederKey','feederSet'])get(name).addEventListener('change',()=>renderFeeders());
  get('spanQuery').addEventListener('input',renderSpans);
  get('details').addEventListener('toggle',renderSpans);
  get('orderDetails').addEventListener('toggle',renderOrders);
@@ -491,6 +596,12 @@
   selectedPruning.clear();pruningVisible=[];keyPage=pruningPage=0;ranges=null;mapRequest++;
   for(const name of ['annual','annualNote','periods','routeNote','treeNote','feeders','spans','orders','totals','status','park','parkNote','opportunitySummary','pendingCities','pendingKeys','pruningTable','pendingMapStatus','pruningNote','pruningTotals','pruningSelection'])get(name).replaceChildren();
   get('feeder').replaceChildren(new Option('Todos',''));
+  conjuntoRef=conjuntoGeneration=feederKeySignature=feederSetSignature=null;conjuntoLoading=false;conjuntoError='';
+  expandedFeeders.clear();
+  for(const name of ['feederCoverage','feederCoverageTotals','feederCoverageNote','feederKeyList'])get(name).replaceChildren();
+  get('feederKey').value='';
+  get('feederSet').replaceChildren(new Option('Todos',''));
+  get('feederSet').disabled=true;
   get('reload').disabled=false;
  });
  function openHistoryLink(){

@@ -72,6 +72,32 @@ assert.deepEqual(macro.keys.map(row=>[row.block,row.pending]),[['TRQ111',1200],[
 assert.equal(macro.municipalities.length,2);
 const onlyRural=opportunity.opportunities(territorialCoverage,{scope:'rural'});
 assert.deepEqual([onlyRural.total.total,onlyRural.total.pending],[1200,400]);
+const {feederReport,electricalSetReference}=require('../docs/vera-feeder-coverage.js');
+const {indexReferences}=require('../docs/ciclo-conjuntos.js');
+const reference=electricalSetReference([
+ {alim:'AAL-01C9',chave:'RBR111',conj:123},
+ {alim:'TAN-01C5',chave:'TRQ111',conj:'Tarauacá'},
+ {alim:'OTHER',chave:'RBR111',conj:'Outro'},
+],{123:'Acrelândia'},indexReferences);
+const report=feederReport(territorialCoverage,{reference});
+assert.deepEqual(report.feeders.map(row=>[row.feeder,row.total,row.done,row.pending]),[
+ ['AAL-01C9',1400,1100,300],['TAN-01C5',1600,0,1600]
+]);
+assert.deepEqual(report.feeders[1].keys.map(row=>[row.block,row.total]),[['TRQ111',1200],['TRQ112',400]]);
+assert.equal(report.total.progress,1100/3000,'percentage is weighted by network length');
+assert.deepEqual(report.conjuntos,['ACRELÂNDIA','TARAUACÁ']);
+const filtered=feederReport(territorialCoverage,{section:'1',perimeter:'RURAL',block:'rbr111',conjunto:'ACRELÂNDIA',status:'complete',reference});
+assert.equal(filtered.complete,1);
+assert.equal(filtered.total.progress,1);
+assert.equal(filtered.feeders[0].keys[0].block,'RBR111');
+assert.equal(feederReport(territorialCoverage,{perimeter:'URBANO',conjunto:'ACRELÂNDIA',status:'pending',reference}).total.progress,.5);
+assert.equal(feederReport(territorialCoverage,{conjunto:'unassigned',reference}).total.total,400);
+assert.equal(feederReport(territorialCoverage,{section:'3',block:'RBR111',reference}).feeders.length,0);
+const ambiguous=electricalSetReference([
+ {alim:'AAL-01C9',chave:'RBR111',conj:'Primeiro'},
+ {alim:'AAL-01C9',chave:'RBR111',conj:'Segundo'},
+],{},indexReferences);
+assert.equal(ambiguous({feeder:'AAL-01C9',block:'RBR111'}),'');
 const ranges=opportunity.rangesAt(db.events,'2026-05-06');
 assert.deepEqual([...opportunity.pendingSpans(territory,macro.keys[1].groups,ranges)],[['2',[[0,5000]]]]);
 const post=opportunity.pruningPostId('226-001234.0'),mapped=new Map([['1234',1]]);
