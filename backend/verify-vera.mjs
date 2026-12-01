@@ -219,8 +219,9 @@ assert.equal((await call('/api/routes/visit',partial,inspector)).status,200,'ret
 assert.equal((await call('/api/routes/visit',makeVisit('visit-duplicate',normal.id,'2'),inspector)).status,409);
 assert.equal((await call('/api/routes/visit',makeVisit('visit-reinspection',approved.id,'1'),inspector)).status,200);
 const manualPath='/api/vera/progress?dataset=manual';
-const manualPark={...territorial,ids:['2','8','9'],metres:[800,800,800],groupIds:[0,1,0],groups:[
- ['TAN-01I2','1','RBR111','URBANO','RIO BRANCO'],['TAN-01I2','3','RBR111','RURAL','RIO BRANCO']
+const manualPark={...territorial,ids:['16','2','8','9'],metres:[450,800,800,800],groupIds:[2,0,1,0],groups:[
+ ['TAN-01I2','1','RBR111','URBANO','RIO BRANCO'],['TAN-01I2','3','RBR111','RURAL','RIO BRANCO'],
+ ['TAN-01I3','2','RBR112','URBANO','RIO BRANCO']
 ]};
 const updatedPark=await call('/api/vera/progress?dataset=park',manualPark,auth);
 assert.equal(updatedPark.status,200);
@@ -238,4 +239,20 @@ assert.equal((await call(manualPath,{...manualScope,id:'another-review'},auth)).
 assert.deepEqual((await call('/api/vera/progress',undefined,auth)).data.manual,[confirmation.data.manual]);
 assert.deepEqual((await call('/api/routes/inspection-check',{ids:['8','9']},auth)).data.completed,['9']);
 assert.equal((await call('/api/routes/visit',makeVisit('visit-after-review',wholeRoute.id,'9'),inspector)).data.code,'inspection_already_complete');
+const batchManual={parkVersion:manualScope.parkVersion,items:[
+ {...manualScope,id:'test-bulk-review-rural',groups:[1]},
+ {id:'test-bulk-review-other',feeder:'TAN-01I3',block:'RBR112',groups:[2],pendingSpans:1,pendingMetres:450}
+]};
+assert.equal((await call(manualPath,batchManual,inspector)).status,403);
+const invalidBatch={...batchManual,items:[batchManual.items[0],{...batchManual.items[1],pendingMetres:449}]};
+assert.equal((await call(manualPath,invalidBatch,auth)).status,409);
+assert.equal(sql.prepare('SELECT count(*) n FROM campo_vera_manual').get().n,1,'saldo alterado rejeita o lote inteiro');
+const bulkResult=await call(manualPath,batchManual,auth);
+assert.equal(bulkResult.status,201,JSON.stringify(bulkResult.data));
+assert.deepEqual(bulkResult.data.manual.map(record=>[record.block,record.reason,record.ranges]),[
+ ['RBR111','',[['8',0,10000]]],['RBR112','',[['16',0,10000]]]
+]);
+assert.deepEqual((await call(manualPath,batchManual,auth)).data,bulkResult.data,'reenvio conserva os mesmos registros');
+assert.equal(sql.prepare('SELECT count(*) n FROM campo_vera_manual').get().n,3);
+assert.deepEqual((await call('/api/routes/inspection-check',{ids:['8','9','16']},auth)).data.completed,['8','9','16']);
 console.log('PASS VERA: leitura só de administrador, token só para envio, validação, publicação atômica por geração, miniaturas e nenhuma escrita em shared_trees. Banco em memória.');

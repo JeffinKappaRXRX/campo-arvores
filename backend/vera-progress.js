@@ -107,53 +107,79 @@ async function veraManualRecords(db){
  }catch(e){if(centralMissingTable(e))return [];throw e;}
 }
 async function veraManualConfirm(request,env){
- const {id,feeder,block,groups,parkVersion,pendingSpans,pendingMetres,reason:raw}=await sharedBody(request,500000)||{};
+ const body=await sharedBody(request,500000)||{};
+ const batch=Array.isArray(body.items);
+ const items=batch?body.items:[body];
+ const {parkVersion,reason:raw}=body;
  const reason=typeof raw==='string'?raw.trim():'';
- if(!CampoRoutes.identifier(id)||!progressTxt(feeder,100)||!feeder||!progressTxt(block,100)||
-  !reason||reason.length>480||!Array.isArray(groups)||!groups.length||groups.length>40000||
-  !groups.every(group=>Number.isInteger(group)&&group>=0)||!Number.isSafeInteger(pendingSpans)||pendingSpans<=0||
-  !Number.isFinite(pendingMetres)||pendingMetres<=0)throw sharedError('Informe o recorte e a evidência da vistoria realizada.');
+ const validItem=({id,feeder,block,groups,pendingSpans,pendingMetres})=>
+  CampoRoutes.identifier(id)&&progressTxt(feeder,100)&&feeder&&progressTxt(block,100)&&
+  Array.isArray(groups)&&groups.length&&groups.length<=40000&&
+  groups.every(group=>Number.isInteger(group)&&group>=0)&&Number.isSafeInteger(pendingSpans)&&pendingSpans>0&&
+  Number.isFinite(pendingMetres)&&pendingMetres>0;
+ const key=({feeder,block})=>JSON.stringify([feeder,block]);
+ if(!items.length||items.length>40||reason.length>480||!items.every(item=>item&&validItem(item))||
+  new Set(items.map(item=>item.id)).size!==items.length||new Set(items.map(key)).size!==items.length)
+  throw sharedError('Informe as chaves e o saldo do recorte vistoriado.');
+ const respond=(records,status=200)=>json(batch?{manual:records}:{manual:records[0]},status);
  const db=await adminDb(env);
- await db.batch(ROUTE_TABLES.map(sql=>db.prepare(sql)));
- await db.prepare(VERA_MANUAL_TABLE).run();
- const saved=await db.prepare('SELECT data FROM campo_vera_manual WHERE id=?').bind(id).first();
- if(saved)return json({manual:JSON.parse(saved.data)});
- const [catalogue,manual]=await Promise.all([
-  env.LOGIN_GUARD.getWithMetadata(VERA_PROGRESS_PARK,'json'),veraManualRecords(db)
- ]);
+ await db.batch([...ROUTE_TABLES,VERA_MANUAL_TABLE].map(sql=>db.prepare(sql)));
+ const manual=await veraManualRecords(db);
+ const byId=new Map(manual.map(({revision,...record})=>[record.id,record]));
+ const outstanding=items.filter(item=>!byId.has(item.id));
+ if(!outstanding.length)return respond(items.map(item=>byId.get(item.id)));
+ const catalogue=await env.LOGIN_GUARD.getWithMetadata(VERA_PROGRESS_PARK,'json');
  if(catalogue.value?.version!==2||!parkVersion||catalogue.metadata?.updatedAt!==parkVersion)
   throw sharedError('O cadastro de vãos mudou. Atualize o painel e confira o recorte.',409);
- const {ids,metres,groupIds,groups:catalogueGroups}=catalogue.value,selected=new Set(groups);
- if(groups.some(index=>catalogueGroups[index]?.[0]!==feeder||catalogueGroups[index]?.[2]!==block))
-  throw sharedError('O recorte contém vãos de outra chave ou de outro alimentador.');
- const verified=await inspectionCoverage(env,db,manual),ranges=[];
- let number=0,distance=0;
+ const {ids,metres,groupIds,groups:catalogueGroups}=catalogue.value;
+ const selected=new Map();
+ const createdAt=new Date().toISOString(),day=CampoRoutes.day(createdAt);
+ const records=outstanding.map(({id,feeder,block,groups})=>{
+  const record={id,feeder,block,reason,day,createdAt,actor:env.CAMPO_USER?.id||'administrator',
+   actorName:env.CAMPO_USER?.name||'Administrador',spans:0,metres:0,ranges:[]};
+  for(const index of groups){
+   if(catalogueGroups[index]?.[0]!==feeder||catalogueGroups[index]?.[2]!==block)
+    throw sharedError('O recorte contém vãos de outra chave ou de outro alimentador.');
+   selected.set(index,record);
+  }
+  return record;
+ });
+ const verified=await inspectionCoverage(env,db,manual);
  for(let i=0;i<ids.length;i++){
-  if(!selected.has(groupIds[i]))continue;
+  const record=selected.get(groupIds[i]);
+  if(!record)continue;
   const missing=CampoRoutes.remaining(verified.get(ids[i]));
-  if(missing.length)number++;
+  if(missing.length)record.spans++;
   for(const [start,end] of missing){
-   ranges.push([ids[i],start,end]);
-   distance+=metres[i]*(end-start)/CampoRoutes.FULL;
+   record.ranges.push([ids[i],start,end]);
+   record.metres+=metres[i]*(end-start)/CampoRoutes.FULL;
   }
  }
- if(number!==pendingSpans||Math.abs(distance-pendingMetres)>.005)
-  throw sharedError('O saldo mudou. Atualize o painel e confira os vãos antes de confirmar.',409);
- const createdAt=new Date().toISOString(),day=CampoRoutes.day(createdAt);
- const record={id,feeder,block,reason,day,createdAt,actor:env.CAMPO_USER?.id||'administrator',
-  actorName:env.CAMPO_USER?.name||'Administrador',spans:number,metres:distance,ranges};
- const payload=JSON.stringify(record);
- if(new TextEncoder().encode(payload).length>500000)throw sharedError('Recorte muito extenso. Filtre por trecho ou perímetro e confirme em partes.',413);
- const write=await db.prepare(`INSERT OR IGNORE INTO campo_vera_manual(id,data) SELECT ?,?
-  WHERE NOT EXISTS (SELECT 1 FROM campo_vera_manual WHERE rowid>?)`)
-  .bind(id,payload,manual.at(-1)?.revision||0).run();
+ const encoder=new TextEncoder();
+ const values=records.flatMap((record,index)=>{
+  const {pendingSpans,pendingMetres}=outstanding[index];
+  if(record.spans!==pendingSpans||Math.abs(record.metres-pendingMetres)>.005)
+   throw sharedError('O saldo mudou em '+record.feeder+' · '+(record.block||'Sem chave')+'. Atualize o painel e confira os vãos.',409);
+  const payload=JSON.stringify(record);
+  if(encoder.encode(payload).length>500000)
+   throw sharedError('Recorte muito extenso. Filtre por trecho ou perímetro e confirme em partes.',413);
+  return [record.id,payload];
+ });
+ // Check the revision once inside the statement so a concurrent confirmation rejects the whole batch.
+ const placeholders=records.map(()=>'(?,?)').join(',');
+ const write=await db.prepare(`WITH candidate(id,data) AS (VALUES ${placeholders}),
+  gate(allowed) AS MATERIALIZED (SELECT NOT EXISTS (SELECT 1 FROM campo_vera_manual WHERE rowid>?))
+  INSERT INTO campo_vera_manual(id,data) SELECT candidate.id,candidate.data
+  FROM gate CROSS JOIN candidate WHERE gate.allowed`).bind(...values,manual.at(-1)?.revision||0).run();
  if(!write.meta?.changes){
-  const retry=await db.prepare('SELECT data FROM campo_vera_manual WHERE id=?').bind(id).first();
-  if(!retry)throw sharedError('Outra confirmação foi gravada. Atualize o painel e confira o saldo.',409);
-  return json({manual:JSON.parse(retry.data)});
+  const latest=new Map((await veraManualRecords(db)).map(({revision,...record})=>[record.id,record]));
+  if(!items.every(item=>latest.has(item.id)))
+   throw sharedError('Outra confirmação foi gravada. Atualize o painel e confira o saldo.',409);
+  return respond(items.map(item=>latest.get(item.id)));
  }
+ for(const record of records)byId.set(record.id,record);
  await realtimePublish(env,'route-return');
- return json({manual:record},201);
+ return respond(items.map(item=>byId.get(item.id)),201);
 }
 async function veraProgressAPI(request,env){
  try{

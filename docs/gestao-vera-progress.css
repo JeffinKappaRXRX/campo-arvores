@@ -24,3 +24,6 @@
 .vera-feeder-toggle{justify-content:flex-start;text-align:left;white-space:nowrap}
 .vera-feeder-keys{padding:6px 12px 10px 24px;background:var(--soft)}
 .vera-feeder-keys table{font-size:.8rem}
+.vera-manual-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.vera-manual-actions[hidden]{display:none}
+#veraProgress .vera-feeder-keys input[type=checkbox]{width:1rem;height:1rem;vertical-align:middle;cursor:pointer;accent-color:var(--accent)}
