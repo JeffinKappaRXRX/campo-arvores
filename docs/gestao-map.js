@@ -65,7 +65,31 @@
   void refreshTrees(true);
  }
  async function refreshTrees(force=false,focus=false){if(!map||!allowed()||!navigator.onLine)return;const p=window.CampoControl.mapParams?.()||new URLSearchParams();appendParams(p);p.set('archive','1');p.delete('page');const query=p.toString()+'|'+routeTreeKey;if(!force&&query===treeQuery)return;treeQuery=query;const serial=++treeRequest;treeController?.abort();treeController=new AbortController();try{const data=await api('/api/control/map?'+p,routeTreeKey?{routeIds:JSON.parse(routeTreeKey)}:undefined,treeController.signal);if(serial!==treeRequest||!allowed())return;lastTreeData=data;paintTrees(data.map);window.CampoParque?.refreshCount();$('mapCount').textContent=data.map.count+' nesta área · '+data.total+' no filtro · '+data.available+' ativos'+(data.filtered?' · filtros aplicados':'')+(routeTreeKey?' · árvores da rota exibida':'');if((focus||$('showTrees').checked&&!fitted&&!routePreview&&!routeLayer?.getLayers().length)&&data.bounds){fitted=true;fit(data.bounds);}}catch(e){if(e.name!=='AbortError'&&serial===treeRequest){treeQuery='';$('mapCount').textContent='Árvores: atualização pendente · '+e.message;}}}
- function paintTrees(data){const sig=JSON.stringify(data)+(window.CampoParque?.liveSignature?.()||'');if(sig===treeSignature)return;treeSignature=sig;trees.clearLayers();const icon=L.divIcon({className:'control-tree-pin',html:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2L5 11h3l-4 6h6v5h4v-5h6l-4-6h3Z" fill="currentColor"/></svg>',iconSize:[21,21],iconAnchor:[10,10]});for(const p of data.points){if(!p.count&&window.CampoParque?.liveVisible?.(p.id)===false)continue;const color=p.count?null:window.CampoParque?.liveColor?.(p.id),pin=color?L.divIcon({className:'control-tree-pin',html:'<span class="risk-pin" style="background:'+color+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2L5 11h3l-4 6h6v5h4v-5h6l-4-6h3Z" fill="currentColor"/></svg></span>',iconSize:[21,21],iconAnchor:[10,10]}):icon;const marker=p.count?L.marker([p.lat,p.lon],{pane:'controlTrees',bubblingMouseEvents:false,icon:L.divIcon({className:'control-cluster',html:String(p.count),iconSize:[28,28],iconAnchor:[14,14]})}):L.marker([p.lat,p.lon],{pane:'controlTrees',bubblingMouseEvents:false,icon:pin,keyboard:true,title:(p.species||'Árvore')+' · '+(p.pole||p.id)});if(p.count)marker.on('click',e=>{L.DomEvent.stopPropagation(e.originalEvent||e);fit(p.bounds);});else{marker.bindTooltip(escape(p.species||'Árvore')+' · '+escape(p.pole||p.id),{className:'control-tree-tooltip'});marker.on('click',e=>{L.DomEvent.stopPropagation(e.originalEvent||e);void window.CampoControl.openRecord(p.id);});}marker.addTo(trees);}if(!$('showTrees').checked)map.removeLayer(trees);}
+ function paintTrees(data){
+  const sig=JSON.stringify(data)+(window.CampoParque?.liveSignature?.()||'');
+  if(sig===treeSignature)return;
+  treeSignature=sig;trees.clearLayers();
+  const icons=new Map(),markerOptions={pane:'controlTrees',bubblingMouseEvents:false};
+  for(const p of data.points){
+   if(!p.count&&window.CampoParque?.liveVisible?.(p.id)===false)continue;
+   const at=[p.lat,p.lon];
+   if(p.count){
+    L.marker(at,{...markerOptions,icon:L.divIcon({className:'control-cluster',html:String(p.count),iconSize:[28,28],iconAnchor:[14,14]})})
+     .on('click',e=>{L.DomEvent.stopPropagation(e.originalEvent||e);fit(p.bounds);}).addTo(trees);
+    continue;
+   }
+   const grouped=CampoTreeMapIcon.grouped(p),color=window.CampoParque?.liveColor?.(p.id),key=(color||'')+'|'+grouped;
+   if(!icons.has(key)){
+    const svg=CampoTreeMapIcon.svg(grouped),html=color?'<span class="risk-pin" style="background:'+color+'">'+svg+'</span>':svg,size=grouped?28:21;
+    icons.set(key,L.divIcon({className:'control-tree-pin'+(grouped?' control-tree-group':''),html,iconSize:[size,size],iconAnchor:[size/2,size/2]}));
+   }
+   const label=(grouped?'Agrupamento de árvores · ':'')+(p.species||'Árvore')+' · '+(p.pole||p.id);
+   L.marker(at,{...markerOptions,icon:icons.get(key),keyboard:true,title:label})
+    .bindTooltip(escape(label),{className:'control-tree-tooltip'})
+    .on('click',e=>{L.DomEvent.stopPropagation(e.originalEvent||e);void window.CampoControl.openRecord(p.id);}).addTo(trees);
+  }
+  if(!$('showTrees').checked)map.removeLayer(trees);
+ }
  function paint(data){if(!map)return;lastData=data;networkView();}
 
  function syncTreeVisibility(){

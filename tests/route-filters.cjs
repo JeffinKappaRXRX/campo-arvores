@@ -206,7 +206,7 @@ const read=file=>fs.readFileSync(file,'utf8');
  mode.click();
  wholeBlockRequest=null;
  const managementRoute={id:'managed-route',assignee:'inspetor',operator:'Inspetor',name:'Rota da gestão',locality:'Rio Branco',feeder:'TAN-01I9',zone:'URBANO',section:'1',phase:1,coveredBefore:[{spanId:'1',start:0,end:10000}],spans:[M.feature(network.features[0])]};
- let withdrawnPayload=null,withdrawn=false,otherReturns=false,archivePayload=null;
+ let withdrawnPayload=null,withdrawn=false,otherReturns=false,archivePayload=null,lateClosure=false;
  const archived=new Set(),removedAt='2026-11-19T12:00:00Z';
  const returned={source:'management',reason:'Reatribuição pela gestão',actorName:'Gestor',createdAt:'2026-11-18T20:00:00Z',note:'Troca de equipe'};
  w.CampoControl.api=async(path,body)=>{
@@ -219,13 +219,14 @@ const read=file=>fs.readFileSync(file,'utf8');
   if(path.endsWith('users'))return {users:[{id:'inspetor',name:'Inspetor',passwordConfigured:true}]};
   if(path.endsWith('/equipes'))return {teams:[{id:'team-1',name:'BV-MT01'}],members:[{userId:'inspetor',teamId:'team-1'}]};
   const route=withdrawn?{...managementRoute,returned}:managementRoute;
-  const extra={...managementRoute,id:'second-managed-route',name:'Segunda rota'};
+  const extra={...managementRoute,id:'second-managed-route',name:'Segunda rota',plan:{start:'2026-11-16',metresPerDay:1000}};
   const additional=otherReturns?[
    {...managementRoute,id:'off-filter',name:'Fora do filtro',returned},
    {...managementRoute,id:'field-return',name:'Devolvida em campo',returned:{...returned,source:'field'}}
   ]:[];
   const routes=[route,extra,...additional].map(row=>archived.has(row.id)?{...row,returned:{...row.returned,historyArchivedAt:removedAt}}:row);
-  return {routes,visits:[{routeId:extra.id,day:'2026-11-18',ranges:[{spanId:'1',start:0,end:5000}]}]};
+  return {routes,visits:[{routeId:extra.id,day:'2026-11-18',ranges:[{spanId:'1',start:0,end:5000}]},
+   ...(lateClosure?[{routeId:extra.id,day:'2026-11-19',endedAt:removedAt,closeRoute:true,reason:'Sem conexão',ranges:[]}]:[])]};
  };
  $('routeRefresh').click();await new Promise(resolve=>setTimeout(resolve,10));
  assert.equal($('routeOperator').options[1].textContent,'BV-MT01 · Inspetor');
@@ -236,6 +237,12 @@ const read=file=>fs.readFileSync(file,'utf8');
  assert.equal(JSON.stringify(overlays[1].covered.get('1')),'[[0,5000]]');
  assert.match($('routeHistoryStatus').textContent,/Verde indica vistoria confirmada nesta rota/);
  assert(overlays.every(overlay=>overlay.label.startsWith('BV-MT01 · Inspetor')));
+ lateClosure=true;$('routeRefresh').click();await settle();
+ assert.equal(JSON.stringify(overlays[1].covered.get('1')),'[[0,10000]]');
+ $('routeKpiStart').value='2026-11-19';$('routeKpiEnd').value='2026-11-19';
+ $('routeKpiEnd').dispatchEvent(new w.Event('input'));
+ assert.match($('routeKpiTable').textContent,/Encerradas fora do prazo/);
+ assert.match($('routeKpiTable').querySelector('details').textContent,/Segunda rota.*16\/11\/2026.*19\/11\/2026.*Sem conexão/);
  $('routeClearPublished').click();
  assert.equal(overlays.length,0);
  const choice=$('routePublished').querySelector('[data-route-choice]');choice.click();

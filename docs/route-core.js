@@ -493,7 +493,11 @@ const CampoRoutes=(()=>{
  const lengthIn=(intervals,metres)=>intervals.reduce((sum,[a,b])=>sum+(b-a)*metres/FULL,0);
  function dailyCoverage(spans,visits){
   const days=new Map(),seen=new Map(),lengths=new Map(spans.map(s=>[s.id,s.metres]));
-  for(const visit of visits){if(!days.has(visit.day))days.set(visit.day,[]);days.get(visit.day).push(visit);}
+  for(const visit of visits){
+   if(visit.closeRoute)continue;
+   if(!days.has(visit.day))days.set(visit.day,[]);
+   days.get(visit.day).push(visit);
+  }
   return [...days.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([day,entries])=>{
    const result=coverage(spans,entries);
    let metres=0,sharedMetres=0;
@@ -505,6 +509,23 @@ const CampoRoutes=(()=>{
    return {day,metres,sharedMetres,track:entries.reduce((n,v)=>n+(v.trackMetres||0),0)};
   });
  }
+ function explicitClosure(visits){
+  return visits.reduce((first,visit)=>visit.closeRoute&&(!first||visit.endedAt<first.endedAt)?visit:first,null);
+ }
+ function completion(spans,visits,daily){
+  const explicit=explicitClosure(visits);
+  const total=metres(spans);
+  let covered=0;
+  const full=total>0&&(daily||dailyCoverage(spans,visits)).find(entry=>{
+   covered+=entry.metres;
+   return covered>=total-Math.max(1e-9,total*1e-12);
+  });
+  if(explicit&&(!full||explicit.day<=full.day))return explicit;
+  if(!full)return null;
+  const reason=visits.find(visit=>visit.day===full.day&&visit.ranges.length&&visit.reason)?.reason;
+  return {day:full.day,reason};
+ }
+ const closedCoverage=spans=>new Map(spans.map(span=>[span.id,[[0,FULL]]]));
  function routePlan(raw){
   const date=String(raw?.start||''),start=new Date(date+'T12:00:00Z'),metresPerDay=Number(raw?.metresPerDay);
   if(!/^20\d\d-\d\d-\d\d$/.test(date)||!Number.isFinite(+start)||start.toISOString().slice(0,10)!==date||
@@ -552,6 +573,6 @@ const CampoRoutes=(()=>{
   return ({'URBANO:1':1,'URBANO:2':1,'URBANO:3':2,'RURAL:1':3,'RURAL:2':3,'RURAL:3':4})[key(zone)+':'+key(section).replace(/^T/,'').trim()]||0;
  }
  const day=at=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(at));
- return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,routeTreeMatcher,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,plannedRouteMetres,mapLines,dailyCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,routeMapColors,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
+ return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,routeTreeMatcher,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,plannedRouteMetres,mapLines,dailyCoverage,explicitClosure,completion,closedCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,routeMapColors,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
 })();
 if(typeof module!=='undefined')module.exports=CampoRoutes;

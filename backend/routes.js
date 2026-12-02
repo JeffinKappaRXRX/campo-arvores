@@ -247,12 +247,13 @@ async function routeAPI(request,env){
    }
   if(path==='/api/routes/visit'&&actor){
    const {id,routeId,startedAt,endedAt}=input||{},start=Date.parse(startedAt),end=Date.parse(endedAt);
-   if(!CampoRoutes.identifier(id)||!CampoRoutes.identifier(routeId)||!Number.isFinite(start)||!Number.isFinite(end)||start>end||end>Date.now()+600000||end-start>7*86400000||
+   if(!CampoRoutes.identifier(id)||!CampoRoutes.identifier(routeId)||!Number.isFinite(start)||!Number.isFinite(end)||start>end||end>Date.now()+600000||
      (!input.keyCheck&&(!Array.isArray(input.ranges)||input.ranges.length>750)))throw sharedError('Dados da vistoria inválidos.');
    const entry=await db.prepare('SELECT data FROM campo_routes WHERE id=? AND assignee=?').bind(routeId,actor).first();
    if(!entry)throw sharedError('Rota não atribuída à sua conta.',404);
    const route=JSON.parse(entry.data),ids=new Set(route.spans.map(s=>s.id));
    if(route.deletedAt)throw sharedError('Rota de homologação excluída.',410);
+   if(input.closeRoute===true)return await closeCoveredRoute(env,db,route,input,now);
    const old=await db.prepare('SELECT data,received_at FROM campo_route_visits WHERE id=? AND actor=?').bind(id,actor).first();
    if(old&&input.keyCheck){
     const saved=JSON.parse(old.data);
@@ -298,6 +299,32 @@ async function routeAPI(request,env){
   }
   throw sharedError('Operação não permitida.',403);
  }catch(error){return json({error:error.status?error.message:'Rotas temporariamente indisponíveis.'},error.status||503);}
+}
+async function closeCoveredRoute(env,db,route,input,now){
+ const {id,endedAt}=input,scope=route.campaign?.id||route.id;
+ if(input.keyCheck||input.ranges.length||input.startedAt!==endedAt||route.campaign&&route.campaign.index!==1)throw sharedError('Encerramento de rota inválido.');
+ const existing=db.prepare("SELECT data,received_at FROM campo_route_visits WHERE route_id=? AND json_extract(data,'$.closeRoute')=1 ORDER BY received_at,id LIMIT 1").bind(route.id);
+ const stored=await existing.first();
+ if(stored)return json({visit:{...JSON.parse(stored.data),receivedAt:stored.received_at}});
+ const rows=route.campaign?await db.prepare("SELECT data FROM campo_routes WHERE assignee=? AND json_extract(data,'$.campaign.id')=?").bind(route.assignee,scope).all():{results:[{data:JSON.stringify(route)}]};
+ const parts=visibleRoutes(rows.results.map(row=>JSON.parse(row.data)).filter(part=>!part.deletedAt));
+ if(!parts.length)throw sharedError('Rota indisponível para encerramento.',409);
+ const spans=parts.flatMap(part=>part.spans);
+ const alreadyCovered=route.reinspection||routeIsTest(route)?new Map():await inspectionCoverage(env,db);
+ const visits=(await db.prepare('SELECT data FROM campo_route_visits WHERE route_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(parts.map(part=>part.id))).all()).results.map(row=>JSON.parse(row.data));
+ const own=CampoRoutes.coverage(spans,visits,undefined,parts.flatMap(part=>part.coveredBefore||[]));
+ if(spans.some(span=>CampoRoutes.remaining([...(own.bySpan.get(span.id)||[]),...(alreadyCovered.get(span.id)||[])]).length))throw sharedError('Ainda há vãos a confirmar para encerrar a rota.',409);
+ const closedAt=new Date(endedAt).toISOString();
+ const visit={id,routeId:route.id,actor:route.assignee,startedAt:closedAt,endedAt:closedAt,day:CampoRoutes.day(closedAt),trackMetres:0,ranges:[],reason:CampoRoutes.text(input.reason,480),closeRoute:true};
+ const result=await db.prepare(`INSERT OR IGNORE INTO campo_route_visits(id,route_id,actor,data,received_at)
+  SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM campo_routes WHERE id=? AND json_extract(data,'$.deletedAt') IS NULL)
+  AND NOT EXISTS(SELECT 1 FROM campo_route_returns WHERE scope_id=?)
+  AND NOT EXISTS(SELECT 1 FROM campo_route_visits WHERE route_id=? AND json_extract(data,'$.closeRoute')=1)`)
+  .bind(id,route.id,route.assignee,JSON.stringify(visit),now,route.id,scope,route.id).run();
+ const saved=await existing.first();
+ if(!saved)throw sharedError('A rota mudou durante o encerramento. Atualize Minhas rotas.',409);
+ if(result.meta?.changes)await realtimePublish(env,'route-visit');
+ return json({visit:{...JSON.parse(saved.data),receivedAt:saved.received_at}});
 }
 function existingRoute(row,route){
  const stored=JSON.parse(row.data);

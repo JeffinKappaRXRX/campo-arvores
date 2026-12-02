@@ -509,9 +509,10 @@
   const colors=['#78b8ff','#c3a5ff','#ffae77','#f0d65c','#b3d1e5','#ff99b2'];
   const overlays=groups.map((parts,index)=>{
    const route=parts[0],spans=parts.flatMap(part=>part.spans),ids=new Set(parts.map(part=>part.id));
-   const cover=M.coverage(spans,snapshot.visits.filter(visit=>ids.has(visit.routeId)));
+   const visits=snapshot.visits.filter(visit=>ids.has(visit.routeId));
+   const covered=M.explicitClosure(visits)?M.closedCoverage(spans):M.coverage(spans,visits).bySpan;
    const historical=M.coverage(spans,[],undefined,parts.flatMap(part=>part.coveredBefore||[]));
-   return {spans,scopeId:routeScope(route),covered:cover.bySpan,historical:historical.bySpan,buffer:M.bufferMetres(route.buffer),outlet:route.outlet,
+   return {spans,scopeId:routeScope(route),covered,historical:historical.bySpan,buffer:M.bufferMetres(route.buffer),outlet:route.outlet,
     label:teamLabel(route.assignee,route.operator)+' · '+(route.campaign?.name||route.name),accent:colors[index%colors.length]};
   });
   shownPublished=groups.map(group=>group[0].id);
@@ -520,7 +521,7 @@
    const {spans,covered,buffer,outlet,historical,scopeId}=overlays[0];
    window.CampoControlMap?.routeOverlay?.(spans,covered,focus,buffer,outlet,historical,scopeId);
   }
-  $('routeHistoryStatus').textContent=groups.length?groups.length+' rota(s) no mapa. Verde indica vistoria confirmada nesta rota. Vermelho indica pendência. Cinza indica cobertura anterior.':'';
+  $('routeHistoryStatus').textContent=groups.length?groups.length+' rota(s) no mapa. Verde indica vistoria confirmada nesta rota ou encerramento pelo inspetor. Vermelho indica pendência. Cinza indica cobertura anterior.':'';
   paintRouteMapButtons();
  }
  function redrawPublished(){
@@ -615,22 +616,29 @@
   const rows=new Map();
   for(const parts of M.campaignParts(snapshot.routes.filter(route=>!route.returned&&!isTest(route)&&(!assignee||route.assignee===assignee)))){
    const route=parts[0],spans=parts.flatMap(part=>part.spans),ids=new Set(parts.map(part=>part.id));
-   const daily=M.dailyCoverage(spans,snapshot.visits.filter(visit=>ids.has(visit.routeId))),targets=M.schedule(route.plan,M.plannedRouteMetres(parts));
+   const visits=snapshot.visits.filter(visit=>ids.has(visit.routeId));
+   const daily=M.dailyCoverage(spans,visits),targets=M.schedule(route.plan,M.plannedRouteMetres(parts));
+   const deadline=targets.at(-1)?.day,closure=M.completion(spans,visits,daily);
+   const late=deadline&&closure?.day>deadline&&closure.day<=asOf&&inPeriod(closure.day);
    const work=daily.filter(entry=>inPeriod(entry.day)),due=targets.filter(entry=>inPeriod(entry.day)).reduce((sum,entry)=>sum+entry.metres,0);
-   if(!work.length&&!due)continue;
+   if(!work.length&&!due&&!late)continue;
     const done=work.reduce((sum,entry)=>sum+entry.metres+entry.sharedMetres,0);
    const expected=targets.filter(entry=>entry.day<=asOf).reduce((sum,entry)=>sum+entry.metres,0);
     const achieved=daily.filter(entry=>entry.day<=asOf).reduce((sum,entry)=>sum+entry.metres+entry.sharedMetres,0);
-   if(!rows.has(route.assignee))rows.set(route.assignee,{name:route.operator,due:0,done:0,credited:0,shared:0,track:0,days:new Set(),lag:0,expected:0});
+   if(!rows.has(route.assignee))rows.set(route.assignee,{name:route.operator,due:0,done:0,credited:0,shared:0,track:0,days:new Set(),lag:0,expected:0,late:[]});
    const row=rows.get(route.assignee);
    row.due+=due;row.done+=done;row.credited+=Math.min(done,due);row.expected+=expected;
    row.shared+=work.reduce((sum,entry)=>sum+entry.sharedMetres,0);row.track+=work.reduce((sum,entry)=>sum+entry.track,0);
-   if(expected>achieved+.01)row.lag++;
+   if(expected>achieved+.01&&!(closure?.day<=asOf))row.lag++;
+   if(late)row.late.push({name:route.campaign?.name||route.name,deadline,day:closure.day,reason:closure.reason});
    for(const entry of work)row.days.add(entry.day);
   }
   if(!rows.size){table.textContent='Nenhuma rota com meta ou vistoria no período.';return;}
   const pct=f=>f.toLocaleString('pt-BR',{style:'percent',maximumFractionDigits:1});
-   table.innerHTML='<table><thead><tr><th>Equipe / inspetor</th><th>Meta</th><th>Rede vistoriada creditada</th><th>Cumprimento</th><th>Desse total, rede paralela</th><th>GPS</th><th>Dias de saída</th><th>Situação até a data</th><th>Ver rota</th></tr></thead><tbody>'+[...rows.entries()].map(([id,row])=>'<tr><td>'+esc(teamLabel(id,row.name))+'</td><td>'+km(row.due)+'</td><td>'+km(row.done)+'</td><td>'+(row.due?pct(row.credited/row.due):'Sem meta')+'</td><td>'+km(row.shared)+'</td><td>'+km(row.track)+'</td><td>'+row.days.size+'</td><td>'+(row.lag?row.lag+' rota(s) abaixo da meta acumulada':row.expected?'Em dia com o plano':row.due?'Meta futura':'Sem meta registrada')+'</td><td><button type="button" data-kpi-map="'+esc(id)+'">Ver rotas</button></td></tr>').join('')+'</tbody></table>';
+  const date=day=>day.split('-').reverse().join('/');
+  const lateList=items=>items.length?'<details><summary>'+items.length+'</summary><ul>'+items.map(item=>
+   '<li>'+esc(item.name)+' · prazo '+date(item.deadline)+' · encerrada em '+date(item.day)+(item.reason?' · '+esc(item.reason):'')+'</li>').join('')+'</ul></details>':'0';
+  table.innerHTML='<table><thead><tr><th>Equipe / inspetor</th><th>Meta</th><th>Rede vistoriada creditada</th><th>Cumprimento</th><th>Desse total, rede paralela</th><th>GPS</th><th>Dias de saída</th><th>Situação até a data</th><th>Encerradas fora do prazo</th><th>Ver rota</th></tr></thead><tbody>'+[...rows.entries()].map(([id,row])=>'<tr><td>'+esc(teamLabel(id,row.name))+'</td><td>'+km(row.due)+'</td><td>'+km(row.done)+'</td><td>'+(row.due?pct(row.credited/row.due):'Sem meta')+'</td><td>'+km(row.shared)+'</td><td>'+km(row.track)+'</td><td>'+row.days.size+'</td><td>'+(row.lag?row.lag+' rota(s) abaixo da meta acumulada':row.expected?'Em dia com o plano':row.due?'Meta futura':'Sem meta registrada')+'</td><td>'+lateList(row.late)+'</td><td><button type="button" data-kpi-map="'+esc(id)+'">Ver rotas</button></td></tr>').join('')+'</tbody></table>';
  }
  $('routeKpiTable').onclick=e=>{
   const id=e.target.dataset.kpiMap;

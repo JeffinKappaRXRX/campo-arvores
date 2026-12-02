@@ -762,7 +762,11 @@ const CampoRoutes=(()=>{
  const lengthIn=(intervals,metres)=>intervals.reduce((sum,[a,b])=>sum+(b-a)*metres/FULL,0);
  function dailyCoverage(spans,visits){
   const days=new Map(),seen=new Map(),lengths=new Map(spans.map(s=>[s.id,s.metres]));
-  for(const visit of visits){if(!days.has(visit.day))days.set(visit.day,[]);days.get(visit.day).push(visit);}
+  for(const visit of visits){
+   if(visit.closeRoute)continue;
+   if(!days.has(visit.day))days.set(visit.day,[]);
+   days.get(visit.day).push(visit);
+  }
   return [...days.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([day,entries])=>{
    const result=coverage(spans,entries);
    let metres=0,sharedMetres=0;
@@ -774,6 +778,23 @@ const CampoRoutes=(()=>{
    return {day,metres,sharedMetres,track:entries.reduce((n,v)=>n+(v.trackMetres||0),0)};
   });
  }
+ function explicitClosure(visits){
+  return visits.reduce((first,visit)=>visit.closeRoute&&(!first||visit.endedAt<first.endedAt)?visit:first,null);
+ }
+ function completion(spans,visits,daily){
+  const explicit=explicitClosure(visits);
+  const total=metres(spans);
+  let covered=0;
+  const full=total>0&&(daily||dailyCoverage(spans,visits)).find(entry=>{
+   covered+=entry.metres;
+   return covered>=total-Math.max(1e-9,total*1e-12);
+  });
+  if(explicit&&(!full||explicit.day<=full.day))return explicit;
+  if(!full)return null;
+  const reason=visits.find(visit=>visit.day===full.day&&visit.ranges.length&&visit.reason)?.reason;
+  return {day:full.day,reason};
+ }
+ const closedCoverage=spans=>new Map(spans.map(span=>[span.id,[[0,FULL]]]));
  function routePlan(raw){
   const date=String(raw?.start||''),start=new Date(date+'T12:00:00Z'),metresPerDay=Number(raw?.metresPerDay);
   if(!/^20\d\d-\d\d-\d\d$/.test(date)||!Number.isFinite(+start)||start.toISOString().slice(0,10)!==date||
@@ -821,7 +842,7 @@ const CampoRoutes=(()=>{
   return ({'URBANO:1':1,'URBANO:2':1,'URBANO:3':2,'RURAL:1':3,'RURAL:2':3,'RURAL:3':4})[key(zone)+':'+key(section).replace(/^T/,'').trim()]||0;
  }
  const day=at=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(at));
- return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,routeTreeMatcher,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,plannedRouteMetres,mapLines,dailyCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,routeMapColors,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
+ return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,routeTreeMatcher,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,plannedRouteMetres,mapLines,dailyCoverage,explicitClosure,completion,closedCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,routeMapColors,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
 })();
 if(typeof module!=='undefined')module.exports=CampoRoutes;
 
@@ -1465,12 +1486,13 @@ async function routeAPI(request,env){
    }
   if(path==='/api/routes/visit'&&actor){
    const {id,routeId,startedAt,endedAt}=input||{},start=Date.parse(startedAt),end=Date.parse(endedAt);
-   if(!CampoRoutes.identifier(id)||!CampoRoutes.identifier(routeId)||!Number.isFinite(start)||!Number.isFinite(end)||start>end||end>Date.now()+600000||end-start>7*86400000||
+   if(!CampoRoutes.identifier(id)||!CampoRoutes.identifier(routeId)||!Number.isFinite(start)||!Number.isFinite(end)||start>end||end>Date.now()+600000||
      (!input.keyCheck&&(!Array.isArray(input.ranges)||input.ranges.length>750)))throw sharedError('Dados da vistoria inválidos.');
    const entry=await db.prepare('SELECT data FROM campo_routes WHERE id=? AND assignee=?').bind(routeId,actor).first();
    if(!entry)throw sharedError('Rota não atribuída à sua conta.',404);
    const route=JSON.parse(entry.data),ids=new Set(route.spans.map(s=>s.id));
    if(route.deletedAt)throw sharedError('Rota de homologação excluída.',410);
+   if(input.closeRoute===true)return await closeCoveredRoute(env,db,route,input,now);
    const old=await db.prepare('SELECT data,received_at FROM campo_route_visits WHERE id=? AND actor=?').bind(id,actor).first();
    if(old&&input.keyCheck){
     const saved=JSON.parse(old.data);
@@ -1516,6 +1538,32 @@ async function routeAPI(request,env){
   }
   throw sharedError('Operação não permitida.',403);
  }catch(error){return json({error:error.status?error.message:'Rotas temporariamente indisponíveis.'},error.status||503);}
+}
+async function closeCoveredRoute(env,db,route,input,now){
+ const {id,endedAt}=input,scope=route.campaign?.id||route.id;
+ if(input.keyCheck||input.ranges.length||input.startedAt!==endedAt||route.campaign&&route.campaign.index!==1)throw sharedError('Encerramento de rota inválido.');
+ const existing=db.prepare("SELECT data,received_at FROM campo_route_visits WHERE route_id=? AND json_extract(data,'$.closeRoute')=1 ORDER BY received_at,id LIMIT 1").bind(route.id);
+ const stored=await existing.first();
+ if(stored)return json({visit:{...JSON.parse(stored.data),receivedAt:stored.received_at}});
+ const rows=route.campaign?await db.prepare("SELECT data FROM campo_routes WHERE assignee=? AND json_extract(data,'$.campaign.id')=?").bind(route.assignee,scope).all():{results:[{data:JSON.stringify(route)}]};
+ const parts=visibleRoutes(rows.results.map(row=>JSON.parse(row.data)).filter(part=>!part.deletedAt));
+ if(!parts.length)throw sharedError('Rota indisponível para encerramento.',409);
+ const spans=parts.flatMap(part=>part.spans);
+ const alreadyCovered=route.reinspection||routeIsTest(route)?new Map():await inspectionCoverage(env,db);
+ const visits=(await db.prepare('SELECT data FROM campo_route_visits WHERE route_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(parts.map(part=>part.id))).all()).results.map(row=>JSON.parse(row.data));
+ const own=CampoRoutes.coverage(spans,visits,undefined,parts.flatMap(part=>part.coveredBefore||[]));
+ if(spans.some(span=>CampoRoutes.remaining([...(own.bySpan.get(span.id)||[]),...(alreadyCovered.get(span.id)||[])]).length))throw sharedError('Ainda há vãos a confirmar para encerrar a rota.',409);
+ const closedAt=new Date(endedAt).toISOString();
+ const visit={id,routeId:route.id,actor:route.assignee,startedAt:closedAt,endedAt:closedAt,day:CampoRoutes.day(closedAt),trackMetres:0,ranges:[],reason:CampoRoutes.text(input.reason,480),closeRoute:true};
+ const result=await db.prepare(`INSERT OR IGNORE INTO campo_route_visits(id,route_id,actor,data,received_at)
+  SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM campo_routes WHERE id=? AND json_extract(data,'$.deletedAt') IS NULL)
+  AND NOT EXISTS(SELECT 1 FROM campo_route_returns WHERE scope_id=?)
+  AND NOT EXISTS(SELECT 1 FROM campo_route_visits WHERE route_id=? AND json_extract(data,'$.closeRoute')=1)`)
+  .bind(id,route.id,route.assignee,JSON.stringify(visit),now,route.id,scope,route.id).run();
+ const saved=await existing.first();
+ if(!saved)throw sharedError('A rota mudou durante o encerramento. Atualize Minhas rotas.',409);
+ if(result.meta?.changes)await realtimePublish(env,'route-visit');
+ return json({visit:{...JSON.parse(saved.data),receivedAt:saved.received_at}});
 }
 function existingRoute(row,route){
  const stored=JSON.parse(row.data);
@@ -2129,7 +2177,7 @@ function controlGroup(rows,key){const groups=new Map();for(const r of rows){cons
 function controlMap(rows,params){
  const bbox=(params.get('bbox')||'').split(',').map(Number),zoom=Number(params.get('zoom')||10);if(params.has('bbox')&&(bbox.length!==4||!bbox.every(Number.isFinite)||bbox[0]>bbox[2]||bbox[1]>bbox[3])||!Number.isFinite(zoom)||zoom<0||zoom>24)throw sharedError('Área do mapa inválida.');
  const points=rows.filter(r=>sharedCoordinate(r.lat,90)&&sharedCoordinate(r.lon,180)&&(!params.has('bbox')||(Number(r.lon)>=bbox[0]&&Number(r.lat)>=bbox[1]&&Number(r.lon)<=bbox[2]&&Number(r.lat)<=bbox[3])));
- if(points.length<=600)return {count:points.length,grouped:false,points:points.map(r=>({id:r.id,lat:Number(r.lat),lon:Number(r.lon),species:r.species,pole:r.pole,poda:r.poda}))};
+ if(points.length<=600)return {count:points.length,grouped:false,points:points.map(r=>({id:r.id,lat:Number(r.lat),lon:Number(r.lon),species:r.species,pole:r.pole,poda:r.poda,grouped:r.grouped}))};
  let size=64,groups;do{groups=new Map();for(const r of points){const lat=Number(r.lat),lon=Number(r.lon),s=Math.sin(Math.max(-85,Math.min(85,lat))*Math.PI/180),scale=256*2**zoom,x=(lon+180)/360*scale,y=(.5-Math.log((1+s)/(1-s))/(4*Math.PI))*scale,key=Math.floor(x/size)+':'+Math.floor(y/size);let g=groups.get(key);if(!g){g={id:'group:'+key,count:0,lat:0,lon:0,bounds:[lon,lat,lon,lat]};groups.set(key,g);}g.count++;g.lat+=lat;g.lon+=lon;g.bounds=[Math.min(g.bounds[0],lon),Math.min(g.bounds[1],lat),Math.max(g.bounds[2],lon),Math.max(g.bounds[3],lat)];}if(groups.size>600)size*=2;}while(groups.size>600);
  return {count:points.length,grouped:true,points:[...groups.values()].map(g=>({...g,lat:g.lat/g.count,lon:g.lon/g.count}))};
 }
@@ -2813,7 +2861,7 @@ const veraMissingTable=e=>/no such table/i.test(String(e?.message||e));
 // Só o necessário para a prévia de risco: nunca fotos, nem identificação de quem inspecionou além do nome já exibido no painel.
 function veraLiveRecord(r,review){return {id:r.id,veraPositionOnly:r.veraPositionOnly===true,managementPosition:r.managementPosition===true,review:review||null,count:r.count??null,photoAsset:(r.photos||[]).find(p=>p.assetId)?.assetId||'',species:r.species||'',height:r.height??null,dap:r.dap??null,circ:r.circ??null,mt:r.mt===true,bt:r.bt===true,mtDistance:r.mtDistance??null,btDistance:r.btDistance??null,position:r.position||'',projection:r.projection||'',lat:r.lat??null,lon:r.lon??null,pole:r.pole||'',span:r.span||'',feeder:r.feeder||'',key:r.key||r.chave||'',poda:r.poda||'',note:String(r.note||'').slice(0,300),createdAt:r.createdAt||null,updatedAt:r.updatedAt||null,actor:r.sharedActor||r.lastInspector||r.inspector||''};}
 // Para o mapa do inspetor: só o que ele precisa para achar e atualizar a árvore. Clientes e prioridade ficam no painel.
-function veraFieldRow(t){return {id:t.id,lat:t.lat,lon:t.lon,coordOriginal:t.coordOriginal,especies:t.especies,qtd:t.qtd,altura:t.altura,dap:t.dap,origemDap:t.origemDap,distMT:t.distMT,distBT:t.distBT,distAT:t.distAT,projecao:t.projecao,classe:t.classe,acao:t.acao,poste:t.poste,vao:t.vao,alimentador:t.alimentador,ano:t.ano,logradouro:t.logradouro,observacao:t.observacao,poda:t.poda,registro:t.registro,seq:t.seq,nArvores:t.nArvores,origemArvore:t.origemArvore,metodo:t.metodo,confianca:t.confianca,fonte:t.fonte,especieConf:t.especieConf};}
+function veraFieldRow(t){return {id:t.id,lat:t.lat,lon:t.lon,coordOriginal:t.coordOriginal,especies:t.especies,qtd:t.qtd,grouped:t.grouped,altura:t.altura,dap:t.dap,origemDap:t.origemDap,distMT:t.distMT,distBT:t.distBT,distAT:t.distAT,projecao:t.projecao,classe:t.classe,acao:t.acao,poste:t.poste,vao:t.vao,alimentador:t.alimentador,ano:t.ano,logradouro:t.logradouro,observacao:t.observacao,poda:t.poda,registro:t.registro,seq:t.seq,nArvores:t.nArvores,origemArvore:t.origemArvore,metodo:t.metodo,confianca:t.confianca,fonte:t.fonte,especieConf:t.especieConf};}
 // Volta para a planilha: tudo que o campo cadastrou, sem as fotos, que vêm uma a uma por field-photo.
 function veraExportRecord(r,review){return {id:r.id,externalId:r.externalId||'',lat:r.lat??null,lon:r.lon??null,species:r.species||'',height:r.height??null,dap:r.dap??null,circ:r.circ??null,position:r.position||'',pole:r.pole||'',span:r.span||'',feeder:r.feeder||'',os:r.os||'',poda:r.poda||'',projection:r.projection||'',grouped:r.grouped||'',treeSite:r.treeSite||'',mt:r.mt===true,bt:r.bt===true,at:r.at===true,mtDistance:r.mtDistance??null,btDistance:r.btDistance??null,atDistance:r.atDistance??null,note:r.note||'',address:r.address||'',inspector:r.collectionInspector||r.inspector||'',lastInspector:r.sharedActor||r.lastInspector||'',createdAt:r.createdAt||null,updatedAt:r.updatedAt||null,sharedVersion:r.sharedVersion??null,folderUrl:r.folderUrl||r.googleReceipt?.folderUrl||'',photos:(r.photos||[]).map(p=>p.assetId).filter(Boolean),review:review||null};}
 async function veraMeta(db){const {results}=await db.prepare('SELECT key,value FROM vera_meta').all();return Object.fromEntries(results.map(r=>[r.key,r.value]));}

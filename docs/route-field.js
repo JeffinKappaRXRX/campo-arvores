@@ -10,6 +10,9 @@
  const returnButton=document.createElement('button');
  returnButton.type='button';returnButton.id='fieldRouteReturn';returnButton.className='secondary';returnButton.textContent='Devolver rota';
  $('fieldRouteStreet')?.append(returnButton);
+ const closeButton=document.createElement('button');
+ closeButton.type='button';closeButton.id='fieldRouteClose';closeButton.className='primary';closeButton.textContent='Encerrar rota';
+ closeButton.hidden=true;$('fieldRouteFinal').after(closeButton);
  const returnDialog=document.createElement('dialog');
  returnDialog.id='fieldRouteReturnDialog';returnDialog.className='route-return-dialog';
  returnDialog.innerHTML=`<form id="fieldRouteReturnForm"><div class="sectionhead"><div><span class="eyebrow">DEVOLUÇÃO</span><h2>Devolver rota</h2></div><button type="button" id="fieldRouteReturnClose" class="secondary">Fechar</button></div><p>A rota voltará para a gestão e sairá de Minhas rotas. Se ela foi dividida, todas as partes serão devolvidas juntas.</p><label>Motivo<select id="fieldRouteReturnReason" required><option value="">Selecione</option><option value="acesso">Acesso impedido</option><option value="seguranca">Condição insegura</option><option value="rede">Dados ou traçado da rede incorretos</option><option value="area">Fora da área ou atribuição</option><option value="reprogramacao">Reprogramação operacional</option><option value="homologacao">Homologação</option><option value="outro">Outro</option></select></label><label>Observação<textarea id="fieldRouteReturnNote" maxlength="480" rows="3" placeholder="Detalhe o motivo quando necessário"></textarea></label><div id="fieldRouteReturnAdmin" hidden><p><strong>Homologação exige a senha de um administrador.</strong></p><label>Usuário ou e-mail do administrador<input id="fieldRouteReturnAdminLogin" maxlength="254" autocomplete="username"></label><label>Senha do administrador<input id="fieldRouteReturnAdminPassword" type="password" maxlength="128" autocomplete="current-password"></label></div><p id="fieldRouteReturnFeedback" role="status"></p><button type="submit" class="primary">Confirmar devolução</button></form>`;
@@ -355,7 +358,9 @@
   const recorded=baseline.length?M.coverage(spans,visits,undefined,baseline):confirmed;
   const operational=outbox.length?M.coverage(spans,[...visits,...outbox],undefined,baseline):recorded;
   const awaiting=outbox.length?M.coverage(spans,outbox).bySpan:null;
-  const coverage={...operational,confirmed,recorded,awaiting};
+  const closed=M.explicitClosure(visits);
+  const mapConfirmed=closed?M.closedCoverage(spans):confirmed.bySpan;
+  const coverage={...operational,bySpan:closed?mapConfirmed:operational.bySpan,confirmed,recorded,awaiting,closed,mapConfirmed};
   coverageCache.set(catalog,{visits:state.visits,outbox:state.outbox,coverage});
   return coverage;
  }
@@ -369,9 +374,12 @@
   refreshing=true;
   const actor=owner;
   try{
-   const removed=new Set(),duplicates=new Map();
+   const removed=new Set(),duplicates=new Map(),closed=new Set();
    for(const visit of state.outbox){
-    try{await fieldRouteApi('/api/routes/visit',visit);}
+    try{
+     const result=await fieldRouteApi('/api/routes/visit',visit);
+     if(visit.closeRoute&&result.visit?.closeRoute)closed.add(visit.id);
+    }
     catch(error){
      if(error.code==='inspection_already_complete')duplicates.set(visit.id,visit);
      else if(error.status===410)removed.add(visit.id);
@@ -383,7 +391,7 @@
    if(owner!==actor||identity()!==actor)return;
    const receipts=new Set(remote.visits.map(v=>v.id)),active=state.session;
    const next={...state,routes:remote.routes,visits:remote.visits,
-    outbox:state.outbox.filter(v=>!receipts.has(v.id)&&!removed.has(v.id)&&!duplicates.has(v.id)),
+    outbox:state.outbox.filter(v=>!receipts.has(v.id)&&!removed.has(v.id)&&!duplicates.has(v.id)&&!closed.has(v.id)),
     session:active&&!remote.deletedIds?.includes(active.routeId)?active:null};
    if(duplicates.size)next.alreadyCovered=[...(state.alreadyCovered||[]),...duplicates.values()];
    await save(next);state=next;
@@ -461,6 +469,10 @@
   $('fieldRouteQueue').textContent=(state?.outbox.length||0)+' conclusão(ões) pendente(s) de envio';
   const group=groupOf(r);
   const keys=new Set(group.map(part=>part.id));
+  const closurePending=r&&state.outbox.some(visit=>keys.has(visit.routeId)&&visit.closeRoute);
+  const confirmedComplete=r&&spans.every(span=>!M.remaining(prior.confirmed.bySpan.get(span.id)).length);
+  closeButton.hidden=!r||Boolean(state?.session)||!campaignComplete||confirmedComplete||Boolean(prior.closed);
+  closeButton.disabled=Boolean(closurePending);
    const pendingReturn=r&&state?.outbox.some(visit=>keys.has(visit.routeId));
    returnButton.hidden=!r;returnButton.disabled=!r||Boolean(active)||pendingReturn||busy||refreshing;
    returnButton.title=active?'Finalize a saída antes de devolver.':pendingReturn?'Sincronize a conclusão pendente antes de devolver.':'';
@@ -475,7 +487,7 @@
   $('fieldRouteKeys').innerHTML=blocks.map(([code,items])=>{
    const left=items.filter(({span})=>pendingIds.has(span.id)).length;
    const text=left?left+' / '+items.length+' pendentes':items.some(({span})=>active?.ranges[span.id]?.length)?'Marcada nesta saída':
-    items.every(({span})=>!M.remaining(prior.confirmed.bySpan.get(span.id)).length)?'Feita nesta rota':
+    items.every(({span})=>!M.remaining(prior.mapConfirmed.get(span.id)).length)?'Feita nesta rota':
      items.some(({span})=>prior.awaiting?.has(span.id))?'Aguardando sincronização':'Sem saldo · cobertura anterior';
    return '<button type="button" data-route-key="'+esc(code)+'" '+(!active||!left?'disabled':'')+'><strong>'+esc(code)+'</strong><small>'+text+'</small></button>';
   }).join('')||'<p>Sem NAME_BLOCO nesta rota. Selecione a rede percorrida no mapa.</p>';
@@ -484,7 +496,7 @@
   const estimate=r?M.metres(r.spans.filter(s=>s.estimated)):0;
   const street=$('fieldRouteStreet'),legend=$('fieldRouteMapLegend');
   if(street)street.hidden=!r;
-  if(legend){legend.hidden=!r;legend.textContent=r?'Minha rota · '+km(total)+' de rede · verde: confirmado na rota · vermelho: pendente · cinza: cobertura anterior · azul: marcado ou aguardando envio':'';}
+  if(legend){legend.hidden=!r;legend.textContent=r?'Minha rota · '+km(total)+' de rede · verde: confirmado ou encerrado · vermelho: pendente · cinza: cobertura anterior · azul: marcado ou aguardando envio':'';}
   if(r&&street){
    const paths=M.pendingPaths(catalog.oriented.filter(span=>catalog.byId.get(span.id).routeId===r.id),prior.bySpan,active?.ranges),stops=M.roadStops(paths);
    const signature=r.id+'|'+stops.map(p=>p.join(',')).join('|');
@@ -505,7 +517,7 @@
   if(routeKey!==coverageInput.routeKey||catalog!==coverageInput.catalog||active?.ranges!==coverageInput.ranges||state?.visits!==coverageInput.visits||state?.outbox!==coverageInput.outbox){
    const scopeSame=routeKey===coverageInput.routeKey&&catalog===coverageInput.catalog;
    coverageInput={routeKey,catalog,ranges:active?.ranges,visits:state?.visits,outbox:state?.outbox};
-   routeGeometry=r?{...M.mapLines(spans,prior.confirmed.bySpan,{historical:prior.recorded.bySpan,awaiting:prior.awaiting,marked:active?.ranges}),
+   routeGeometry=r?{...M.mapLines(spans,prior.mapConfirmed,{historical:prior.recorded.bySpan,awaiting:prior.awaiting,marked:active?.ranges}),
     buffer:scopeSame&&routeGeometry?routeGeometry.buffer:M.bufferRings(spans,buffer)}:null;
   }
   refreshFieldOverlay();paintRouteTools();
@@ -514,12 +526,14 @@
   $('fieldRouteSummary').textContent=r?(r.campaign?.name||r.name)+' · '+km(total)+' planejados · '+km(prior.confirmed.metres)+' confirmados nesta rota'+
    (previousMetres>.001?' · '+km(previousMetres)+' de cobertura anterior':'')+
    (awaitingMetres>.001?' · '+km(awaitingMetres)+' aguardando envio':'')+(marked?' · '+km(marked)+' marcados nesta saída':'')+
-   ' · '+km(Math.max(0,total-covered.metres-marked))+' pendentes na rota'+(group.length>1?' · parte '+(group.indexOf(r)+1)+'/'+group.length:''):'Baixe suas rotas com internet antes de sair.';
+   ' · '+km(prior.closed?0:Math.max(0,total-covered.metres-marked))+' pendentes na rota'+(group.length>1?' · parte '+(group.indexOf(r)+1)+'/'+group.length:''):'Baixe suas rotas com internet antes de sair.';
   if(r?.plan){
    const targets=M.schedule(r.plan,M.plannedRouteMetres(group)),current=M.day(Date.now()),target=targets.find(item=>item.day===current);
    if(target)$('fieldRouteSummary').textContent+=' · meta de hoje '+km(target.metres);
-   if(targets.length)$('fieldRouteSummary').textContent+=' · concluir até '+targets.at(-1).day.split('-').reverse().join('/');
+   if(targets.length&&!prior.closed&&!confirmedComplete)$('fieldRouteSummary').textContent+=' · concluir até '+targets.at(-1).day.split('-').reverse().join('/');
   }
+  if(r&&(prior.closed||confirmedComplete))$('fieldRouteSummary').textContent+=' · Rota encerrada';
+  else if(closurePending)$('fieldRouteSummary').textContent+=' · Encerramento aguardando sincronização';
   if(covered.sharedMetres)$('fieldRouteSummary').textContent+=' · '+km(covered.sharedMetres)+' confirmados em vãos compartilhados';
   const nextPart=group.find(part=>part!==r&&part.spans.some(s=>M.remaining(covered.bySpan.get(s.id)).length));
   const move=$('fieldRouteNextPart');
@@ -624,7 +638,7 @@
   for(const [code,items] of routeCatalog(r).byBlock){
    if(!code)continue;
    const first=M.first(items[0].span),closed=items.every(({span})=>!pendingSpan(prior,active,span.id).length);
-   const confirmed=items.every(({span})=>!M.remaining(prior.confirmed.bySpan.get(span.id)).length);
+   const confirmed=items.every(({span})=>!M.remaining(prior.mapConfirmed.get(span.id)).length);
    const staged=closed&&items.some(({span})=>active?.ranges[span.id]?.length||prior.awaiting?.has(span.id));
    const color=confirmed?M.confirmedColor:staged?M.routeMapColors.marked:closed?M.routeMapColors.historical:'#174993';
    L.circleMarker([first[1],first[0]],{radius:7,color,fillOpacity:.95}).addTo(layer)
@@ -655,6 +669,21 @@
   });
  }
  $('fieldRouteStart').onclick=()=>void beginRoute();
+ closeButton.onclick=async()=>{
+  const r=route();
+  if(!r||state.session||closeButton.disabled||closeButton.hidden||
+   !confirm('Confirma que executou todos os trechos desta rota?'))return;
+  const reason=$('fieldRouteReason').value.trim(),routeId=groupOf(r)[0].id;
+  const saved=await transact(()=>{
+   const endedAt=new Date().toISOString();
+   const visit={id:crypto.randomUUID(),routeId,startedAt:endedAt,endedAt,day:M.day(endedAt),trackMetres:0,ranges:[],reason,closeRoute:true};
+   return {...state,outbox:[...state.outbox,visit]};
+  });
+  if(!saved)return;
+  $('fieldRouteReason').value='';
+  routeMessage('Encerramento salvo no aparelho. Aguardando confirmação do painel.');
+  void loadRemote();
+ };
  function visitBatches(r,active,ranges,reason){
   const {id,routeId,startedAt,trails}=active,endedAt=new Date().toISOString(),day=M.day(endedAt);
   const trackMetres=Math.round(M.trailMetres(trails)),byPart=new Map([[routeId,[]]]),catalog=routeCatalog(r);
