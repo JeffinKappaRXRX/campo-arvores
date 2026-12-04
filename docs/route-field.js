@@ -5,6 +5,10 @@
  const km=m=>(m/1000).toLocaleString('pt-BR',{minimumFractionDigits:3,maximumFractionDigits:3})+' km';
  const panel=$('fieldRoutes'),status=$('fieldRouteStatus');
  let owner=null,state=null,selected=null,busy=false,refreshing=false,map=null,layer=null,currentGPS=null,sampleWrite=false,loadEpoch=0,routeGeometry=null,coverageInput={},fieldOverlay=null,googleOverlay=null,roadLeg=0,lastRoadSignature="",scopeTiles=null,mapScope=null;
+ const feederLabel=document.createElement('label'),feederFilter=document.createElement('select');
+ feederFilter.id='fieldRouteFeeder';
+ feederLabel.append('Alimentador da rota ',feederFilter);
+ $('fieldRouteSelect').closest('label').before(feederLabel);
  const reinspectionNote=document.createElement('p');reinspectionNote.hidden=true;
  $('fieldRouteSelect').after(reinspectionNote);
  const returnButton=document.createElement('button');
@@ -318,9 +322,14 @@
  $('mapRouteFinish').onclick=()=>void finishRoute(true);
  const identity=()=>window.CampoAccount?.current()?.id;
  const orderedRoutes=routes=>M.campaignParts(routes).flat();
+ const routeScope=r=>r.campaign?.id||r.id;
  const groupOf=r=>r?M.campaignParts(state.routes).find(parts=>parts.includes(r))||[r]:[];
- function resumeRoute(){
-  const routes=orderedRoutes(state?.routes||[]);
+ function routeFeeders(r){
+  const feeders=[...new Set(r.spans.map(span=>M.key(span.feeder)).filter(Boolean))];
+  return feeders.length?feeders:M.codes(r.feeder).filter(code=>code!=='/');
+ }
+ const matchesFeeder=r=>!feederFilter.value||(!r.homologation&&routeFeeders(r).includes(feederFilter.value));
+ function resumeRoute(routes=orderedRoutes(state?.routes||[])){
   return routes.find(r=>r.spans.some(s=>M.remaining(against(r).bySpan.get(s.id)).length))?.id||routes[0]?.id||null;
  }
  const blank=()=>({routes:[],visits:[],outbox:[],session:null});
@@ -349,6 +358,7 @@
   const saved=await req('meta','readonly',store=>store.get(dbKey+':'+next));
   if(turn!==loadEpoch||identity()!==next)return;
   const last=owner===next?selected:null;
+  if(owner!==next)feederFilter.value='';
   owner=next;state=saved||blank();selected=state.session?.routeId||(state.routes.some(r=>r.id===last)?last:resumeRoute())||null;currentGPS=null;
   paint();
  }
@@ -385,6 +395,7 @@
   const actor=owner;
   try{
    const removed=new Set(),duplicates=new Map(),closed=new Set(),belowMinimum=new Set();
+   let failure=null;
    for(const visit of state.outbox){
     try{
      const result=await fieldRouteApi('/api/routes/visit',visit);
@@ -394,21 +405,29 @@
      if(error.code==='inspection_already_complete')duplicates.set(visit.id,visit);
      else if(visit.closeRoute&&error.code==='route_coverage_below_minimum')belowMinimum.add(visit.id);
      else if(error.status===410)removed.add(visit.id);
-     else throw error;
+     else{failure={visit,error};break;}
     }
     if(owner!==actor||identity()!==actor)return;
    }
    const remote=await fieldRouteApi('/api/routes?mine=1');
    if(owner!==actor||identity()!==actor)return;
    const receipts=new Set(remote.visits.map(v=>v.id)),active=state.session;
+   const assigned=new Set(remote.routes.map(r=>r.id)),deleted=new Set(remote.deletedIds||[]);
+   const withdrawn=id=>!assigned.has(id)&&!deleted.has(id)&&!removed.has(id);
+   const withdrawnSession=active&&withdrawn(active.routeId)?active:null;
+   const withdrawnVisits=state.outbox.filter(v=>withdrawn(v.routeId)&&!receipts.has(v.id));
    const next={...state,routes:remote.routes,visits:remote.visits,
-    outbox:state.outbox.filter(v=>!receipts.has(v.id)&&!removed.has(v.id)&&!duplicates.has(v.id)&&!closed.has(v.id)&&!belowMinimum.has(v.id)),
-    session:active&&!remote.deletedIds?.includes(active.routeId)?active:null};
+    outbox:state.outbox.filter(v=>!withdrawn(v.routeId)&&!receipts.has(v.id)&&!removed.has(v.id)&&!duplicates.has(v.id)&&!closed.has(v.id)&&!belowMinimum.has(v.id)),
+    session:active&&!withdrawnSession&&!remote.deletedIds?.includes(active.routeId)?active:null};
+   if(withdrawnSession)next.withdrawnSessions=[...(state.withdrawnSessions||[]),withdrawnSession];
+   if(withdrawnVisits.length)next.withdrawnVisits=[...(state.withdrawnVisits||[]),...withdrawnVisits];
    if(duplicates.size)next.alreadyCovered=[...(state.alreadyCovered||[]),...duplicates.values()];
    await save(next);state=next;
    const hadRoute=Boolean(route());
    if(!hadRoute)selected=state.session?.routeId||resumeRoute();
-   paint(!hadRoute);status.textContent=belowMinimum.size?
+   paint(!hadRoute);status.textContent=failure&&!withdrawn(failure.visit.routeId)?
+    failure.error.message+' Os dados locais continuam salvos.':withdrawnSession||withdrawnVisits.length?
+    'A rota foi retirada pela Gestão. A vistoria pendente ficou salva neste aparelho.':belowMinimum.size?
     'Vistoria preservada. Confira os vãos pendentes: o painel exige mais de 90% para encerrar a rota.':closed.size?
     'Encerramento confirmado pelo painel.':duplicates.size?
     duplicates.size+' tentativa(s) de conclusão já cobertas na base. Para revisitar, a gestão pode despachar uma reinspeção de correção.':
@@ -464,11 +483,18 @@
   if(active)hint.textContent+=' · '+km(M.trailMetres(active.trails))+' de trilha GPS';
  }
  function paint(fit=true){
+  const routes=orderedRoutes(state?.routes||[]),previous=feederFilter.value;
+  const feeders=[...new Set(routes.filter(item=>!item.homologation).flatMap(routeFeeders))].sort();
+  feederFilter.replaceChildren(new Option('Todos os alimentadores das minhas rotas',''),...feeders.map(code=>new Option(code,code)));
+  feederFilter.value=feeders.includes(previous)?previous:'';
+  feederFilter.disabled=!feeders.length||Boolean(state?.session);
+  const choices=routes.filter(matchesFeeder);
+  if(selected&&!choices.some(item=>item.id===selected)&&!state?.session)selected=resumeRoute(choices);
   const r=route(),active=session();
   if(selection&&selection.sessionId!==active?.id)clearMapSelection();
   if(!active)anchorMode=null;
   $('fieldRouteSelect').replaceChildren(new Option('Selecione uma rota',''));
-  for(const item of orderedRoutes(state?.routes||[]))$('fieldRouteSelect').add(new Option(item.name+' · '+item.feeder+(item.homologation?' · Homologação':''),item.id));
+  for(const item of choices)$('fieldRouteSelect').add(new Option(item.name+' · '+item.feeder+(item.homologation?' · Homologação':''),item.id));
   $('fieldRouteSelect').value=r?.id||'';
   reinspectionNote.hidden=!r?.reinspection;
   reinspectionNote.textContent=r?.reinspection?'Reinspeção autorizada pela gestão. '+r.reinspection.reason:'';
@@ -770,7 +796,7 @@
     const body={id:crypto.randomUUID(),routeId:r.id,reasonCode,note};
     if(reasonCode==='homologacao'){body.adminLogin=$('fieldRouteReturnAdminLogin').value.trim();body.adminPassword=$('fieldRouteReturnAdminPassword').value;}
     await fieldRouteApi('/api/routes/return',body);
-    const scope=r.campaign?.id||r.id,next={...state,routes:state.routes.filter(item=>(item.campaign?.id||item.id)!==scope)};
+    const scope=routeScope(r),next={...state,routes:state.routes.filter(item=>routeScope(item)!==scope)};
     await save(next);state=next;selected=resumeRoute();closeReturnDialog();paint();status.textContent='Rota devolvida para a gestão.';
    }catch(error){feedback.textContent=error.message;}finally{busy=false;$('fieldRouteReturnAdminPassword').value='';paint(false);}
   };
@@ -819,11 +845,14 @@
   return {...state,session:{...active,ranges}};
  });
  $('fieldRouteSelect').onchange=e=>{selected=e.target.value;currentGPS=null;paint();};
+ feederFilter.onchange=()=>{currentGPS=null;paint();};
  $('fieldRouteSync').onclick=()=>void boot(true).then(loadRemote).catch(error=>{status.textContent=error.message;});
  document.querySelector('[data-view="fieldRoutes"]').addEventListener('click',()=>void boot(true).then(()=>{paint();return loadRemote();}).catch(e=>{status.textContent=e.message;}));
  window.addEventListener('online',()=>void loadRemote());
- document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!panel.hidden)void loadRemote();});
- setInterval(()=>{if(!document.hidden&&!panel.hidden)void loadRemote();},60000);
+ window.addEventListener('campo-route-assignment-changed',()=>void loadRemote());
+ const refreshVisible=()=>{if(!document.hidden&&(!panel.hidden||selected))void loadRemote();};
+ document.addEventListener('visibilitychange',refreshVisible);
+ setInterval(refreshVisible,60000);
  window.addEventListener('campo-account-changed',()=>{if(identity()!==owner||state?.outbox.length)void boot().then(loadRemote).catch(e=>{status.textContent=e.message;});});
  window.addEventListener('campo-route-gps',e=>{
   const active=session(),p=e.detail,at=Date.parse(p.timestamp);

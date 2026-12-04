@@ -50,7 +50,7 @@ assert.equal(new URL(M.streetDirections(spans[4].line[1],spans[0].line[0],[spans
  const db=await new Promise(resolve=>{const q=indexedDB.open('route-test',1);q.onupgradeneeded=()=>q.result.createObjectStore('meta');q.onsuccess=()=>resolve(q.result);});
  const route={id:'test-route',name:'Piloto',assignee:'operator',feeder:'TAN-01I9',locality:'RIO BRANCO',zone:'URBANO',section:'1',
   plan:{start:'2026-11-16',metresPerDay:1000},spans};
- const remote=new Map();let online=true,returned=false,returnBody=null;
+ const remote=new Map();let online=true,returned=false,returnBody=null,assigned=null;
  const req=(name,mode,get)=>new Promise((resolve,reject)=>{const txn=db.transaction(name,mode),q=get(txn.objectStore(name));txn.oncomplete=()=>resolve(q.result);txn.onabort=()=>reject(txn.error);});
  function open(){
   const dom=new JSDOM(fs.readFileSync('docs/index.html','utf8'),{url:'https://example.test/',runScripts:'outside-only'}),w=dom.window,d=w.document;
@@ -63,9 +63,13 @@ assert.equal(new URL(M.streetDirections(spans[4].line[1],spans[0].line[0],[spans
   w.L.polygon=w.L.polyline;
   w.confirm=()=>true;w.prompt=()=>'0-50';w.AbortSignal=AbortSignal;
   w.fetch=async(url,op)=>{
-   if(url.endsWith('/visit')){const v=JSON.parse(op.body);remote.set(v.id,v);return {ok:true,json:async()=>({visit:v})};}
+   if(url.endsWith('/visit')){
+    const v=JSON.parse(op.body);
+    if(assigned&&!assigned.some(route=>route.id===v.routeId))return {ok:false,status:409,json:async()=>({error:'A rota já foi devolvida.'})};
+    remote.set(v.id,v);return {ok:true,json:async()=>({visit:v})};
+   }
    if(url.endsWith('/return')){returnBody=JSON.parse(op.body);returned=true;return {ok:true,status:201,json:async()=>({returned:{routeId:route.id}})};}
-   return {ok:true,json:async()=>({routes:returned?[]:[route],visits:[...remote.values()]})};
+   return {ok:true,json:async()=>({routes:assigned??(returned?[]:[route]),visits:[...remote.values()]})};
   };
   for(const f of ['docs/route-core.js','docs/route-field.js'])vm.runInContext(fs.readFileSync(f,'utf8'),dom.getInternalVMContext());
   return {w,d,options,close:()=>dom.window.close(),click:id=>d.getElementById(id).click()};
@@ -127,6 +131,31 @@ assert.equal(new URL(M.streetDirections(spans[4].line[1],spans[0].line[0],[spans
  app.d.getElementById('fieldRouteReturnForm').dispatchEvent(new app.w.Event('submit',{bubbles:true,cancelable:true}));
  await wait(async()=>(await read()).routes.length===0);
  assert.equal(returnBody.reasonCode,'rede');assert.equal('adminPassword' in returnBody,false);assert.match(app.d.getElementById('fieldRouteStatus').textContent,/devolvida/);
+ const assignment=(id,feeder)=>({...route,id,feeder,coveredBefore:[],spans:spans.map(span=>({...span,feeder}))});
+ const first=assignment('same-a','TAN-01I9'),second=assignment('same-b','TAN-01I9'),other=assignment('other','AAL-01C2');
+ assigned=[first,second,other,{...assignment('test','HOM-01C1'),homologation:true}];
+ const feeder=app.d.getElementById('fieldRouteFeeder'),selector=app.d.getElementById('fieldRouteSelect');
+ const feedOptions=()=>Array.from(feeder.options,o=>o.value);
+ const changed=()=>app.w.dispatchEvent(new app.w.Event('campo-route-assignment-changed'));
+ changed();await wait(()=>feedOptions().includes('TAN-01I9'));
+ assert.deepEqual(feedOptions(),['','AAL-01C2','TAN-01I9']);
+ feeder.value='TAN-01I9';feeder.dispatchEvent(new app.w.Event('change'));
+ selector.value=first.id;selector.dispatchEvent(new app.w.Event('change'));
+ online=false;app.click('fieldRouteStart');await wait(async()=>(await read()).session?.routeId===first.id);
+ app.d.getElementById('fieldRouteReason').value='Vistoria iniciada';
+ app.click('fieldRouteFinal');await wait(async()=>(await read()).outbox.length===1);
+ assigned=assigned.filter(route=>route!==first);
+ online=true;changed();await wait(async()=>(await read()).withdrawnVisits?.length===1);
+ assert.equal(selector.value,second.id);
+ assert.equal(feeder.value,'TAN-01I9');
+ assert.equal((await read()).outbox.length,0);
+ online=false;app.click('fieldRouteStart');await wait(async()=>(await read()).session?.routeId===second.id);
+ assigned=assigned.filter(route=>route!==second);
+ online=true;changed();await wait(()=>!feedOptions().includes('TAN-01I9'));
+ assert.equal(feeder.value,'');
+ assert.equal(selector.value,other.id);
+ assert.equal(selector.disabled,false);
+ assert.equal((await read()).withdrawnSessions[0].routeId,second.id);
  app.close();db.close();console.log('PASS: seleção, conclusão offline, retomada e devolução segura da rota.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 
