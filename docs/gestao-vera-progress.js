@@ -139,7 +139,7 @@
  const selectedManual=new Set();
  let eligibleManual=new Map(),manualByFeeder=new Map();
  let park=null,parkUpdatedAt=null,parkSource=null,parkAt='',covered=null,parkError='',dec=null,decUpdatedAt=null;
- let feederCovered=null,feederAt='';
+ let feederCovered=null,feederAt='',feederRanges=null;
  let pruning=null,pruningError='',pruningRequest=null,mapped=null,mappedError='',mappedRequest=null;
  let keyPage=0,pruningPage=0,ranges=null,mapRequest=0,pruningVisible=[];
  const selectedPruning=new Set(),expandedFeeders=new Set();
@@ -174,7 +174,7 @@
   ledger=core.ledger(history||{},sgm||{},snapshot,manual);
   covered=null;
   feederCovered=null;
-  ranges=null;
+  ranges=feederRanges=null;
   const feeders=[...new Set([
    ...ledger.credited.map(row=>row.feeder),...ledger.trees.map(row=>row[1]),...ledger.orders.map(row=>row.feeder),
    ...(park?.totals.map(row=>row.feeder)||[])
@@ -224,21 +224,30 @@
   const [year,month]=period.split('-').map(Number);
   const end=field==='day'?period+'-'+new Date(Date.UTC(year,month,0)).getUTCDate():period+'-12-31';
   const asOf=end<today?end:today;
-  if(!covered||parkAt!==asOf){covered=core.parkCoverage(ledger,park,asOf);parkAt=asOf;ranges=null;}
+  if(!covered||parkAt!==asOf){
+   const planning=feederCovered&&feederAt===asOf?{coverage:feederCovered,ranges:feederRanges}:core.planningCoverage(ledger,park,asOf,true);
+   covered=planning.coverage;ranges=planning.ranges;parkAt=asOf;
+  }
   const groups=core.parkReport(covered,feeder);
   info.textContent=(feeder||'EAC')+' · Todos os trechos · até '+dateBR(asOf)+
    ' · Cadastro de '+stamp(parkSource.modified)+(parkError?' · '+parkError:'');
-  table(target,['Trecho','Parque (km)','Vistoriado (km)','A vistoriar (km)','Avanço','Vãos concluídos / total'],groups.map(row=>[
+  table(target,['Trecho','Parque (km)','Coberto (km)','A vistoriar (km)','Avanço','Vãos concluídos / total'],groups.map(row=>[
    row.section==='total'?'Total':row.section?'T'+row.section:'Sem classificação',km(row.total),km(row.done),km(row.pending),
-   row.progress==null?'—':row.progress.toLocaleString('pt-BR',{style:'percent',maximumFractionDigits:1}),
+   progressCell(row),
    int(row.complete)+' / '+int(row.spans)+(row.partial?' · '+int(row.partial)+' parciais':'')
   ]),'');
  }
- const feederPercent=row=>CampoVeraFeederCoverage.completeForPlanning(row)?'100%':
-  row.progress>=.9985?'< 99,9%':percent(row.progress);
- const coverageCells=row=>[feederPercent(row),km(row.total),km(row.done),km(row.pending),
+ function progressCell(row){
+  const value=percent(row.progress);
+  if(row.done-row.measured<.001)return value;
+  const cell=el('div');
+  cell.className='vera-coverage-value';
+  cell.append(el('strong',value),el('small',percent(row.measured/row.total)+' registrado'));
+  return cell;
+ }
+ const coverageCells=row=>[progressCell(row),km(row.total),km(row.done),km(row.pending),
   row.lastInspection?dateBR(row.lastInspection):'—',row.sources.length?row.sources.join(' · '):'—'];
- const coverageLabels=['Avanço','Rede (km)','Inspecionado (km)','Falta (km)','Último registro','Fontes'];
+ const coverageLabels=['Avanço','Rede (km)','Coberto (km)','Falta (km)','Último registro','Fontes'];
  const manualKey=(feeder,row)=>CampoVeraFeederCoverage.treeKey(feeder,row.block);
  const canConfirmRow=row=>row.spans>row.complete&&row.pending>0;
  function paintManualSelection(){
@@ -365,7 +374,8 @@
   }
   const today=localDay(),year=get('feederYear').value,end=year&&year+'-12-31',asOf=end&&end<today?end:today;
   if(!feederCovered||feederAt!==asOf){
-   feederCovered=core.parkCoverage(ledger,park,asOf,true);
+   const planning=covered&&parkAt===asOf?{coverage:covered,ranges}:core.planningCoverage(ledger,park,asOf,true);
+   feederCovered=planning.coverage;feederRanges=planning.ranges;
    feederAt=asOf;
   }
   const key=get('feederKey').value.trim(),selector=get('feederSet');
@@ -406,7 +416,7 @@
   }
   selector.disabled=!conjuntoRef;
   note.textContent=(pactuado?'Pactuado VERA':'Rede geral')+' · Cobertura até '+dateBR(asOf)+
-   ' · A partir de 99,9%, o avanço aparece como 100%. Árvores são contadas no parque ativo por alimentador e chave.'+
+   ' · Acima de 90% de cobertura, o alimentador ou a chave fica concluído para planejamento. O percentual registrado permanece visível.'+
    (conjuntoError?' · '+conjuntoError:conjuntoRef?' · Conjunto vinculado pelo cadastro central de chaves.':' · Carregando referência de conjuntos…');
   sourcesNote.textContent=sgm?(sgmUpdatedAt?'SGM recebido em '+stamp(sgmUpdatedAt)+'. ':'SGM disponível. ')+
    'Cada faixa do vão conta uma vez no cadastro de rede.':
@@ -416,7 +426,7 @@
   summary(totals,int(result.pending),'Alimentadores a inspecionar');
   summary(totals,int(result.completeKeys),'Chaves inspecionadas');
   summary(totals,int(result.pendingKeys),'Chaves com saldo');
-  summary(totals,feederPercent(result.total),'Avanço no recorte');
+  summary(totals,percent(result.total.progress),'Avanço no recorte');
   const rows=result.feeders.map(row=>{
    const toggle=button('',()=>{
     if(expandedFeeders.has(row.feeder))expandedFeeders.delete(row.feeder);
@@ -436,12 +446,13 @@
     if(!open||detail.cells[0].firstChild)return;
     const keys=manualByFeeder.get(row.feeder);
     const markAll=keys?manualCheckbox('Marcar todas as chaves com saldo de '+row.feeder,'manualFeeder',row.feeder,keys):null;
-    const labels=['Chave','Árvores',...coverageLabels,'Confirmar inspeção manual'];
+    const labels=['Chave','Árvores',...coverageLabels,'Confirmar inspeção manual','Mapa'];
     if(markAll)labels.unshift(markAll);
     table(detail.cells[0],labels,row.keys.map(item=>{
      const key=manualKey(row.feeder,item),eligible=eligibleManual.has(key);
      const cells=[item.block||'Sem chave',treeCounts?int(keyCountsCache.byKey.get(key)||0):'—',
-      ...coverageCells(item),manualCell(row.feeder,item,eligible)];
+      ...coverageCells(item),manualCell(row.feeder,item,eligible),
+      button('Ver no mapa',()=>void showKey({...item,feeder:row.feeder},false,feederRanges,false))];
      if(markAll)cells.unshift(eligible?manualCheckbox('Marcar '+(item.block||'Sem chave')+' de '+row.feeder,'manualKey',key,[key]):'—');
      return cells;
     }),'');
@@ -449,7 +460,8 @@
    return {row,toggle,paintDetail};
   });
   const count=row=>treeCounts?int(treeCounts.get(row.feeder)||0):'—';
-  table(target,['Alimentador','Árvores no alimentador',...coverageLabels],rows.map(({row,toggle})=>[toggle,count(row),...coverageCells(row)]),'Nenhum alimentador neste recorte.');
+  table(target,['Alimentador','Árvores no alimentador',...coverageLabels,'Mapa'],rows.map(({row,toggle})=>
+   [toggle,count(row),...coverageCells(row),button('Ver no mapa',()=>void showKey(row,false,feederRanges,false))]),'Nenhum alimentador neste recorte.');
   for(const {toggle,paintDetail} of rows){
    const detail=el('tr'),cell=detail.insertCell();
    cell.colSpan=coverageLabels.length+2;
@@ -487,7 +499,7 @@
   }
  }
  const percent=value=>value==null?'—':value.toLocaleString('pt-BR',{style:'percent',maximumFractionDigits:1});
- const lineSummary=row=>[km(row.total),km(row.done),km(row.pending),percent(row.progress),int(row.spans-row.complete)];
+ const lineSummary=row=>[km(row.total),km(row.done),km(row.pending),progressCell(row),int(row.spans-row.complete)];
  function button(label,run){
   const node=el('button',label);node.type='button';node.onclick=run;return node;
  }
@@ -509,7 +521,7 @@
   select.value=municipalities.includes(chosen)?chosen:'';
   const result=core.opportunities(covered,{scope:get('opportunityScope').value,feeder,municipality:select.value,
    section:get('opportunitySection').value,query:get('opportunitySearch').value.trim()});
-  const cols=['Meta (km)','Vistoriado (km)','Falta (km)','Avanço','Vãos pendentes'];
+  const cols=['Meta (km)','Coberto (km)','Falta (km)','Avanço','Vãos pendentes'];
   table(target,['Escopo',...cols],[['Total do recorte',...lineSummary(result.total)],
    ...result.sections.map(row=>[row.section?'T'+row.section+(row.zone?' '+row.zone.toLowerCase():''):'Sem trecho',...lineSummary(row)])],'');
   const keys=result.keys.filter(row=>row.pending>0),cities=result.municipalities.filter(row=>row.pending>0);
@@ -524,13 +536,17 @@
    return [[...row.municipalities].sort().join(', ')||'—',row.feeder||'—',row.block||'Sem chave',...lineSummary(row),actions];
   }),'Nenhuma chave com saldo neste recorte.');
  }
- async function showKey(row,dispatch){
-  const msg=get('pendingMapStatus'),token=++mapRequest;
-  if(!park||!row.feeder)return;
-  msg.textContent='Carregando vãos pendentes…';
+ async function showKey(row,dispatch,coverage=ranges,pruningOverlay=true){
+  const msg=get(pruningOverlay?'pendingMapStatus':'manualStatus'),token=++mapRequest;
+  if(!park||!row.feeder||!coverage)return;
+  msg.textContent=dispatch?'Carregando vãos pendentes…':'Carregando a cobertura no mapa…';
   try{
-   ranges??=core.rangesAt(ledger.events,parkAt);
-   const wanted=core.pendingSpans(park,row.groups,ranges);
+   const groups=new Set(row.groups),wanted=dispatch?core.pendingSpans(park,groups,coverage):new Map();
+   if(!dispatch)for(const [i,id] of park.ids.entries()){
+    if(groups.has(park.groupIds[i]))wanted.set(id,row.pending===0?[[0,CampoRoutes.FULL]]:coverage.get(id)||[]);
+   }
+   if(!wanted.size){msg.textContent='Sem vãos neste recorte.';return;}
+   if(wanted.size>10000)throw Error('Selecione uma chave ou reduza o recorte para exibir até 10.000 vãos.');
    const result=await window.CampoControlMap.routeNetwork({feeders:[row.feeder],blocks:row.block?[row.block]:[],spanIds:[...wanted.keys()]});
    if(token!==mapRequest||!window.CampoControl.authorized())return;
    const spans=[],seen=new Set();
@@ -540,18 +556,19 @@
      if(wanted.has(span.id)&&!seen.has(span.id)){spans.push(span);seen.add(span.id);}
     }catch{/* A geometria inválida segue no saldo, sem traçado. */}
    }
-   if(!spans.length)throw Error('A rede instalada não retornou geometria para os vãos pendentes deste recorte.');
+   if(!spans.length)throw Error('A rede instalada não retornou geometria para os vãos deste recorte.');
    if(dispatch){
     window.CampoRoutePlanner?.planOpportunity(spans);
    }else{
-    const lines=CampoRoutes.mapLines(spans,wanted).pending;
-    await loadPruning();
+    const lines=CampoRoutes.mapLines(spans,wanted);
+    if(pruningOverlay)await loadPruning();
     if(token!==mapRequest||!window.CampoControl.authorized())return;
-    const points=pruningPoints('pendente','',row.feeder,row.block,true).filter(point=>point.lat!==null);
-    window.CampoControlMap.inspectionPendencies(lines,points);
+    const points=pruningOverlay?pruningPoints('pendente','',row.feeder,row.block,true).filter(point=>point.lat!==null):[];
+    window.CampoControlMap.inspectionPendencies(lines.pending,points,lines.confirmed);
    }
    const missing=wanted.size-spans.length;
-   msg.textContent=int(spans.length)+' vãos pendentes encontrados na rede.'+(missing?' '+int(missing)+' sem geometria neste recorte.':'');
+   msg.textContent=int(spans.length)+(dispatch?' vãos pendentes encontrados.':' vãos exibidos. Verde: coberto. Vermelho: pendente.')+
+    (missing?' '+int(missing)+' sem geometria neste recorte.':'');
   }catch(e){if(token===mapRequest)msg.textContent=e.message;}
  }
  function pruningPoints(state,query='',feeder='',block='',inspection=false){
@@ -759,7 +776,7 @@
  get('reload').onclick=()=>void load(true);
  for(const name of ['view','month','year','section','feeder'])get(name).addEventListener('change',render);
  for(const name of ['feederScope','feederYear','coverageFeeder','feederSection','feederStatus','feederPerimeter','feederKey','feederSet'])
-  get(name).addEventListener('change',()=>{selectedManual.clear();renderFeeders();});
+  get(name).addEventListener('change',()=>{mapRequest++;selectedManual.clear();renderFeeders();});
  let renderedTreeCounts=null;
  window.addEventListener('campo-unified-data',()=>{
   const counts=window.CampoParque?.treeCounts?.();
@@ -816,7 +833,7 @@
   if(get('manualDialog').open)get('manualDialog').close();
   park=parkUpdatedAt=parkSource=covered=feederCovered=dec=decUpdatedAt=null;parkAt=feederAt=parkError='';
   pruning=mapped=pruningRequest=mappedRequest=null;pruningError=mappedError='';
-  selectedPruning.clear();pruningVisible=[];keyPage=pruningPage=0;ranges=null;mapRequest++;
+  selectedPruning.clear();pruningVisible=[];keyPage=pruningPage=0;ranges=feederRanges=null;mapRequest++;
   for(const name of ['annual','annualNote','periods','routeNote','treeNote','feeders','spans','orders','totals','status','park','parkNote','opportunitySummary','pendingCities','pendingKeys','pruningTable','pendingMapStatus','pruningNote','pruningTotals','pruningSelection'])get(name).replaceChildren();
   get('feeder').replaceChildren(new Option('Todos',''));
   get('coverageFeeder').replaceChildren(new Option('Todos',''));

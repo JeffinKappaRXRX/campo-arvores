@@ -21,6 +21,7 @@
 .vera-feeder-filters,.vera-feeder-totals{grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr))}
 .vera-feeder-scroll{max-width:100%;overflow:auto}
 .vera-feeder-scroll table{width:100%}
+.vera-coverage-value small{display:block;color:var(--muted,inherit);margin-top:.2rem}
 .vera-feeder-toggle{justify-content:flex-start;text-align:left;white-space:nowrap}
 .vera-feeder-keys{padding:6px 12px 10px 24px;background:var(--soft)}
 .vera-feeder-keys table{font-size:.8rem}

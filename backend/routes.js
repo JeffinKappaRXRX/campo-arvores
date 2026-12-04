@@ -90,20 +90,24 @@ async function routeKeyRanges(db,route,check){
  if(check.segments.some(id=>!byId.has(id)))throw sharedError('A chave ou derivação não pertence a esta rota.',409);
  return check.segments.flatMap(id=>byId.get(id).ids.map(spanId=>({spanId,start:0,end:CampoRoutes.FULL})));
 }
-async function inspectionCoverage(env,db,manualRecords){
- const [history,sgm,result,manual]=await Promise.all([
+async function inspectionCoverage(env,db,manualRecords,{planning=false}={}){
+ const [history,sgm,result,manual,park]=await Promise.all([
   env.LOGIN_GUARD?.get(VERA_PROGRESS_HISTORY,'json'),
   env.LOGIN_GUARD?.get(VERA_PROGRESS_SGM,'json'),
-  db.prepare("SELECT r.id,r.data route,v.data visit,t.data returned FROM campo_route_visits v JOIN campo_routes r ON r.id=v.route_id LEFT JOIN campo_route_returns t ON t.scope_id=COALESCE(json_extract(r.data,'$.campaign.id'),r.id)").all(),
-  manualRecords??veraManualRecords(db)
+  db.prepare("SELECT r.id,r.data route,v.data visit,t.data returned FROM campo_routes r "+
+   (planning?'LEFT JOIN':'JOIN')+" campo_route_visits v ON r.id=v.route_id LEFT JOIN campo_route_returns t ON t.scope_id=COALESCE(json_extract(r.data,'$.campaign.id'),r.id)").all(),
+  manualRecords??veraManualRecords(db),
+  planning?env.LOGIN_GUARD?.get(VERA_PROGRESS_PARK,'json'):null
  ]);
  const routes=new Map(),visits=[];
  for(const row of result.results){
   if(!routes.has(row.id))routes.set(row.id,{...JSON.parse(row.route),...(row.returned?{returned:JSON.parse(row.returned)}:{})});
-  visits.push(JSON.parse(row.visit));
+  if(row.visit)visits.push(JSON.parse(row.visit));
  }
  const source=CampoVeraProgress.ledger(history||{},sgm||{},{routes:[...routes.values()],visits},manual);
- return CampoVeraProgress.rangesAt(source.events,CampoRoutes.day(Date.now()));
+ const today=CampoRoutes.day(Date.now());
+ return planning?CampoVeraProgress.planningCoverage(source,park?.ids&&park?.groups?CampoVeraProgress.parkCatalogue(park):null,today).ranges:
+  CampoVeraProgress.rangesAt(source.events,today);
 }
 function inspectionRemainder(ranges,coverage){
  const grouped=new Map();
@@ -137,8 +141,13 @@ async function routeAPI(request,env){
      else if(!includeArchived)routes=routes.filter(route=>!route.returned?.historyArchivedAt);
      if((!all||url.searchParams.get('coverage')==='1')&&routes.some(route=>!route.reinspection&&!routeIsTest(route))){
       const covered=await inspectionCoverage(env,db);
-      routes=routes.map(route=>route.reinspection||routeIsTest(route)?route:{...route,coveredBefore:
-       route.spans.flatMap(span=>(covered.get(span.id)||[]).map(([start,end])=>({spanId:span.id,start,end})))
+      routes=routes.map(route=>{
+       if(route.reinspection||routeIsTest(route))return route;
+       const baseline=CampoRoutes.coverage(route.spans,[],undefined,route.coveredBefore||[]).bySpan;
+       const coveredBefore=route.spans.flatMap(span=>CampoRoutes.merge([
+        ...(baseline.get(span.id)||[]),...(covered.get(span.id)||[])
+       ]).map(([start,end])=>({spanId:span.id,start,end})));
+       return {...route,coveredBefore};
       });
      }
      const ids=new Set(routes.map(route=>route.id));
@@ -162,7 +171,7 @@ async function routeAPI(request,env){
   if(path==='/api/routes/inspection-check'&&admin){
    const ids=input?.ids;
    if(!Array.isArray(ids)||!ids.length||ids.length>20000||!ids.every(CampoRoutes.identifier))throw sharedError('Selecione vãos válidos.');
-   const coverage=await inspectionCoverage(env,db);
+   const coverage=await inspectionCoverage(env,db,undefined,{planning:true});
    return json({completed:[...new Set(ids)].filter(id=>!CampoRoutes.remaining(coverage.get(id)).length)});
   }
   if(path==='/api/routes/saida'&&admin){
@@ -208,7 +217,7 @@ async function routeAPI(request,env){
    const known=await db.prepare('SELECT data FROM campo_routes WHERE id=?').bind(id).first();
    if(known)return existingRoute(known,route);
    if(!reinspection&&!route.homologation){
-    const coverage=await inspectionCoverage(env,db);
+    const coverage=await inspectionCoverage(env,db,undefined,{planning:true});
     const complete=spans.filter(span=>!CampoRoutes.remaining(coverage.get(span.id)).length);
     const keepCovered=input.keepCovered===true;
     if(complete.length&&(!keepCovered||complete.length===spans.length&&!campaign))
@@ -313,7 +322,11 @@ async function closeCoveredRoute(env,db,route,input,now){
  const alreadyCovered=route.reinspection||routeIsTest(route)?new Map():await inspectionCoverage(env,db);
  const visits=(await db.prepare('SELECT data FROM campo_route_visits WHERE route_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(parts.map(part=>part.id))).all()).results.map(row=>JSON.parse(row.data));
  const own=CampoRoutes.coverage(spans,visits,undefined,parts.flatMap(part=>part.coveredBefore||[]));
- if(spans.some(span=>CampoRoutes.remaining([...(own.bySpan.get(span.id)||[]),...(alreadyCovered.get(span.id)||[])]).length))throw sharedError('Ainda há vãos a confirmar para encerrar a rota.',409);
+ const confirmedMetres=spans.reduce((sum,span)=>sum+span.metres*CampoRoutes.merge([
+  ...(own.bySpan.get(span.id)||[]),...(alreadyCovered.get(span.id)||[])
+ ]).reduce((units,[start,end])=>units+end-start,0)/CampoRoutes.FULL,0);
+ if(!CampoRoutes.isInspectionComplete(confirmedMetres,CampoRoutes.metres(spans)))
+  return json({error:'Para encerrar a rota, confirme mais de 90% da extensão. A vistoria registrada foi preservada.',code:'route_coverage_below_minimum'},409);
  const closedAt=new Date(endedAt).toISOString();
  const visit={id,routeId:route.id,actor:route.assignee,startedAt:closedAt,endedAt:closedAt,day:CampoRoutes.day(closedAt),trackMetres:0,ranges:[],reason:CampoRoutes.text(input.reason,480),closeRoute:true};
  const result=await db.prepare(`INSERT OR IGNORE INTO campo_route_visits(id,route_id,actor,data,received_at)

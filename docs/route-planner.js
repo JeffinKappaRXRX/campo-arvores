@@ -366,7 +366,7 @@
      const done=new Set(completed);
      if(done.size){
       if(done.size===draft.length){status.textContent='O recorte já está vistoriado. Ajuste o filtro ou autorize a reinspeção de correção.';return;}
-      if(!confirm(done.size+' vão(s) cobertos pelo histórico aparecerão em cinza. O inspetor receberá o mapa inteiro e terá saldo nos trechos pendentes. Publicar?')){status.textContent='Despacho cancelado. Você pode ajustar o recorte.';return;}
+      if(!confirm(done.size+' vão(s) já concluídos aparecem como referência no traçado. O inspetor receberá o mapa inteiro e terá saldo nos trechos pendentes. Publicar?')){status.textContent='Despacho cancelado. Você pode ajustar o recorte.';return;}
      }
     }catch(error){status.textContent=error.message;return;}
     finally{publishing=false;$('routeAssign').disabled=false;}
@@ -461,7 +461,11 @@
   const routes=snapshot.routes.filter(r=>visibleInHistory(r)&&($('routeShowTests').checked||!isTest(r))&&(!operator||r.assignee===operator)&&(!q||M.key([r.name,r.feeder,r.locality].join(' ')).includes(q))).sort((a,b)=>a.phase-b.phase),activeRoutes=routes.filter(r=>!r.returned&&!isTest(r));
   const ids=new Set(activeRoutes.map(r=>r.id)),visits=snapshot.visits.filter(v=>ids.has(v.routeId)),spans=planned(activeRoutes);
   const track=visits.filter(v=>inPeriod(v.day)).reduce((n,v)=>n+(v.trackMetres||0),0);
-  const total=spans.reduce((n,s)=>n+s.metres,0),periodCoverage=M.coverage(spans,visits,v=>inPeriod(v.day)),all=M.coverage(spans,visits,undefined,activeRoutes.flatMap(route=>route.coveredBefore||[])).metres,period=periodCoverage.metres;
+  const closures=new Set(visits.filter(visit=>visit.closeRoute).map(visit=>visit.routeId));
+  const closedSpans=M.campaignParts(activeRoutes).filter(parts=>closures.has(parts[0].id))
+   .flatMap(parts=>parts.flatMap(part=>part.spans.map(span=>({spanId:span.id,start:0,end:M.FULL}))));
+  const total=M.metres(spans),periodCoverage=M.coverage(spans,visits,v=>inPeriod(v.day)),period=periodCoverage.metres;
+  const all=M.coverage(spans,visits,undefined,[...activeRoutes.flatMap(route=>route.coveredBefore||[]),...closedSpans]).metres;
   let reconciliation='';
   if(sgm){
    const totals={executed:0,pending:0,none:0,unclassified:0,noDate:0};
@@ -481,7 +485,8 @@
    const related=snapshot.visits.filter(v=>routeIds.has(v.routeId)),done=M.coverage(routeSpans,related),last=related.at(-1),returned=r.returned;
    const baseline=parts.flatMap(part=>part.coveredBefore||[]);
    const allDone=M.coverage(routeSpans,related,undefined,baseline).metres;
-   const total=M.metres(routeSpans),remaining=Math.max(0,total-allDone),credited=done.metres+done.sharedMetres;
+   const closure=M.completion(routeSpans,related);
+   const total=M.metres(routeSpans),remaining=closure?0:Math.max(0,total-allDone),credited=done.metres+done.sharedMetres;
    const targets=M.schedule(r.plan,M.plannedRouteMetres(parts));
    const extras=[...done.shared.values()].filter(peer=>peer.covered>=peer.metres-.001),codes=[...new Set(extras.map(peer=>peer.feeder))];
    const shared=done.sharedMetres?' · '+km(done.sharedMetres)+' de outros alimentadores · '+extras.length+' vãos concluídos'+(codes.length?' ('+codes.join(', ')+')':''):'';
@@ -510,18 +515,15 @@
   const overlays=groups.map((parts,index)=>{
    const route=parts[0],spans=parts.flatMap(part=>part.spans),ids=new Set(parts.map(part=>part.id));
    const visits=snapshot.visits.filter(visit=>ids.has(visit.routeId));
-   const covered=M.explicitClosure(visits)?M.closedCoverage(spans):M.coverage(spans,visits).bySpan;
-   const historical=M.coverage(spans,[],undefined,parts.flatMap(part=>part.coveredBefore||[]));
-   return {spans,scopeId:routeScope(route),covered,historical:historical.bySpan,buffer:M.bufferMetres(route.buffer),outlet:route.outlet,
-    label:teamLabel(route.assignee,route.operator)+' · '+(route.campaign?.name||route.name),accent:colors[index%colors.length]};
+   const closure=M.completion(spans,visits),deadline=M.routeDeadline(parts);
+   const status=closure?(M.finishedLate(closure,deadline)?'Encerrada fora do prazo':'Encerrada'):'Aberta';
+   return {spans,scopeId:routeScope(route),lines:M.routeStatusLines(spans,closure,deadline),
+    buffer:M.bufferMetres(route.buffer),outlet:route.outlet,
+    label:teamLabel(route.assignee,route.operator)+' · '+(route.campaign?.name||route.name)+' · '+status,accent:colors[index%colors.length]};
   });
   shownPublished=groups.map(group=>group[0].id);
-  if(window.CampoControlMap?.routeOverlayGroups)window.CampoControlMap.routeOverlayGroups(overlays,focus);
-  else if(overlays.length===1){
-   const {spans,covered,buffer,outlet,historical,scopeId}=overlays[0];
-   window.CampoControlMap?.routeOverlay?.(spans,covered,focus,buffer,outlet,historical,scopeId);
-  }
-  $('routeHistoryStatus').textContent=groups.length?groups.length+' rota(s) no mapa. Verde indica vistoria confirmada nesta rota ou encerramento pelo inspetor. Vermelho indica pendência. Cinza indica cobertura anterior.':'';
+  window.CampoControlMap?.routeOverlayGroups?.(overlays,focus);
+  $('routeHistoryStatus').textContent=groups.length?groups.length+' rota(s) no mapa. Vermelho: aberta. Verde: encerrada no prazo. Cinza: encerrada fora do prazo.':'';
   paintRouteMapButtons();
  }
  function redrawPublished(){
@@ -619,7 +621,7 @@
    const visits=snapshot.visits.filter(visit=>ids.has(visit.routeId));
    const daily=M.dailyCoverage(spans,visits),targets=M.schedule(route.plan,M.plannedRouteMetres(parts));
    const deadline=targets.at(-1)?.day,closure=M.completion(spans,visits,daily);
-   const late=deadline&&closure?.day>deadline&&closure.day<=asOf&&inPeriod(closure.day);
+   const late=M.finishedLate(closure,deadline)&&closure.day<=asOf&&inPeriod(closure.day);
    const work=daily.filter(entry=>inPeriod(entry.day)),due=targets.filter(entry=>inPeriod(entry.day)).reduce((sum,entry)=>sum+entry.metres,0);
    if(!work.length&&!due&&!late)continue;
     const done=work.reduce((sum,entry)=>sum+entry.metres+entry.sharedMetres,0);

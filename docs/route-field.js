@@ -44,17 +44,20 @@
  function routeCatalog(r){
   const group=groupOf(r),scope=group[0];
   if(catalogCache.items&&catalogCache.routes===state?.routes&&catalogCache.scope===scope)return catalogCache;
-  const items=[],byId=new Map(),byBlock=new Map();
+  const items=[],byId=new Map(),byBlock=new Map(),bounds=[];
   for(const part of group)for(const span of part.spans){
    if(byId.has(span.id))continue;
    const block=M.blockCode(span.block);
    const item={span,routeId:part.id,block,index:items.length};
    items.push(item);byId.set(span.id,item);
+   const west=Math.min(...span.line.map(point=>point[0])),east=Math.max(...span.line.map(point=>point[0]));
+   const south=Math.min(...span.line.map(point=>point[1])),north=Math.max(...span.line.map(point=>point[1]));
+   bounds.push({span,west,east,south,north});
    if(!byBlock.has(block))byBlock.set(block,[]);
    byBlock.get(block).push(item);
   }
   const oriented=scope?M.outletOrder(items.map(item=>item.span),scope.outlet):[];
-  return catalogCache={scope,routes:state?.routes,items,byId,byBlock,oriented};
+  return catalogCache={scope,routes:state?.routes,items,byId,byBlock,oriented,bounds};
  }
  function pendingSpan(prior,active,spanId){
   return M.remaining(M.merge([...(prior.bySpan.get(spanId)||[]),...(active?.ranges[spanId]||[])]));
@@ -304,6 +307,7 @@
   $('mapTrailEnd').hidden=!active?.trailStart||Boolean(anchorMode)||reviewing;
   $('mapRouteExclude').hidden=!active||!Object.keys(active.ranges).length||Boolean(anchorMode)||reviewing;
   $('mapRouteFinish').hidden=!active||Boolean(anchorMode)||reviewing;
+  $('mapRouteFinish').textContent=$('fieldRouteFinal').textContent;
   $('mapTrailCancel').hidden=!anchorMode;
  }
  $('mapTrailStart').onclick=()=>startAnchor('start');
@@ -358,7 +362,8 @@
   const recorded=baseline.length?M.coverage(spans,visits,undefined,baseline):confirmed;
   const operational=outbox.length?M.coverage(spans,[...visits,...outbox],undefined,baseline):recorded;
   const awaiting=outbox.length?M.coverage(spans,outbox).bySpan:null;
-  const closed=M.explicitClosure(visits);
+  const closed=M.explicitClosure(visits)||
+   (spans.every(span=>!M.remaining(confirmed.bySpan.get(span.id)).length)?M.completion(spans,visits):null);
   const mapConfirmed=closed?M.closedCoverage(spans):confirmed.bySpan;
   const coverage={...operational,bySpan:closed?mapConfirmed:operational.bySpan,confirmed,recorded,awaiting,closed,mapConfirmed};
   coverageCache.set(catalog,{visits:state.visits,outbox:state.outbox,coverage});
@@ -369,12 +374,17 @@
  function marks(){
   const active=session();return active?Object.entries(active.ranges).flatMap(([spanId,items])=>items.map(([start,end])=>({spanId,start,end}))):[];
  }
+ function readyToClose(spans,prior,ranges=[]){
+  const covered=ranges.length?M.coverage(spans,[{ranges}],undefined,
+   [...prior.bySpan].flatMap(([spanId,items])=>items.map(([start,end])=>({spanId,start,end})))).metres:prior.metres;
+  return M.isInspectionComplete(covered,M.metres(spans));
+ }
  async function loadRemote(){
   if(!state||!navigator.onLine||refreshing||busy||sampleWrite||!window.CampoAccount?.verified())return;
   refreshing=true;
   const actor=owner;
   try{
-   const removed=new Set(),duplicates=new Map(),closed=new Set();
+   const removed=new Set(),duplicates=new Map(),closed=new Set(),belowMinimum=new Set();
    for(const visit of state.outbox){
     try{
      const result=await fieldRouteApi('/api/routes/visit',visit);
@@ -382,6 +392,7 @@
     }
     catch(error){
      if(error.code==='inspection_already_complete')duplicates.set(visit.id,visit);
+     else if(visit.closeRoute&&error.code==='route_coverage_below_minimum')belowMinimum.add(visit.id);
      else if(error.status===410)removed.add(visit.id);
      else throw error;
     }
@@ -391,13 +402,15 @@
    if(owner!==actor||identity()!==actor)return;
    const receipts=new Set(remote.visits.map(v=>v.id)),active=state.session;
    const next={...state,routes:remote.routes,visits:remote.visits,
-    outbox:state.outbox.filter(v=>!receipts.has(v.id)&&!removed.has(v.id)&&!duplicates.has(v.id)&&!closed.has(v.id)),
+    outbox:state.outbox.filter(v=>!receipts.has(v.id)&&!removed.has(v.id)&&!duplicates.has(v.id)&&!closed.has(v.id)&&!belowMinimum.has(v.id)),
     session:active&&!remote.deletedIds?.includes(active.routeId)?active:null};
    if(duplicates.size)next.alreadyCovered=[...(state.alreadyCovered||[]),...duplicates.values()];
    await save(next);state=next;
    const hadRoute=Boolean(route());
    if(!hadRoute)selected=state.session?.routeId||resumeRoute();
-   paint(!hadRoute);status.textContent=duplicates.size?
+   paint(!hadRoute);status.textContent=belowMinimum.size?
+    'Vistoria preservada. Confira os vãos pendentes: o painel exige mais de 90% para encerrar a rota.':closed.size?
+    'Encerramento confirmado pelo painel.':duplicates.size?
     duplicates.size+' tentativa(s) de conclusão já cobertas na base. Para revisitar, a gestão pode despachar uma reinspeção de correção.':
     removed.size?'Rota de homologação removida pela gestão.':state.outbox.length?'Ainda há conclusões pendentes de confirmação.':'Rotas atualizadas. Conclusões recebidas pelo painel.';
   }catch(error){status.textContent=error.message+' Os dados locais continuam salvos.';}finally{refreshing=false;}
@@ -445,7 +458,7 @@
   const hint=$('fieldRouteGPSHint'),button=$('fieldRouteConfirmGPS');
   if(!hint||!button)return;
   const suggested=r&&active?gpsRanges(r,active,prior):[];
-  const amount=suggested.length?M.coverage(r.spans,[{ranges:suggested}]).metres:0;
+  const amount=suggested.length?M.coverage(routeCatalog(r).oriented,[{ranges:suggested}]).metres:0;
   hint.hidden=!active;button.hidden=!amount;
   hint.textContent=amount?km(amount)+' de rede sugeridos pelo GPS. Revise antes de confirmar.':active?'GPS ativo durante a saída.':'';
   if(active)hint.textContent+=' · '+km(M.trailMetres(active.trails))+' de trilha GPS';
@@ -462,22 +475,23 @@
   $('fieldRouteSelect').disabled=Boolean(state?.session);
   const prior=r?against(r):null;
   const catalog=routeCatalog(r),spans=catalog.items.map(item=>item.span);
+  const ranges=marks(),canClose=r&&!prior.closed&&readyToClose(spans,prior,ranges);
   const completed=r&&r.spans.every(s=>!M.remaining(prior.bySpan.get(s.id)).length);
   const campaignComplete=r&&spans.every(s=>!M.remaining(prior.bySpan.get(s.id)).length);
   $('fieldRouteStart').disabled=!r||campaignComplete||Boolean(state?.session);
   $('fieldRouteFinal').hidden=!active;
+  $('fieldRouteFinal').textContent=canClose?'Encerrar rota':'Salvar saída e sincronizar';
   $('fieldRouteQueue').textContent=(state?.outbox.length||0)+' conclusão(ões) pendente(s) de envio';
   const group=groupOf(r);
   const keys=new Set(group.map(part=>part.id));
   const closurePending=r&&state.outbox.some(visit=>keys.has(visit.routeId)&&visit.closeRoute);
-  const confirmedComplete=r&&spans.every(span=>!M.remaining(prior.confirmed.bySpan.get(span.id)).length);
-  closeButton.hidden=!r||Boolean(state?.session)||!campaignComplete||confirmedComplete||Boolean(prior.closed);
+  closeButton.hidden=!canClose||Boolean(state?.session);
   closeButton.disabled=Boolean(closurePending);
    const pendingReturn=r&&state?.outbox.some(visit=>keys.has(visit.routeId));
    returnButton.hidden=!r;returnButton.disabled=!r||Boolean(active)||pendingReturn||busy||refreshing;
    returnButton.title=active?'Finalize a saída antes de devolver.':pendingReturn?'Sincronize a conclusão pendente antes de devolver.':'';
   const covered=prior||M.coverage([],[]),buffer=r?M.bufferMetres(r.buffer):0;
-  const total=M.metres(spans),marked=M.coverage(spans,[{ranges:marks()}]).metres;
+  const total=M.metres(spans),marked=M.coverage(spans,[{ranges}]).metres;
   const pending=spans.length?spans.filter(span=>pendingSpan(covered,active,span.id).length):[];
   const pendingIds=new Set(pending.map(span=>span.id));
   spanDetails.hidden=!r;
@@ -496,7 +510,7 @@
   const estimate=r?M.metres(r.spans.filter(s=>s.estimated)):0;
   const street=$('fieldRouteStreet'),legend=$('fieldRouteMapLegend');
   if(street)street.hidden=!r;
-  if(legend){legend.hidden=!r;legend.textContent=r?'Minha rota · '+km(total)+' de rede · verde: confirmado ou encerrado · vermelho: pendente · cinza: cobertura anterior · azul: marcado ou aguardando envio':'';}
+  if(legend){legend.hidden=!r;legend.textContent=r?'Minha rota · '+km(total)+' de rede · vermelho: aberta · verde: encerrada no prazo · cinza: encerrada fora do prazo · azul: marcado ou aguardando envio':'';}
   if(r&&street){
    const paths=M.pendingPaths(catalog.oriented.filter(span=>catalog.byId.get(span.id).routeId===r.id),prior.bySpan,active?.ranges),stops=M.roadStops(paths);
    const signature=r.id+'|'+stops.map(p=>p.join(',')).join('|');
@@ -517,7 +531,7 @@
   if(routeKey!==coverageInput.routeKey||catalog!==coverageInput.catalog||active?.ranges!==coverageInput.ranges||state?.visits!==coverageInput.visits||state?.outbox!==coverageInput.outbox){
    const scopeSame=routeKey===coverageInput.routeKey&&catalog===coverageInput.catalog;
    coverageInput={routeKey,catalog,ranges:active?.ranges,visits:state?.visits,outbox:state?.outbox};
-   routeGeometry=r?{...M.mapLines(spans,prior.mapConfirmed,{historical:prior.recorded.bySpan,awaiting:prior.awaiting,marked:active?.ranges}),
+   routeGeometry=r?{...M.routeStatusLines(spans,prior.closed,M.routeDeadline(group),{awaiting:prior.awaiting,marked:active?.ranges}),
     buffer:scopeSame&&routeGeometry?routeGeometry.buffer:M.bufferRings(spans,buffer)}:null;
   }
   refreshFieldOverlay();paintRouteTools();
@@ -530,10 +544,11 @@
   if(r?.plan){
    const targets=M.schedule(r.plan,M.plannedRouteMetres(group)),current=M.day(Date.now()),target=targets.find(item=>item.day===current);
    if(target)$('fieldRouteSummary').textContent+=' · meta de hoje '+km(target.metres);
-   if(targets.length&&!prior.closed&&!confirmedComplete)$('fieldRouteSummary').textContent+=' · concluir até '+targets.at(-1).day.split('-').reverse().join('/');
+   if(targets.length&&!prior.closed)$('fieldRouteSummary').textContent+=' · concluir até '+targets.at(-1).day.split('-').reverse().join('/');
   }
-  if(r&&(prior.closed||confirmedComplete))$('fieldRouteSummary').textContent+=' · Rota encerrada';
+  if(prior?.closed)$('fieldRouteSummary').textContent+=M.finishedLate(prior.closed,M.routeDeadline(group))?' · Rota encerrada fora do prazo':' · Rota encerrada';
   else if(closurePending)$('fieldRouteSummary').textContent+=' · Encerramento aguardando sincronização';
+  else if(canClose)$('fieldRouteSummary').textContent+=' · Cobertura acima de 90% · encerramento disponível';
   if(covered.sharedMetres)$('fieldRouteSummary').textContent+=' · '+km(covered.sharedMetres)+' confirmados em vãos compartilhados';
   const nextPart=group.find(part=>part!==r&&part.spans.some(s=>M.remaining(covered.bySpan.get(s.id)).length));
   const move=$('fieldRouteNextPart');
@@ -634,13 +649,13 @@
   if(mapScope?.geometry!==routeGeometry){mapScope?.group.remove();mapScope={geometry:routeGeometry,group:drawLeaflet(map,routeGeometry,'overlayPane')};}
   layer?.remove();layer=L.featureGroup().addTo(map);
   for(const [name,p]of r.outlet?[['Saída da subestação',r.outlet]]:[['Início',M.first(r.spans[0])],['Fim',M.last(r.spans.at(-1))]])L.circleMarker([p[1],p[0]],{radius:6}).addTo(layer).bindTooltip(name,{permanent:true});
-  const prior=against(r),active=session();
+  const prior=against(r),active=session(),deadline=M.routeDeadline(groupOf(r));
   for(const [code,items] of routeCatalog(r).byBlock){
    if(!code)continue;
    const first=M.first(items[0].span),closed=items.every(({span})=>!pendingSpan(prior,active,span.id).length);
-   const confirmed=items.every(({span})=>!M.remaining(prior.mapConfirmed.get(span.id)).length);
    const staged=closed&&items.some(({span})=>active?.ranges[span.id]?.length||prior.awaiting?.has(span.id));
-   const color=confirmed?M.confirmedColor:staged?M.routeMapColors.marked:closed?M.routeMapColors.historical:'#174993';
+   const color=prior.closed?(M.finishedLate(prior.closed,deadline)?M.routeMapColors.historical:M.confirmedColor):
+    staged?M.routeMapColors.marked:M.pendingColor;
    L.circleMarker([first[1],first[0]],{radius:7,color,fillOpacity:.95}).addTo(layer)
     .bindTooltip(esc(code)).on('click',()=>{
      if(!selection&&session()&&!closed)showKeyReview(code);
@@ -669,15 +684,17 @@
   });
  }
  $('fieldRouteStart').onclick=()=>void beginRoute();
+ function closureVisit(r,reason,endedAt=new Date().toISOString()){
+  return {id:crypto.randomUUID(),routeId:groupOf(r)[0].id,startedAt:endedAt,endedAt,day:M.day(endedAt),
+   trackMetres:0,ranges:[],reason,closeRoute:true};
+ }
  closeButton.onclick=async()=>{
   const r=route();
   if(!r||state.session||closeButton.disabled||closeButton.hidden||
-   !confirm('Confirma que executou todos os trechos desta rota?'))return;
-  const reason=$('fieldRouteReason').value.trim(),routeId=groupOf(r)[0].id;
+   !confirm('Confirma o encerramento desta rota? A cobertura registrada será preservada.'))return;
+  const reason=$('fieldRouteReason').value.trim();
   const saved=await transact(()=>{
-   const endedAt=new Date().toISOString();
-   const visit={id:crypto.randomUUID(),routeId,startedAt:endedAt,endedAt,day:M.day(endedAt),trackMetres:0,ranges:[],reason,closeRoute:true};
-   return {...state,outbox:[...state.outbox,visit]};
+   return {...state,outbox:[...state.outbox,closureVisit(r,reason)]};
   });
   if(!saved)return;
   $('fieldRouteReason').value='';
@@ -708,18 +725,20 @@
  async function finishRoute(fromMap=false){
   if(!session())return;
   if(selection||anchorMode){routeMessage('Confirme ou cancele a seleção antes de salvar a saída.');return;}
-  const ranges=marks();
-  if(fromMap&&!ranges.length&&session().trailStart){startAnchor('end');return;}
-  if(!confirm(ranges.length||session().keysSaved?'Salvar a saída com a cobertura marcada?':'Finalizar sem cobertura confirmada?'))return;
+  const r=route(),ranges=marks();
+  const closes=readyToClose(routeCatalog(r).items.map(item=>item.span),against(r),ranges);
+  if(fromMap&&!closes&&!ranges.length&&session().trailStart){startAnchor('end');return;}
+  if(!confirm(closes?'Encerrar a rota e salvar a cobertura registrada?':ranges.length?'Salvar a saída com a cobertura marcada?':'Finalizar sem cobertura confirmada?'))return;
   const reason=$('fieldRouteReason').value.trim()||(!ranges.length&&session().keysSaved?'Vistoria por chave registrada durante a saída.':'');
-  if(!ranges.length&&!reason){routeMessage('Informe por que a saída terminou sem cobertura em Minhas rotas.');return;}
+  if(!closes&&!ranges.length&&!reason){routeMessage('Informe por que a saída terminou sem cobertura em Minhas rotas.');return;}
   const saved=await transact(()=>{
-   const visits=visitBatches(route(),session(),ranges,reason);
+   const visits=!closes||ranges.length||session().trails.some(trail=>trail.length>1)?visitBatches(r,session(),ranges,reason):[];
+   if(closes)visits.push(closureVisit(r,reason,visits[0]?.endedAt));
    return {...state,session:null,outbox:[...state.outbox,...visits]};
   });
   if(!saved){if(fromMap)routeMessage(status.textContent);return;}
   $('fieldRouteReason').value='';
-  routeMessage('Vistoria salva no aparelho. Aguardando confirmação do painel.');
+  routeMessage((closes?'Encerramento salvo':'Vistoria salva')+' no aparelho. Aguardando confirmação do painel.');
   void loadRemote();
  };
   const closeReturnDialog=()=>{if(typeof returnDialog.close==='function')returnDialog.close();else returnDialog.removeAttribute('open');$('fieldRouteReturnAdminPassword').value='';};
@@ -756,7 +775,9 @@
    }catch(error){feedback.textContent=error.message;}finally{busy=false;$('fieldRouteReturnAdminPassword').value='';paint(false);}
   };
  function gpsRanges(r,active,prior){
-  return r.spans.flatMap(span=>{
+  return Object.keys(active.gpsMatches||{}).flatMap(spanId=>{
+   const span=routeCatalog(r).byId.get(spanId)?.span;
+   if(!span)return [];
    const done=M.merge([...(prior.bySpan.get(span.id)||[]),...(active.ranges[span.id]||[])]);
    return M.remaining(done).flatMap(([a,b])=>(active.gpsMatches?.[span.id]||[]).map(([c,d])=>({spanId:span.id,start:Math.max(a,c),end:Math.min(b,d)})).filter(range=>range.start<range.end));
   });
@@ -814,7 +835,10 @@
   else trails=[...trails.slice(0,-1),[...trails.at(-1),point]];
   const gpsMatches={...active.gpsMatches};
   if(prev&&p.accuracy<=25&&active.lastAccuracy<=25&&at-active.lastSampleAt<=25000){
-   for(const {spanId,ranges} of M.matchedRanges(route().spans,[prev[1],prev[0]],[p.lon,p.lat]))gpsMatches[spanId]=M.merge([...(gpsMatches[spanId]||[]),...ranges]);
+   const padding=.0003,west=Math.min(p.lon,prev[1])-padding,east=Math.max(p.lon,prev[1])+padding;
+   const south=Math.min(p.lat,prev[0])-padding,north=Math.max(p.lat,prev[0])+padding;
+   const candidates=routeCatalog(route()).bounds.filter(box=>box.east>=west&&box.west<=east&&box.north>=south&&box.south<=north).map(box=>box.span);
+   for(const {spanId,ranges} of M.matchedRanges(candidates,[prev[1],prev[0]],[p.lon,p.lat]))gpsMatches[spanId]=M.merge([...(gpsMatches[spanId]||[]),...ranges]);
   }
   const next={...state,session:{...active,trails,gpsMatches,lastSampleAt:at,lastAccuracy:p.accuracy}};
   const actor=owner;

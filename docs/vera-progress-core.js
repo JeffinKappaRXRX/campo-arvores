@@ -50,7 +50,14 @@ const CampoVeraProgress=(()=>{
     events.push({day:record.day,id,start,end,source:'Confirmação manual',order:record.id});
    events.sort((a,b)=>a.day.localeCompare(b.day));
   }
-  return {credited,routesOnly:credit(routesOnly,meta),events,trees:history.trees||[],orders:combineOrders(history,sgm)};
+  const closures=new Map((snapshot.visits||[]).filter(visit=>visit.closeRoute&&dayPattern.test(visit.day))
+   .map(visit=>[visit.routeId,visit.day]));
+  const closed=[];
+  if(closures.size)for(const parts of CampoRoutes.campaignParts((snapshot.routes||[]).filter(route=>routes.has(route.id)))){
+   const day=closures.get(parts[0].id);
+   if(day)closed.push({day,ids:parts.flatMap(route=>route.spans.map(span=>span.id))});
+  }
+  return {credited,routesOnly:credit(routesOnly,meta),events,closed,trees:history.trees||[],orders:combineOrders(history,sgm)};
  }
  function credit(events,meta){
   const ranges=new Map(),credited=[];
@@ -164,10 +171,9 @@ const CampoVeraProgress=(()=>{
   }
   return ids[low]===id?low:-1;
  }
- function parkCoverage(data,catalogue,asOf,withSources=false){
+ function parkCoverage(data,catalogue,asOf,withSources=false,ranges=rangesAt(data.events,asOf)){
   const {ids,metres,groupIds,totals}=catalogue;
   const coverage=totals.map(group=>({...group,done:0,complete:0,partial:0}));
-  const ranges=rangesAt(data.events,asOf);
   for(const [id,visits] of ranges){
    const index=parkSpanIndex(ids,id);
    if(index===-1)continue;
@@ -189,6 +195,42 @@ const CampoVeraProgress=(()=>{
   return coverage;
  }
  const pactuado=group=>['1','2'].includes(group.section)||group.section==='3'&&group.zone==='URBANO';
+ function planningCoverage(data,catalogue,asOf,withSources=false){
+  const measured=rangesAt(data.events,asOf),ranges=new Map(measured),full=[[0,FULL]];
+  for(const {day,ids} of data.closed||[])if(day<=asOf)for(const id of ids)ranges.set(id,full);
+  if(!catalogue)return {ranges};
+  const coverage=parkCoverage(data,catalogue,asOf,withSources,measured);
+  const qualified=new Set();
+  for(const eligible of [()=>true,pactuado]){
+   const aggregates=new Map();
+   for(const [index,group] of coverage.entries()){
+    if(!group.feeder||!eligible(group))continue;
+    const keys=[JSON.stringify([group.feeder])];
+    if(group.block)keys.push(JSON.stringify([group.feeder,group.block]));
+    for(const key of keys){
+     if(!aggregates.has(key))aggregates.set(key,{done:0,total:0,groups:[]});
+     const row=aggregates.get(key);
+     row.done+=group.done;row.total+=group.total;row.groups.push(index);
+    }
+   }
+   for(const row of aggregates.values())if(CampoRoutes.isInspectionComplete(row.done,row.total))
+    for(const index of row.groups)qualified.add(index);
+  }
+  for(const [i,id] of catalogue.ids.entries())if(qualified.has(catalogue.groupIds[i]))ranges.set(id,full);
+  for(const row of coverage)row.measured=row.done;
+  for(const [id,range] of ranges){
+   if(range!==full)continue;
+   const i=parkSpanIndex(catalogue.ids,id);
+   if(i===-1)continue;
+   const actual=(measured.get(id)||[]).reduce((sum,[start,end])=>sum+end-start,0);
+   if(actual===FULL)continue;
+   const group=coverage[catalogue.groupIds[i]];
+   group.done+=catalogue.metres[i]*(FULL-actual)/FULL;
+   group.complete++;
+   if(actual)group.partial--;
+  }
+  return {coverage,ranges};
+ }
  const scopes={
   opportunity:pactuado,
   urban:group=>group.zone==='URBANO',
@@ -196,14 +238,20 @@ const CampoVeraProgress=(()=>{
   all:()=>true
  };
  function opportunities(coverage,{scope='opportunity',feeder='',municipality='',block='',section='',query=''}={}){
-  const total={total:0,done:0,spans:0,complete:0},keys=new Map(),cities=new Map(),sections=new Map();
+  const total={total:0,done:0,measured:0,spans:0,complete:0},keys=new Map(),cities=new Map(),sections=new Map();
   const groupIds=new Set(),eligible=scopes[scope]||scopes.opportunity,q=upper(query);
   const aggregate=(map,id,base,group)=>{
-   if(!map.has(id))map.set(id,{...base,total:0,done:0,spans:0,complete:0});
+   if(!map.has(id))map.set(id,{...base,total:0,done:0,measured:0,spans:0,complete:0});
    add(map.get(id),group);
   };
-  const add=(to,from)=>{for(const k of ['total','done','spans','complete'])to[k]+=from[k];};
-  const report=group=>({...group,pending:group.spans===group.complete?0:Math.max(0,group.total-group.done),progress:group.total?Math.min(1,group.done/group.total):null});
+  const add=(to,from)=>{
+   for(const k of ['total','done','spans','complete'])to[k]+=from[k];
+   to.measured+=from.measured??from.done;
+  };
+  const report=group=>{
+   const done=group.spans===group.complete?group.total:Math.min(group.done,group.total);
+   return {...group,done,pending:Math.max(0,group.total-done),progress:group.total?done/group.total:null};
+  };
   coverage.forEach((group,index)=>{
    const {feeder:f,municipality:m,block:b,section:s,zone:z}=group;
    if(!eligible(group)||feeder&&f!==feeder||municipality&&m!==municipality||block&&b!==block||
@@ -212,7 +260,7 @@ const CampoVeraProgress=(()=>{
    aggregate(sections,s==='3'?['3',z].join(' '):s,{section:s,zone:s==='3'?z:''},group);
    aggregate(cities,m,{municipality:m},group);
    const id=JSON.stringify([f,b]);
-   if(!keys.has(id))keys.set(id,{id,municipalities:new Set(),feeder:f,block:b,total:0,done:0,spans:0,complete:0,groups:new Set()});
+   if(!keys.has(id))keys.set(id,{id,municipalities:new Set(),feeder:f,block:b,total:0,done:0,measured:0,spans:0,complete:0,groups:new Set()});
    const item=keys.get(id);
    if(m)item.municipalities.add(m);
    add(item,group);item.groups.add(index);groupIds.add(index);
@@ -243,7 +291,7 @@ const CampoVeraProgress=(()=>{
  }
  function parkReport(coverage,feeder=''){
   const keys=['1','2','3',''];
-  const empty=section=>({section,total:0,done:0,spans:0,complete:0,partial:0});
+  const empty=section=>({section,total:0,done:0,measured:0,spans:0,complete:0,partial:0});
   const sections=new Map(keys.map(section=>[section,empty(section)])),total=empty('total');
   for(const group of coverage){
    if(feeder&&group.feeder!==feeder)continue;
@@ -252,10 +300,14 @@ const CampoVeraProgress=(()=>{
     section[metric]+=group[metric];
     total[metric]+=group[metric];
    }
+   section.measured+=group.measured??group.done;
+   total.measured+=group.measured??group.done;
   }
-  return [...sections.values(),total].map(group=>({...group,done:Math.min(group.done,group.total),
-   pending:Math.max(0,group.total-group.done),progress:group.total?Math.min(1,group.done/group.total):null}));
+  return [...sections.values(),total].map(group=>{
+   const done=group.complete===group.spans?group.total:Math.min(group.done,group.total);
+   return {...group,done,pending:Math.max(0,group.total-done),progress:group.total?done/group.total:null};
+  });
  }
- return {ledger,select,annual,parkCatalogue,parkCoverage,parkReport,parkSpanIndex,pactuado,opportunities,pendingSpans,rangesAt,pruningPostId,pruningComparison,targets};
+ return {ledger,select,annual,parkCatalogue,parkCoverage,planningCoverage,parkReport,parkSpanIndex,pactuado,opportunities,pendingSpans,rangesAt,pruningPostId,pruningComparison,targets};
 })();
 if(typeof module!=='undefined')module.exports=CampoVeraProgress;

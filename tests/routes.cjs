@@ -22,6 +22,7 @@ const corridor=M.bufferRings(spans,30);
 assert.equal(corridor.length,5);
 assert(Math.abs(M.distance(spans[0].line[1],corridor[0][4])-30)<.001);
 assert(M.matchedRanges(spans,spans[0].line[0],spans[1].line[1]).some(x=>x.spanId==='vao0'));
+assert.deepEqual(M.matchedRanges(spans,spans[0].line[0],spans[2].line[1]).map(x=>x.spanId),['vao0','vao1','vao2']);
 assert.equal(M.matchedRanges(spans,[-67.8,-9.969],[-67.8,-9.971]).length,0);
 const at=M.spanAtPoint(spans,[-67.79985,-9.97],30);
 assert.equal(at.id,'vao0');
@@ -47,7 +48,8 @@ assert.equal(new URL(M.streetDirections(spans[4].line[1],spans[0].line[0],[spans
 
 (async()=>{
  const db=await new Promise(resolve=>{const q=indexedDB.open('route-test',1);q.onupgradeneeded=()=>q.result.createObjectStore('meta');q.onsuccess=()=>resolve(q.result);});
- const route={id:'test-route',name:'Piloto',assignee:'operator',feeder:'TAN-01I9',locality:'RIO BRANCO',zone:'URBANO',section:'1',spans};
+ const route={id:'test-route',name:'Piloto',assignee:'operator',feeder:'TAN-01I9',locality:'RIO BRANCO',zone:'URBANO',section:'1',
+  plan:{start:'2026-11-16',metresPerDay:1000},spans};
  const remote=new Map();let online=true,returned=false,returnBody=null;
  const req=(name,mode,get)=>new Promise((resolve,reject)=>{const txn=db.transaction(name,mode),q=get(txn.objectStore(name));txn.oncomplete=()=>resolve(q.result);txn.onabort=()=>reject(txn.error);});
  function open(){
@@ -89,7 +91,7 @@ assert.equal(new URL(M.streetDirections(spans[4].line[1],spans[0].line[0],[spans
  assert(app.options.some(o=>o.color===M.routeMapColors.marked));
  assert(!app.options.some(o=>o.color===M.confirmedColor));
  online=true;app.w.dispatchEvent(new app.w.Event('online'));await wait(async()=>(await read()).outbox.length===0);
- await wait(()=>app.options.some(o=>o.color===M.confirmedColor));
+ assert.equal(app.options.at(-1).color,M.pendingColor,'coverage already recorded does not close or color an open route');
  const saved=await read();assert.equal(remote.size,1);eq(M.coverage(spans,saved.visits).metres,51.95);
  assert.deepEqual(M.remaining(M.coverage(spans,saved.visits).bySpan.get('vao1')),[[5000,10000]]);
  assert.match(app.d.getElementById('fieldRouteStatus').textContent,/recebidas/);
@@ -114,6 +116,13 @@ assert.equal(new URL(M.streetDirections(spans[4].line[1],spans[0].line[0],[spans
  app.click('mapRouteFinish');await wait(async()=>(await read()).outbox.length===1);
  assert.deepEqual((await read()).outbox[0].ranges,[{spanId:'vao1',start:5000,end:10000}]);
  online=true;app.w.dispatchEvent(new app.w.Event('online'));await wait(async()=>(await read()).outbox.length===0);
+ route.coveredBefore=spans.map(span=>({spanId:span.id,start:0,end:9300}));
+ app.click('fieldRouteSync');await wait(()=>!app.d.getElementById('fieldRouteClose').hidden);
+ assert.equal(app.options.at(-1).color,M.pendingColor,'historical coverage leaves the route open until closure');
+ online=false;app.click('fieldRouteClose');await wait(async()=>(await read()).outbox.some(visit=>visit.closeRoute));
+ online=true;app.w.dispatchEvent(new app.w.Event('online'));await wait(async()=>(await read()).outbox.length===0);
+ await wait(()=>app.options.at(-1).color===M.routeMapColors.historical);
+ assert.match(app.d.getElementById('fieldRouteSummary').textContent,/encerrada fora do prazo/);
  app.click('fieldRouteReturn');app.d.getElementById('fieldRouteReturnReason').value='rede';app.d.getElementById('fieldRouteReturnNote').value='Geometria divergente';
  app.d.getElementById('fieldRouteReturnForm').dispatchEvent(new app.w.Event('submit',{bubbles:true,cancelable:true}));
  await wait(async()=>(await read()).routes.length===0);

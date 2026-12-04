@@ -49,6 +49,7 @@ const CampoRoutes=(()=>{
    locality:p.routelocality??p.localidade??p.cidade,block:p.routeblock??p.namebloco??p.bloco??p.chave,zone:['URBANO','RURAL'].includes(zone)?zone:'',section:sections([p.routesection??p.tipotrecho??p.trecho])[0]});
  }
  const metres=spans=>spans.reduce((sum,span)=>sum+span.metres,0);
+ const isInspectionComplete=(done,total)=>total>0&&done-total*.9>Math.max(1e-8,total*1e-12);
  const plannedRouteMetres=parts=>parts.reduce((sum,part)=>sum+(part.pendingAtDispatchMetres??metres(part.spans)),0);
  const pendingColor='#ee344a',confirmedColor='#168756',haloColor='#fff4f0';
  const routeMapColors={pending:pendingColor,confirmed:confirmedColor,historical:'#68788b',marked:'#397bdb'};
@@ -296,14 +297,21 @@ const CampoRoutes=(()=>{
    const valid=ranges.map(([a,b])=>[Math.round(FULL*a/offset),Math.round(FULL*b/offset)]).filter(([a,b])=>a<b);
    if(valid.length)results.push({spanId:span.id,ranges:merge(valid)});
   }
-  // GPS cannot reliably distinguish overlapping or parallel candidate spans.
-  const ids=new Map(spans.map(s=>[s.id,s]));
-  return results.filter((result,i)=>results.every((other,j)=>{
-   if(i===j)return true;
-   const a=ids.get(result.spanId),b=ids.get(other.spanId);
-   return [a.line[0],a.line.at(-1)].some(p=>[b.line[0],b.line.at(-1)].some(q=>distance(p,q)<3))&&
-    !(distance(a.line[0],b.line[0])<3&&distance(a.line.at(-1),b.line.at(-1))<3);
-  }));
+  if(results.length<2)return results;
+  // A GPS sample may cross several consecutive spans. Separate or overlapping paths remain ambiguous.
+  const byId=new Map(spans.map(span=>[span.id,span]));
+  const endpoints=results.map(({spanId})=>{const {line}=byId.get(spanId);return [line[0],line.at(-1)];});
+  const links=endpoints.map(()=>[]);
+  for(let i=0;i<endpoints.length;i++)for(let j=i+1;j<endpoints.length;j++){
+   const [a,b]=endpoints[i],[c,d]=endpoints[j];
+   const ac=distance(a,c)<3,ad=distance(a,d)<3,bc=distance(b,c)<3,bd=distance(b,d)<3;
+   if(ac&&bd||ad&&bc)return [];
+   if(ac||ad||bc||bd){links[i].push(j);links[j].push(i);}
+  }
+  if(links.some(neighbours=>neighbours.length>2))return [];
+  const reached=new Set([0]),queue=[0];
+  for(const i of queue)for(const j of links[i])if(!reached.has(j)){reached.add(j);queue.push(j);}
+  return reached.size===results.length?results:[];
  }
  function routeParts(spans){
   const parts=[];let part=[],bytes=0;
@@ -514,16 +522,25 @@ const CampoRoutes=(()=>{
  }
  function completion(spans,visits,daily){
   const explicit=explicitClosure(visits);
+  if(explicit)return explicit;
   const total=metres(spans);
   let covered=0;
   const full=total>0&&(daily||dailyCoverage(spans,visits)).find(entry=>{
    covered+=entry.metres;
    return covered>=total-Math.max(1e-9,total*1e-12);
   });
-  if(explicit&&(!full||explicit.day<=full.day))return explicit;
   if(!full)return null;
   const reason=visits.find(visit=>visit.day===full.day&&visit.ranges.length&&visit.reason)?.reason;
   return {day:full.day,reason};
+ }
+ function routeDeadline(parts){
+  return schedule(parts[0]?.plan,plannedRouteMetres(parts)).at(-1)?.day||'';
+ }
+ const finishedLate=(closure,deadline)=>Boolean(deadline&&closure?.day>deadline);
+ function routeStatusLines(spans,closure,deadline,staging){
+  if(!closure)return mapLines(spans,null,staging);
+  const covered=closedCoverage(spans);
+  return finishedLate(closure,deadline)?mapLines(spans,null,{historical:covered}):mapLines(spans,covered);
  }
  const closedCoverage=spans=>new Map(spans.map(span=>[span.id,[[0,FULL]]]));
  function routePlan(raw){
@@ -573,6 +590,6 @@ const CampoRoutes=(()=>{
   return ({'URBANO:1':1,'URBANO:2':1,'URBANO:3':2,'RURAL:1':3,'RURAL:2':3,'RURAL:3':4})[key(zone)+':'+key(section).replace(/^T/,'').trim()]||0;
  }
  const day=at=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(at));
- return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,routeTreeMatcher,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,plannedRouteMetres,mapLines,dailyCoverage,explicitClosure,completion,closedCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,routeMapColors,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
+ return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,routeTreeMatcher,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,isInspectionComplete,plannedRouteMetres,mapLines,routeStatusLines,dailyCoverage,explicitClosure,completion,routeDeadline,finishedLate,closedCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,routeMapColors,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
 })();
 if(typeof module!=='undefined')module.exports=CampoRoutes;

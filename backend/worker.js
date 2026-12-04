@@ -318,6 +318,7 @@ const CampoRoutes=(()=>{
    locality:p.routelocality??p.localidade??p.cidade,block:p.routeblock??p.namebloco??p.bloco??p.chave,zone:['URBANO','RURAL'].includes(zone)?zone:'',section:sections([p.routesection??p.tipotrecho??p.trecho])[0]});
  }
  const metres=spans=>spans.reduce((sum,span)=>sum+span.metres,0);
+ const isInspectionComplete=(done,total)=>total>0&&done-total*.9>Math.max(1e-8,total*1e-12);
  const plannedRouteMetres=parts=>parts.reduce((sum,part)=>sum+(part.pendingAtDispatchMetres??metres(part.spans)),0);
  const pendingColor='#ee344a',confirmedColor='#168756',haloColor='#fff4f0';
  const routeMapColors={pending:pendingColor,confirmed:confirmedColor,historical:'#68788b',marked:'#397bdb'};
@@ -565,14 +566,21 @@ const CampoRoutes=(()=>{
    const valid=ranges.map(([a,b])=>[Math.round(FULL*a/offset),Math.round(FULL*b/offset)]).filter(([a,b])=>a<b);
    if(valid.length)results.push({spanId:span.id,ranges:merge(valid)});
   }
-  // GPS cannot reliably distinguish overlapping or parallel candidate spans.
-  const ids=new Map(spans.map(s=>[s.id,s]));
-  return results.filter((result,i)=>results.every((other,j)=>{
-   if(i===j)return true;
-   const a=ids.get(result.spanId),b=ids.get(other.spanId);
-   return [a.line[0],a.line.at(-1)].some(p=>[b.line[0],b.line.at(-1)].some(q=>distance(p,q)<3))&&
-    !(distance(a.line[0],b.line[0])<3&&distance(a.line.at(-1),b.line.at(-1))<3);
-  }));
+  if(results.length<2)return results;
+  // A GPS sample may cross several consecutive spans. Separate or overlapping paths remain ambiguous.
+  const byId=new Map(spans.map(span=>[span.id,span]));
+  const endpoints=results.map(({spanId})=>{const {line}=byId.get(spanId);return [line[0],line.at(-1)];});
+  const links=endpoints.map(()=>[]);
+  for(let i=0;i<endpoints.length;i++)for(let j=i+1;j<endpoints.length;j++){
+   const [a,b]=endpoints[i],[c,d]=endpoints[j];
+   const ac=distance(a,c)<3,ad=distance(a,d)<3,bc=distance(b,c)<3,bd=distance(b,d)<3;
+   if(ac&&bd||ad&&bc)return [];
+   if(ac||ad||bc||bd){links[i].push(j);links[j].push(i);}
+  }
+  if(links.some(neighbours=>neighbours.length>2))return [];
+  const reached=new Set([0]),queue=[0];
+  for(const i of queue)for(const j of links[i])if(!reached.has(j)){reached.add(j);queue.push(j);}
+  return reached.size===results.length?results:[];
  }
  function routeParts(spans){
   const parts=[];let part=[],bytes=0;
@@ -783,16 +791,25 @@ const CampoRoutes=(()=>{
  }
  function completion(spans,visits,daily){
   const explicit=explicitClosure(visits);
+  if(explicit)return explicit;
   const total=metres(spans);
   let covered=0;
   const full=total>0&&(daily||dailyCoverage(spans,visits)).find(entry=>{
    covered+=entry.metres;
    return covered>=total-Math.max(1e-9,total*1e-12);
   });
-  if(explicit&&(!full||explicit.day<=full.day))return explicit;
   if(!full)return null;
   const reason=visits.find(visit=>visit.day===full.day&&visit.ranges.length&&visit.reason)?.reason;
   return {day:full.day,reason};
+ }
+ function routeDeadline(parts){
+  return schedule(parts[0]?.plan,plannedRouteMetres(parts)).at(-1)?.day||'';
+ }
+ const finishedLate=(closure,deadline)=>Boolean(deadline&&closure?.day>deadline);
+ function routeStatusLines(spans,closure,deadline,staging){
+  if(!closure)return mapLines(spans,null,staging);
+  const covered=closedCoverage(spans);
+  return finishedLate(closure,deadline)?mapLines(spans,null,{historical:covered}):mapLines(spans,covered);
  }
  const closedCoverage=spans=>new Map(spans.map(span=>[span.id,[[0,FULL]]]));
  function routePlan(raw){
@@ -842,7 +859,7 @@ const CampoRoutes=(()=>{
   return ({'URBANO:1':1,'URBANO:2':1,'URBANO:3':2,'RURAL:1':3,'RURAL:2':3,'RURAL:3':4})[key(zone)+':'+key(section).replace(/^T/,'').trim()]||0;
  }
  const day=at=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(at));
- return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,routeTreeMatcher,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,plannedRouteMetres,mapLines,dailyCoverage,explicitClosure,completion,closedCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,routeMapColors,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
+ return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,routeTreeMatcher,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,isInspectionComplete,plannedRouteMetres,mapLines,routeStatusLines,dailyCoverage,explicitClosure,completion,routeDeadline,finishedLate,closedCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,routeMapColors,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
 })();
 if(typeof module!=='undefined')module.exports=CampoRoutes;
 
@@ -898,7 +915,14 @@ const CampoVeraProgress=(()=>{
     events.push({day:record.day,id,start,end,source:'Confirmação manual',order:record.id});
    events.sort((a,b)=>a.day.localeCompare(b.day));
   }
-  return {credited,routesOnly:credit(routesOnly,meta),events,trees:history.trees||[],orders:combineOrders(history,sgm)};
+  const closures=new Map((snapshot.visits||[]).filter(visit=>visit.closeRoute&&dayPattern.test(visit.day))
+   .map(visit=>[visit.routeId,visit.day]));
+  const closed=[];
+  if(closures.size)for(const parts of CampoRoutes.campaignParts((snapshot.routes||[]).filter(route=>routes.has(route.id)))){
+   const day=closures.get(parts[0].id);
+   if(day)closed.push({day,ids:parts.flatMap(route=>route.spans.map(span=>span.id))});
+  }
+  return {credited,routesOnly:credit(routesOnly,meta),events,closed,trees:history.trees||[],orders:combineOrders(history,sgm)};
  }
  function credit(events,meta){
   const ranges=new Map(),credited=[];
@@ -1012,10 +1036,9 @@ const CampoVeraProgress=(()=>{
   }
   return ids[low]===id?low:-1;
  }
- function parkCoverage(data,catalogue,asOf,withSources=false){
+ function parkCoverage(data,catalogue,asOf,withSources=false,ranges=rangesAt(data.events,asOf)){
   const {ids,metres,groupIds,totals}=catalogue;
   const coverage=totals.map(group=>({...group,done:0,complete:0,partial:0}));
-  const ranges=rangesAt(data.events,asOf);
   for(const [id,visits] of ranges){
    const index=parkSpanIndex(ids,id);
    if(index===-1)continue;
@@ -1037,6 +1060,42 @@ const CampoVeraProgress=(()=>{
   return coverage;
  }
  const pactuado=group=>['1','2'].includes(group.section)||group.section==='3'&&group.zone==='URBANO';
+ function planningCoverage(data,catalogue,asOf,withSources=false){
+  const measured=rangesAt(data.events,asOf),ranges=new Map(measured),full=[[0,FULL]];
+  for(const {day,ids} of data.closed||[])if(day<=asOf)for(const id of ids)ranges.set(id,full);
+  if(!catalogue)return {ranges};
+  const coverage=parkCoverage(data,catalogue,asOf,withSources,measured);
+  const qualified=new Set();
+  for(const eligible of [()=>true,pactuado]){
+   const aggregates=new Map();
+   for(const [index,group] of coverage.entries()){
+    if(!group.feeder||!eligible(group))continue;
+    const keys=[JSON.stringify([group.feeder])];
+    if(group.block)keys.push(JSON.stringify([group.feeder,group.block]));
+    for(const key of keys){
+     if(!aggregates.has(key))aggregates.set(key,{done:0,total:0,groups:[]});
+     const row=aggregates.get(key);
+     row.done+=group.done;row.total+=group.total;row.groups.push(index);
+    }
+   }
+   for(const row of aggregates.values())if(CampoRoutes.isInspectionComplete(row.done,row.total))
+    for(const index of row.groups)qualified.add(index);
+  }
+  for(const [i,id] of catalogue.ids.entries())if(qualified.has(catalogue.groupIds[i]))ranges.set(id,full);
+  for(const row of coverage)row.measured=row.done;
+  for(const [id,range] of ranges){
+   if(range!==full)continue;
+   const i=parkSpanIndex(catalogue.ids,id);
+   if(i===-1)continue;
+   const actual=(measured.get(id)||[]).reduce((sum,[start,end])=>sum+end-start,0);
+   if(actual===FULL)continue;
+   const group=coverage[catalogue.groupIds[i]];
+   group.done+=catalogue.metres[i]*(FULL-actual)/FULL;
+   group.complete++;
+   if(actual)group.partial--;
+  }
+  return {coverage,ranges};
+ }
  const scopes={
   opportunity:pactuado,
   urban:group=>group.zone==='URBANO',
@@ -1044,14 +1103,20 @@ const CampoVeraProgress=(()=>{
   all:()=>true
  };
  function opportunities(coverage,{scope='opportunity',feeder='',municipality='',block='',section='',query=''}={}){
-  const total={total:0,done:0,spans:0,complete:0},keys=new Map(),cities=new Map(),sections=new Map();
+  const total={total:0,done:0,measured:0,spans:0,complete:0},keys=new Map(),cities=new Map(),sections=new Map();
   const groupIds=new Set(),eligible=scopes[scope]||scopes.opportunity,q=upper(query);
   const aggregate=(map,id,base,group)=>{
-   if(!map.has(id))map.set(id,{...base,total:0,done:0,spans:0,complete:0});
+   if(!map.has(id))map.set(id,{...base,total:0,done:0,measured:0,spans:0,complete:0});
    add(map.get(id),group);
   };
-  const add=(to,from)=>{for(const k of ['total','done','spans','complete'])to[k]+=from[k];};
-  const report=group=>({...group,pending:group.spans===group.complete?0:Math.max(0,group.total-group.done),progress:group.total?Math.min(1,group.done/group.total):null});
+  const add=(to,from)=>{
+   for(const k of ['total','done','spans','complete'])to[k]+=from[k];
+   to.measured+=from.measured??from.done;
+  };
+  const report=group=>{
+   const done=group.spans===group.complete?group.total:Math.min(group.done,group.total);
+   return {...group,done,pending:Math.max(0,group.total-done),progress:group.total?done/group.total:null};
+  };
   coverage.forEach((group,index)=>{
    const {feeder:f,municipality:m,block:b,section:s,zone:z}=group;
    if(!eligible(group)||feeder&&f!==feeder||municipality&&m!==municipality||block&&b!==block||
@@ -1060,7 +1125,7 @@ const CampoVeraProgress=(()=>{
    aggregate(sections,s==='3'?['3',z].join(' '):s,{section:s,zone:s==='3'?z:''},group);
    aggregate(cities,m,{municipality:m},group);
    const id=JSON.stringify([f,b]);
-   if(!keys.has(id))keys.set(id,{id,municipalities:new Set(),feeder:f,block:b,total:0,done:0,spans:0,complete:0,groups:new Set()});
+   if(!keys.has(id))keys.set(id,{id,municipalities:new Set(),feeder:f,block:b,total:0,done:0,measured:0,spans:0,complete:0,groups:new Set()});
    const item=keys.get(id);
    if(m)item.municipalities.add(m);
    add(item,group);item.groups.add(index);groupIds.add(index);
@@ -1091,7 +1156,7 @@ const CampoVeraProgress=(()=>{
  }
  function parkReport(coverage,feeder=''){
   const keys=['1','2','3',''];
-  const empty=section=>({section,total:0,done:0,spans:0,complete:0,partial:0});
+  const empty=section=>({section,total:0,done:0,measured:0,spans:0,complete:0,partial:0});
   const sections=new Map(keys.map(section=>[section,empty(section)])),total=empty('total');
   for(const group of coverage){
    if(feeder&&group.feeder!==feeder)continue;
@@ -1100,11 +1165,15 @@ const CampoVeraProgress=(()=>{
     section[metric]+=group[metric];
     total[metric]+=group[metric];
    }
+   section.measured+=group.measured??group.done;
+   total.measured+=group.measured??group.done;
   }
-  return [...sections.values(),total].map(group=>({...group,done:Math.min(group.done,group.total),
-   pending:Math.max(0,group.total-group.done),progress:group.total?Math.min(1,group.done/group.total):null}));
+  return [...sections.values(),total].map(group=>{
+   const done=group.complete===group.spans?group.total:Math.min(group.done,group.total);
+   return {...group,done,pending:Math.max(0,group.total-done),progress:group.total?done/group.total:null};
+  });
  }
- return {ledger,select,annual,parkCatalogue,parkCoverage,parkReport,parkSpanIndex,pactuado,opportunities,pendingSpans,rangesAt,pruningPostId,pruningComparison,targets};
+ return {ledger,select,annual,parkCatalogue,parkCoverage,planningCoverage,parkReport,parkSpanIndex,pactuado,opportunities,pendingSpans,rangesAt,pruningPostId,pruningComparison,targets};
 })();
 if(typeof module!=='undefined')module.exports=CampoVeraProgress;
 
@@ -1329,20 +1398,24 @@ async function routeKeyRanges(db,route,check){
  if(check.segments.some(id=>!byId.has(id)))throw sharedError('A chave ou derivação não pertence a esta rota.',409);
  return check.segments.flatMap(id=>byId.get(id).ids.map(spanId=>({spanId,start:0,end:CampoRoutes.FULL})));
 }
-async function inspectionCoverage(env,db,manualRecords){
- const [history,sgm,result,manual]=await Promise.all([
+async function inspectionCoverage(env,db,manualRecords,{planning=false}={}){
+ const [history,sgm,result,manual,park]=await Promise.all([
   env.LOGIN_GUARD?.get(VERA_PROGRESS_HISTORY,'json'),
   env.LOGIN_GUARD?.get(VERA_PROGRESS_SGM,'json'),
-  db.prepare("SELECT r.id,r.data route,v.data visit,t.data returned FROM campo_route_visits v JOIN campo_routes r ON r.id=v.route_id LEFT JOIN campo_route_returns t ON t.scope_id=COALESCE(json_extract(r.data,'$.campaign.id'),r.id)").all(),
-  manualRecords??veraManualRecords(db)
+  db.prepare("SELECT r.id,r.data route,v.data visit,t.data returned FROM campo_routes r "+
+   (planning?'LEFT JOIN':'JOIN')+" campo_route_visits v ON r.id=v.route_id LEFT JOIN campo_route_returns t ON t.scope_id=COALESCE(json_extract(r.data,'$.campaign.id'),r.id)").all(),
+  manualRecords??veraManualRecords(db),
+  planning?env.LOGIN_GUARD?.get(VERA_PROGRESS_PARK,'json'):null
  ]);
  const routes=new Map(),visits=[];
  for(const row of result.results){
   if(!routes.has(row.id))routes.set(row.id,{...JSON.parse(row.route),...(row.returned?{returned:JSON.parse(row.returned)}:{})});
-  visits.push(JSON.parse(row.visit));
+  if(row.visit)visits.push(JSON.parse(row.visit));
  }
  const source=CampoVeraProgress.ledger(history||{},sgm||{},{routes:[...routes.values()],visits},manual);
- return CampoVeraProgress.rangesAt(source.events,CampoRoutes.day(Date.now()));
+ const today=CampoRoutes.day(Date.now());
+ return planning?CampoVeraProgress.planningCoverage(source,park?.ids&&park?.groups?CampoVeraProgress.parkCatalogue(park):null,today).ranges:
+  CampoVeraProgress.rangesAt(source.events,today);
 }
 function inspectionRemainder(ranges,coverage){
  const grouped=new Map();
@@ -1376,8 +1449,13 @@ async function routeAPI(request,env){
      else if(!includeArchived)routes=routes.filter(route=>!route.returned?.historyArchivedAt);
      if((!all||url.searchParams.get('coverage')==='1')&&routes.some(route=>!route.reinspection&&!routeIsTest(route))){
       const covered=await inspectionCoverage(env,db);
-      routes=routes.map(route=>route.reinspection||routeIsTest(route)?route:{...route,coveredBefore:
-       route.spans.flatMap(span=>(covered.get(span.id)||[]).map(([start,end])=>({spanId:span.id,start,end})))
+      routes=routes.map(route=>{
+       if(route.reinspection||routeIsTest(route))return route;
+       const baseline=CampoRoutes.coverage(route.spans,[],undefined,route.coveredBefore||[]).bySpan;
+       const coveredBefore=route.spans.flatMap(span=>CampoRoutes.merge([
+        ...(baseline.get(span.id)||[]),...(covered.get(span.id)||[])
+       ]).map(([start,end])=>({spanId:span.id,start,end})));
+       return {...route,coveredBefore};
       });
      }
      const ids=new Set(routes.map(route=>route.id));
@@ -1401,7 +1479,7 @@ async function routeAPI(request,env){
   if(path==='/api/routes/inspection-check'&&admin){
    const ids=input?.ids;
    if(!Array.isArray(ids)||!ids.length||ids.length>20000||!ids.every(CampoRoutes.identifier))throw sharedError('Selecione vãos válidos.');
-   const coverage=await inspectionCoverage(env,db);
+   const coverage=await inspectionCoverage(env,db,undefined,{planning:true});
    return json({completed:[...new Set(ids)].filter(id=>!CampoRoutes.remaining(coverage.get(id)).length)});
   }
   if(path==='/api/routes/saida'&&admin){
@@ -1447,7 +1525,7 @@ async function routeAPI(request,env){
    const known=await db.prepare('SELECT data FROM campo_routes WHERE id=?').bind(id).first();
    if(known)return existingRoute(known,route);
    if(!reinspection&&!route.homologation){
-    const coverage=await inspectionCoverage(env,db);
+    const coverage=await inspectionCoverage(env,db,undefined,{planning:true});
     const complete=spans.filter(span=>!CampoRoutes.remaining(coverage.get(span.id)).length);
     const keepCovered=input.keepCovered===true;
     if(complete.length&&(!keepCovered||complete.length===spans.length&&!campaign))
@@ -1552,7 +1630,11 @@ async function closeCoveredRoute(env,db,route,input,now){
  const alreadyCovered=route.reinspection||routeIsTest(route)?new Map():await inspectionCoverage(env,db);
  const visits=(await db.prepare('SELECT data FROM campo_route_visits WHERE route_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(parts.map(part=>part.id))).all()).results.map(row=>JSON.parse(row.data));
  const own=CampoRoutes.coverage(spans,visits,undefined,parts.flatMap(part=>part.coveredBefore||[]));
- if(spans.some(span=>CampoRoutes.remaining([...(own.bySpan.get(span.id)||[]),...(alreadyCovered.get(span.id)||[])]).length))throw sharedError('Ainda há vãos a confirmar para encerrar a rota.',409);
+ const confirmedMetres=spans.reduce((sum,span)=>sum+span.metres*CampoRoutes.merge([
+  ...(own.bySpan.get(span.id)||[]),...(alreadyCovered.get(span.id)||[])
+ ]).reduce((units,[start,end])=>units+end-start,0)/CampoRoutes.FULL,0);
+ if(!CampoRoutes.isInspectionComplete(confirmedMetres,CampoRoutes.metres(spans)))
+  return json({error:'Para encerrar a rota, confirme mais de 90% da extensão. A vistoria registrada foi preservada.',code:'route_coverage_below_minimum'},409);
  const closedAt=new Date(endedAt).toISOString();
  const visit={id,routeId:route.id,actor:route.assignee,startedAt:closedAt,endedAt:closedAt,day:CampoRoutes.day(closedAt),trackMetres:0,ranges:[],reason:CampoRoutes.text(input.reason,480),closeRoute:true};
  const result=await db.prepare(`INSERT OR IGNORE INTO campo_route_visits(id,route_id,actor,data,received_at)

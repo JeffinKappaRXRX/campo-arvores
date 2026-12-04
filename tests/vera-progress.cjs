@@ -123,11 +123,20 @@ assert.deepEqual(earlyReport.feeders[0].sources,['VERA 2025']);
 assert.deepEqual(feederReport(allYears,{eligible:opportunity.pactuado,status:'uninspected'}).feeders.map(row=>row.feeder),['TAN-01C5']);
 assert.equal(feederReport(allYears,{eligible:opportunity.pactuado,section:'3',perimeter:'RURAL'}).feeders.length,0);
 const almost=feederReport([
- {feeder:'A',block:'ONE',zone:'URBANO',section:'1',total:1000,done:999,spans:1000,complete:999},
- {feeder:'B',block:'TWO',zone:'URBANO',section:'1',total:1000,done:998.999,spans:1000,complete:999}
+ {feeder:'A',block:'ONE',zone:'URBANO',section:'1',total:1000,done:937,spans:1000,complete:937},
+ {feeder:'B',block:'TWO',zone:'URBANO',section:'1',total:1000,done:900,spans:1000,complete:900}
 ],{status:'complete'});
-assert.deepEqual(almost.feeders.map(row=>[row.feeder,row.pending]),[['A',1]]);
+assert.deepEqual(almost.feeders.map(row=>[row.feeder,row.pending,row.done,row.measured]),[['A',0,1000,937]]);
 assert.deepEqual([almost.complete,almost.pending,almost.completeKeys],[1,1,1]);
+const previousCoverage=ledger({coverage:[span('2025-10-18','1',937)]});
+const tolerancePark=parkCatalogue({version:2,ids:['1','2'],metres:[937,63],groupIds:[0,0],
+ groups:[['AAL-01C9','1','RBR111','URBANO','RIO BRANCO']]});
+const planned2025=opportunity.planningCoverage(previousCoverage,tolerancePark,'2025-12-31');
+assert.equal(planned2025.coverage[0].done,1000);
+assert.equal(planned2025.coverage[0].measured,937);
+assert.deepEqual(planned2025.ranges.get('2'),[[0,10000]]);
+assert.equal(opportunity.opportunities(planned2025.coverage).keys[0].pending,0);
+assert.equal(parkCoverage(previousCoverage,tolerancePark,'2025-12-31')[0].done,937);
 const ambiguous=electricalSetReference([
  {alim:'AAL-01C9',chave:'RBR111',conj:'Primeiro'},
  {alim:'AAL-01C9',chave:'RBR111',conj:'Segundo'},

@@ -1,18 +1,20 @@
 'use strict';
 const CampoVeraFeederCoverage=(()=>{
  const upper=value=>String(value||'').trim().toUpperCase();
- const completeForPlanning=row=>row.total>0&&row.done>=row.total*.999;
+ const completeForPlanning=row=>row.total>0&&(row.complete===row.spans||CampoRoutes.isInspectionComplete(row.measured??row.done,row.total));
  function feederReport(coverage,{feeder='',section='',perimeter='',block='',conjunto='',status='',reference=null,eligible=()=>true}={}){
   const groups=new Map(),availableKeys=new Set(),availableSets=new Set();
-  const metrics=()=>({total:0,done:0,spans:0,complete:0,sources:new Set(),lastInspection:''});
+  const metrics=()=>({total:0,done:0,measured:0,spans:0,complete:0,sources:new Set(),lastInspection:''});
   const add=(target,row)=>{
    for(const field of ['total','done','spans','complete'])target[field]+=row[field];
+   target.measured+=row.measured??row.done;
    for(const source of row.sources||[])target.sources.add(source);
    if(row.lastInspection>target.lastInspection)target.lastInspection=row.lastInspection;
   };
-  const format=row=>{
-   const done=row.spans===row.complete?row.total:Math.min(row.done,row.total);
-   return {...row,done,pending:Math.max(0,row.total-done),progress:row.total?done/row.total:null,sources:[...row.sources].sort()};
+  const format=(row,complete=false)=>{
+   const done=complete||row.spans===row.complete?row.total:Math.min(row.done,row.total);
+   return {...row,done,complete:complete?row.spans:row.complete,pending:Math.max(0,row.total-done),
+    progress:row.total?done/row.total:null,sources:[...row.sources].sort()};
   };
   const requiredKey=upper(block);
   for(const [index,row] of coverage.entries()){
@@ -37,17 +39,20 @@ const CampoVeraFeederCoverage=(()=>{
   const total=metrics(),feeders=[];
   let complete=0,pending=0,completeKeys=0,pendingKeys=0;
   for(const name of ordered(groups.keys())){
-   const item=format(groups.get(name)),isComplete=completeForPlanning(item);
+   const group=groups.get(name),isComplete=completeForPlanning(group),item=format(group,isComplete);
    if(isComplete)complete++;else pending++;
    if(status==='complete'&&!isComplete||status==='pending'&&isComplete||
     status==='partial'&&(isComplete||item.done===0)||status==='uninspected'&&item.done>0)continue;
    add(total,item);
-   const keys=ordered(item.keys.keys()).map(block=>format(item.keys.get(block)));
+   const keys=ordered(item.keys.keys()).map(block=>{
+    const row=item.keys.get(block);
+    return format(row,isComplete||completeForPlanning(row));
+   });
    for(const key of keys){
     if(!key.block)continue;
-    if(completeForPlanning(key))completeKeys++;else pendingKeys++;
+    if(key.pending===0)completeKeys++;else pendingKeys++;
    }
-   feeders.push({...item,keys});
+   feeders.push({...item,keys,groups:new Set(keys.flatMap(key=>key.groups))});
   }
   return {feeders,total:format(total),complete,pending,completeKeys,pendingKeys,keys:ordered(availableKeys),conjuntos:ordered(availableSets)};
  }

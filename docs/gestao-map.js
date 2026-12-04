@@ -189,15 +189,17 @@
   auditLocation?.remove();
   auditLocation=null;
  }
- function inspectionPendencies(lines,points){
+ function inspectionPendencies(lines,points,completed=[]){
   pendingLayer?.remove();pendingLayer=null;
-  if(!map||!allowed()||(!lines.length&&!points.length))return;
+  if(!map||!allowed()||(!lines.length&&!points.length&&!completed.length))return;
   location.hash='mapa';fitted=true;
   pendingLayer=L.featureGroup().addTo(map);
   const layer=pendingLayer;
-  if(lines.length)L.polyline(lines.map(line=>line.map(([lon,lat])=>[lat,lon])),{
-   pane:'controlRoute',color:'#e33a4f',weight:5,opacity:.95
-  }).addTo(layer);
+  for(const [paths,color] of [[completed,CampoRoutes.confirmedColor],[lines,CampoRoutes.pendingColor]]){
+   if(paths.length)L.polyline(paths.map(line=>line.map(([lon,lat])=>[lat,lon])),{
+    pane:'controlRoute',color,weight:5,opacity:.95
+   }).addTo(layer);
+  }
   const locations=new Map();
   const colors=['#8a909a','#16864f','#cc3c53','#ffb848'];
   for(const {lat,lon,label,pointMapped,difference} of points){
@@ -549,13 +551,13 @@
   routeLayer=L.featureGroup().addTo(map);
   const M=CampoRoutes,style={pane:'controlRoute',interactive:false,bubblingMouseEvents:false};
   for(const group of groups){
-   const {spans,covered,historical,buffer,label,accent}=group,lines=M.mapLines(spans,covered,{historical});
+   const {spans,covered,historical,buffer,label,accent}=group,lines=group.lines||M.mapLines(spans,covered,{historical});
    if(buffer&&spans.length)L.polygon(M.bufferRings(spans,buffer).map(ring=>[ring.map(([lon,lat])=>[lat,lon])]),{...style,stroke:false,fillColor:accent||'#167da3',fillOpacity:.18,fillRule:'nonzero'}).addTo(routeLayer);
    if(spans.length)L.polyline(spans.map(span=>span.line.map(([x,y])=>[y,x])),{...style,color:accent||M.haloColor,weight:15,opacity:.8}).addTo(routeLayer);
    for(const [kind,color] of Object.entries(M.routeMapColors)){
     const paths=lines[kind].map(line=>line.map(([x,y])=>[y,x]));
     if(!paths.length)continue;
-    const line=L.polyline(paths,{...style,color:kind==='pending'&&!covered?'#7150cf':color,weight:7,interactive:Boolean(label)}).addTo(routeLayer);
+    const line=L.polyline(paths,{...style,color,weight:7,interactive:Boolean(label)}).addTo(routeLayer);
     if(label)line.bindTooltip(escape(label));
     line.on('click',handleNetworkClick);
    }

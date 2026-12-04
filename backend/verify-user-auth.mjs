@@ -35,15 +35,18 @@ assert.equal((await call('/api/routes',undefined,root)).data.visits.length,1);
 const close={...visit,id:'late-closure',startedAt:'2026-11-25T15:00:00Z',endedAt:'2026-11-25T15:00:00Z',ranges:[],closeRoute:true,reason:'Sem conexão'};
 assert.equal((await call('/api/routes/visit',close,other)).status,404);
 assert.equal((await call('/api/routes/visit',close,inspector)).status,409,'cannot close with outstanding coverage');
-const lateVisit={...visit,id:'late-visit',endedAt:close.endedAt,ranges:[{spanId:'2580',start:5000,end:10000}]};
+const lateVisit={...visit,id:'late-visit',endedAt:close.endedAt,ranges:[{spanId:'2580',start:5000,end:9000}]};
 assert.equal((await call('/api/routes/visit',lateVisit,inspector)).status,200,'a session older than seven days can finish');
 assert.equal((await call('/api/routes/visit',lateVisit,inspector)).status,200,'a queued old session can be retried');
+assert.equal((await call('/api/routes/visit',close,inspector)).data.code,'route_coverage_below_minimum','90% is not over 90%');
+assert.equal((await call('/api/routes/visit',{...lateVisit,id:'over-minimum',ranges:[{spanId:'2580',start:9000,end:9370}]},inspector)).status,200);
 const closed=(await call('/api/routes/visit',close,inspector)).data.visit;
 assert.equal(closed.closeRoute,true);
 assert.equal(closed.day,'2026-11-25');
 assert.equal(closed.reason,'Sem conexão');
 assert.deepEqual(closed.ranges,[],'acknowledgement does not credit duplicate kilometres');
 assert.deepEqual((await call('/api/routes/visit',{...close,id:'other-closure'},inspector)).data.visit,closed);
+assert.deepEqual((await call('/api/routes/inspection-check',{ids:['2580']},root)).data.completed,['2580']);
 const mixed={id:'mixed-route',name:'T1 e T2',assignee:alice.id,fromNetwork:true,locality:'Rio Branco',zone:'URBANO',spans:[
  {...route.spans[0],id:'2582',locality:'',feeder:'TAN-01I9',section:'1',block:'RBR554'},
  {...route.spans[0],id:'2581',section:'2',feeder:'FLO-01C3',block:'RBR444'}
