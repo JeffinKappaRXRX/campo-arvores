@@ -123,10 +123,21 @@ assert.equal(new URL(M.streetDirections(spans[4].line[1],spans[0].line[0],[spans
  route.coveredBefore=spans.map(span=>({spanId:span.id,start:0,end:9300}));
  app.click('fieldRouteSync');await wait(()=>!app.d.getElementById('fieldRouteClose').hidden);
  assert.equal(app.options.at(-1).color,M.pendingColor,'historical coverage leaves the route open until closure');
- online=false;app.click('fieldRouteClose');await wait(async()=>(await read()).outbox.some(visit=>visit.closeRoute));
+ online=false;
+ app.w.confirm=()=>false;
+ app.click('fieldRouteClose');
+ assert.match(app.d.getElementById('fieldRouteCloseLabel').textContent,/Motivo do atraso \(opcional\)/);
+ app.click('fieldRouteCloseCancel');
+ assert.equal((await read()).outbox.length,0);
+ app.click('fieldRouteClose');
+ app.d.getElementById('fieldRouteCloseNote').value='Sem acesso à internet no encerramento';
+ app.click('fieldRouteCloseConfirm');
+ await wait(async()=>(await read()).outbox.some(visit=>visit.closeRoute));
+ app.w.confirm=()=>true;
  online=true;app.w.dispatchEvent(new app.w.Event('online'));await wait(async()=>(await read()).outbox.length===0);
  await wait(()=>app.options.at(-1).color===M.routeMapColors.historical);
  assert.match(app.d.getElementById('fieldRouteSummary').textContent,/encerrada fora do prazo/);
+ assert.equal([...remote.values()].find(visit=>visit.closeRoute).reason,'Sem acesso à internet no encerramento');
  app.click('fieldRouteReturn');app.d.getElementById('fieldRouteReturnReason').value='rede';app.d.getElementById('fieldRouteReturnNote').value='Geometria divergente';
  app.d.getElementById('fieldRouteReturnForm').dispatchEvent(new app.w.Event('submit',{bubbles:true,cancelable:true}));
  await wait(async()=>(await read()).routes.length===0);
@@ -226,6 +237,25 @@ assert.equal(new URL(M.streetDirections(spans[4].line[1],spans[0].line[0],[spans
   assert.equal((await request('/api/routes/visit',{...visit,id:'after-return'})).status,409);
   assert.equal((await (await request('/api/routes/inspection-check',{ids:['vao3']},true)).json()).completed[0],'vao3');
   assert.equal((await (await request(archive,selection,true)).json()).archived,0);
+ const oldCampaign={id:'legacy-coverage',total:2,name:'Rota antiga em duas partes'};
+ for(const i of [1,2]){
+  const legacy={...part(i),id:oldCampaign.id+'-'+i,campaign:{...oldCampaign,index:i}};
+  sql.prepare('INSERT INTO campo_routes VALUES(?,?,?,?)').run(legacy.id,legacy.assignee,JSON.stringify({
+   ...legacy,coveredBefore:legacy.spans.map(span=>({spanId:span.id,start:0,end:10000}))
+  }),plan.start);
+ }
+ const lateDate='2026-12-04T20:00:00Z';
+ const closure={id:'late-confirmation',routeId:oldCampaign.id+'-1',startedAt:lateDate,endedAt:lateDate,ranges:[],closeRoute:true,reason:'Fechamento após recuperar a conexão'};
+ const ledgerOffline={...env,LOGIN_GUARD:{get:async()=>{throw Error('Referência externa indisponível');}}};
+ const rejected=await request('/api/routes/visit',{...closure,id:'no-coverage',routeId:'still-active'});
+ assert.equal(rejected.status,409);assert.equal((await rejected.json()).code,'route_coverage_below_minimum');
+ const close=await request('/api/routes/visit',closure,false,ledgerOffline);
+ assert.equal(close.status,200);
+ const savedClosure=(await close.json()).visit;
+ assert.equal(savedClosure.closeRoute,true);assert.equal(savedClosure.reason,closure.reason);assert.deepEqual(savedClosure.ranges,[]);
+ assert(M.finishedLate(savedClosure,M.routeDeadline([{...part(1)}])));
+ const retry=(await (await request('/api/routes/visit',{...closure,id:'repeated-close'},false,ledgerOffline)).json()).visit;
+ assert.equal(retry.id,closure.id);
  assert.equal((await request('/api/routes/reference')).status,403);
  assert.deepEqual([...new Uint8Array(await (await request('/api/routes/reference',null,true)).arrayBuffer())],[31,31]);
  sql.close();console.log('PASS: publicação, devolução integral, retirada pela gestão e homologação protegida.');

@@ -315,17 +315,25 @@ async function closeCoveredRoute(env,db,route,input,now){
  const existing=db.prepare("SELECT data,received_at FROM campo_route_visits WHERE route_id=? AND json_extract(data,'$.closeRoute')=1 ORDER BY received_at,id LIMIT 1").bind(route.id);
  const stored=await existing.first();
  if(stored)return json({visit:{...JSON.parse(stored.data),receivedAt:stored.received_at}});
+ if(await db.prepare('SELECT id FROM campo_route_returns WHERE scope_id=?').bind(scope).first())
+  throw sharedError('A rota já foi devolvida e não pode ser encerrada.',409);
  const rows=route.campaign?await db.prepare("SELECT data FROM campo_routes WHERE assignee=? AND json_extract(data,'$.campaign.id')=?").bind(route.assignee,scope).all():{results:[{data:JSON.stringify(route)}]};
  const parts=visibleRoutes(rows.results.map(row=>JSON.parse(row.data)).filter(part=>!part.deletedAt));
  if(!parts.length)throw sharedError('Rota indisponível para encerramento.',409);
- const spans=parts.flatMap(part=>part.spans);
- const alreadyCovered=route.reinspection||routeIsTest(route)?new Map():await inspectionCoverage(env,db);
+ const byId=new Map();
+ for(const part of parts)for(const span of part.spans)if(!byId.has(span.id))byId.set(span.id,span);
+ const spans=[...byId.values()],total=CampoRoutes.metres(spans);
  const visits=(await db.prepare('SELECT data FROM campo_route_visits WHERE route_id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(parts.map(part=>part.id))).all()).results.map(row=>JSON.parse(row.data));
  const own=CampoRoutes.coverage(spans,visits,undefined,parts.flatMap(part=>part.coveredBefore||[]));
- const confirmedMetres=spans.reduce((sum,span)=>sum+span.metres*CampoRoutes.merge([
-  ...(own.bySpan.get(span.id)||[]),...(alreadyCovered.get(span.id)||[])
- ]).reduce((units,[start,end])=>units+end-start,0)/CampoRoutes.FULL,0);
- if(!CampoRoutes.isInspectionComplete(confirmedMetres,CampoRoutes.metres(spans)))
+ let complete=CampoRoutes.isInspectionComplete(own.metres,total);
+ if(!complete&&!route.reinspection&&!routeIsTest(route)){
+  const alreadyCovered=await inspectionCoverage(env,db);
+  const confirmedMetres=spans.reduce((sum,span)=>sum+span.metres*CampoRoutes.merge([
+   ...(own.bySpan.get(span.id)||[]),...(alreadyCovered.get(span.id)||[])
+  ]).reduce((units,[start,end])=>units+end-start,0)/CampoRoutes.FULL,0);
+  complete=CampoRoutes.isInspectionComplete(confirmedMetres,total);
+ }
+ if(!complete)
   return json({error:'Para encerrar a rota, confirme mais de 90% da extensão. A vistoria registrada foi preservada.',code:'route_coverage_below_minimum'},409);
  const closedAt=new Date(endedAt).toISOString();
  const visit={id,routeId:route.id,actor:route.assignee,startedAt:closedAt,endedAt:closedAt,day:CampoRoutes.day(closedAt),trackMetres:0,ranges:[],reason:CampoRoutes.text(input.reason,480),closeRoute:true};
