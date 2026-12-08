@@ -2324,13 +2324,20 @@ async function controlParkExportRows(env,data,params,manifest){
   const original=tree.raw&&!tree.campoId?null:byId.get(tree.id);
   if(!original)return {...field,lat:tree.lat,lon:tree.lon};
   const id=field?.id||'vera-'+original.id;
-  const baseline=historyBaseData(original,id);
+  const {mt,bt,at,...baseline}=historyBaseData(original,id);
+  const inspection=field?.veraPositionOnly?null:field;
   const historicalPhoto={name:'Foto histórica VERA (miniatura)',originalUrl:original.urlFoto,veraId:thumbIds.has(veraPhotoId(original.id))?original.id:null};
   const photos=controlPhotos(field||{});
   return {...baseline,...field,id,
    externalId:original.id,treeId:original.id,species:tree.especies,lat:tree.lat,lon:tree.lon,pole:tree.poste,span:tree.vao,feeder:tree.alimentador,
    createdAt:original.data||field?.createdAt,folderUrl:field?.folderUrl||archived.get(id)?.folderUrl||original.urlPasta,photoReference:field?.photoReference||original.urlFoto,
    key:field?.key||original.chave,municipality:field?.municipality||original.municipio,street:field?.street||original.logradouro,
+   inspector:inspection?.inspector||original.inspetor,
+   collectionInspector:inspection?.collectionInspector,
+   grouped:inspection?.grouped??original.grouped??(Number(original.nArvores)>1?'sim':''),
+   mt:inspection?.mt??original.mt??(mt||undefined),
+   bt:inspection?.bt??original.bt??(bt||undefined),
+   at:inspection?.at??original.at??(at||undefined),
    photos:historicalPhoto.veraId||historicalPhoto.originalUrl?[...photos,historicalPhoto]:photos
   };
  });
@@ -2343,9 +2350,35 @@ const CONTROL_EXPORT_EXTRAS=[
  ['perimeter','PERIMETRO',r=>controlCsvNumber(r.perimeter||r.perimetro||r.circ)],
  ['photoLink','LINK DA FOTO',(_r,link)=>link]
 ];
+const CONTROL_EXPORT_ANSWERS=new Map([
+ ['sim','Sim'],['s','Sim'],['true','Sim'],
+ ['não','Não'],['nao','Não'],['n','Não'],['false','Não']
+]);
+function controlExportAnswer(value){
+ return CONTROL_EXPORT_ANSWERS.get(String(value??'').trim().toLowerCase())||'';
+}
+function controlExportPoleAbsence(record,network){
+ const audit=CampoInspectionRules.poleAudit(record);
+ return audit?.expected.includes(network)?controlExportAnswer(audit.absent.includes(network)):'';
+}
 const CONTROL_EXPORT_COLUMNS=[
  ...CONTROL_EXPORT_EXTRAS,
- ['treeId','ID DA ARVORE',r=>String(r.treeId??r.id)]
+ ['treeId','ID DA ARVORE',r=>String(r.treeId??r.id)],
+ ['inspector','INSPETOR',controlInspector],
+ ['poda','NECESSITA DE PODA?',r=>controlExportAnswer(r.poda)],
+ ['position','POSICAO EM RELACAO A REDE',r=>r.position],
+ ['projection','ARVORE EM PROJECAO?',r=>controlExportAnswer(r.projection)],
+ ['grouped','PODA AGRUPADA?',r=>controlExportAnswer(r.grouped)],
+ ['treeSite','LOCAL DA ARVORE',r=>({publico:'Público',privado:'Privado'})[r.treeSite]||''],
+ ['spanNetwork','REDE DO VAO',r=>String(r.spanNetwork??'').toUpperCase()],
+ ['os','OS SGM',r=>r.os],
+ ['mt','REDE MT PRESENTE',r=>controlExportAnswer(r.mt)],
+ ['bt','REDE BT PRESENTE',r=>controlExportAnswer(r.bt)],
+ ['at','REDE AT PRESENTE',r=>controlExportAnswer(r.at)],
+ ['noNetwork','SEM REDE PROXIMA',r=>controlExportAnswer(r.noNetwork)],
+ ['mtAbsent','MT CONSTA NO POSTE E NAO EXISTE NO CAMPO',r=>controlExportPoleAbsence(r,'mt')],
+ ['btAbsent','BT CONSTA NO POSTE E NAO EXISTE NO CAMPO',r=>controlExportPoleAbsence(r,'bt')],
+ ['atAbsent','AT CONSTA NO POSTE E NAO EXISTE NO CAMPO',r=>controlExportPoleAbsence(r,'at')]
 ];
 function controlExportTable(rows,{columns,idMode,unit,archive,manifest}){
  const headers=['ID','ESPECIE','LONGITUDE','LATITUDE','ALTURA','DATA','POSTE','DT BT','DT MT','DT AT','FOTO','AREA','DAP','ACESSO','EQUIPE','OBSERVACAO','ALIMENTADOR'];

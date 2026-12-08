@@ -72,6 +72,21 @@ assert.equal(extraHeaders,extras.headers.join(';'));
 assert(extraRows.some(row=>row.endsWith(';campo-agora')));
 assert.deepEqual(extraRows.find(row=>row.endsWith(';1')).split(';').slice(2,4),['-67.8123456','-9.9123456'],
  'plain CSV uses the same pair as the ZIP');
+const saved=JSON.parse(sql.prepare("SELECT data FROM shared_trees WHERE id='campo-agora'").get().data);
+sql.prepare("UPDATE shared_trees SET data=? WHERE id='campo-agora'").run(JSON.stringify({
+ ...saved,position:'Abaixo da rede',poda:'sim',projection:'nao',grouped:'',treeSite:'privado',spanNetwork:'mt',os:'00001234',circ:'35',
+ pole:'P1',mt:true,bt:false,at:false,noNetwork:false,poleAudit:{pole:'P1',expected:['mt','bt'],absent:['bt']}
+}));
+const formColumns=['inspector','poda','position','projection','grouped','treeSite','spanNetwork','os','mt','bt','at','noNetwork','mtAbsent','btAbsent','atAbsent'].map(column=>'&column='+column).join('');
+const formPackage=(await park(formColumns)).data;
+const formValues=formPackage.rows.find(row=>row.id==='campo-agora').values.slice(17);
+assert.deepEqual(formValues,['Alice','Sim','Abaixo da rede','Não','','Privado','MT','00001234','Sim','Não','Não','Não','Não','Sim','']);
+assert.equal(formPackage.rows.find(row=>row.id==='vera-1').values[formPackage.headers.indexOf('NECESSITA DE PODA?')],'');
+assert.equal(formPackage.rows.find(row=>row.id==='vera-1').values[formPackage.headers.indexOf('REDE AT PRESENTE')],'');
+const formCsv=await app.fetch(new Request('https://api.test/api/control/export?scope=park'+formColumns,{headers:{Origin:env.APP_ORIGIN,Cookie:auth.cookie}}),env);
+const formLines=(await formCsv.text()).trimEnd().split('\r\n');
+assert.equal(formLines[0],formPackage.headers.join(';'));
+assert(formLines.some(line=>line.endsWith(';'+formValues.join(';'))));
 const fieldOnly=JSON.parse(sql.prepare("SELECT data FROM shared_trees WHERE id='campo-agora'").get().data);
 sql.prepare("UPDATE shared_trees SET data=? WHERE id='campo-agora'").run(JSON.stringify({...fieldOnly,lon:''}));
 assert.deepEqual((await park()).data.rows.find(row=>row.id==='campo-agora').values.slice(2,4),['',''],
