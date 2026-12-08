@@ -3,6 +3,8 @@
  const M=CampoRoutes,dbKey='campo-route-state-v1',$=id=>document.getElementById(id);
  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const km=m=>(m/1000).toLocaleString('pt-BR',{minimumFractionDigits:3,maximumFractionDigits:3})+' km';
+ const lateGreen='#65a30d';
+ const lineColor=(geometry,key)=>key==='confirmed'?geometry.confirmedColor:M.routeMapColors[key];
  const panel=$('fieldRoutes'),status=$('fieldRouteStatus');
  let owner=null,state=null,selected=null,busy=false,refreshing=false,map=null,layer=null,currentGPS=null,sampleWrite=false,loadEpoch=0,routeGeometry=null,coverageInput={},fieldOverlay=null,googleOverlay=null,roadLeg=0,lastRoadSignature="",scopeTiles=null,mapScope=null;
  const feederLabel=document.createElement('label'),feederFilter=document.createElement('select');
@@ -465,9 +467,9 @@
   $('fieldRouteSpanPage').textContent=(spanPage+1)+' / '+pages;
   spanList.innerHTML=items.slice(spanPage*spanPageSize,(spanPage+1)*spanPageSize).map(({span:s,index:i})=>{
    const picked=active?.ranges[s.id]||[],missing=pendingSpan(prior,active,s.id);
-   const confirmed=!M.remaining(prior.confirmed.bySpan.get(s.id)).length;
+   const confirmed=!M.remaining(prior.mapConfirmed.get(s.id)).length;
    const label=missing.length?(active?.gpsMatches?.[s.id]?.length?'GPS sugeriu cobertura':'A vistoriar'):
-    confirmed?'Confirmado nesta rota':picked.length?'Marcado nesta saída':
+    confirmed?(prior.closed?'Confirmado no encerramento':'Confirmado nesta rota'):picked.length?'Marcado nesta saída':
      prior.awaiting?.has(s.id)?'Aguardando sincronização':'Já coberto em vistoria anterior';
    const dir=(a,b)=>s.reverse?[M.FULL-b,M.FULL-a]:[a,b];
    return `<li><b>${esc(s.id)}</b> · ${s.metres.toLocaleString('pt-BR')} m · ${label}
@@ -515,6 +517,8 @@
   $('fieldRouteFinal').textContent=canClose?'Encerrar rota':'Salvar saída e sincronizar';
   $('fieldRouteQueue').textContent=(state?.outbox.length||0)+' conclusão(ões) pendente(s) de envio';
   const group=groupOf(r);
+  const deadline=M.routeDeadline(group),closedLate=M.finishedLate(prior?.closed,deadline);
+  const closureColor=closedLate?lateGreen:M.confirmedColor;
   const keys=new Set(group.map(part=>part.id));
   const closurePending=r&&state.outbox.some(visit=>keys.has(visit.routeId)&&visit.closeRoute);
   closeButton.hidden=!canClose;
@@ -532,7 +536,7 @@
   const blocks=[...catalog.byBlock].filter(([code])=>code);
   $('fieldRouteKeys').innerHTML=blocks.map(([code,items])=>{
    const left=items.filter(({span})=>pendingIds.has(span.id)).length;
-   const text=left?left+' / '+items.length+' pendentes':items.some(({span})=>active?.ranges[span.id]?.length)?'Marcada nesta saída':
+   const text=prior.closed?items.length+' de '+items.length+' vãos confirmados':left?left+' / '+items.length+' pendentes':items.some(({span})=>active?.ranges[span.id]?.length)?'Marcada nesta saída':
     items.every(({span})=>!M.remaining(prior.mapConfirmed.get(span.id)).length)?'Feita nesta rota':
      items.some(({span})=>prior.awaiting?.has(span.id))?'Aguardando sincronização':'Já coberta em vistoria anterior';
    return '<button type="button" data-route-key="'+esc(code)+'" '+(!active||!left?'disabled':'')+'><strong>'+esc(code)+'</strong><small>'+text+'</small></button>';
@@ -542,7 +546,11 @@
   const estimate=r?M.metres(r.spans.filter(s=>s.estimated)):0;
   const street=$('fieldRouteStreet'),legend=$('fieldRouteMapLegend');
   if(street)street.hidden=!r;
-  if(legend){legend.hidden=!r;legend.textContent=r?'Minha rota · '+km(total)+' de rede · vermelho: aberta · verde: encerrada no prazo · cinza: encerrada fora do prazo · azul: marcado ou aguardando envio':'';}
+  if(legend){
+   legend.hidden=!r;
+   legend.style.setProperty('--route-legend-color',prior?.closed?closureColor:M.pendingColor);
+   legend.textContent=r?'Minha rota · '+km(total)+' de rede · vermelho: aberta · verde: encerrada no prazo · verde-oliva: encerrada fora do prazo · azul: marcações e envio pendente':'';
+  }
   if(r&&street){
    const paths=M.pendingPaths(catalog.oriented.filter(span=>catalog.byId.get(span.id).routeId===r.id),prior.bySpan,active?.ranges),stops=M.roadStops(paths);
    const signature=r.id+'|'+stops.map(p=>p.join(',')).join('|');
@@ -563,25 +571,28 @@
   if(routeKey!==coverageInput.routeKey||catalog!==coverageInput.catalog||active?.ranges!==coverageInput.ranges||state?.visits!==coverageInput.visits||state?.outbox!==coverageInput.outbox){
    const scopeSame=routeKey===coverageInput.routeKey&&catalog===coverageInput.catalog;
    coverageInput={routeKey,catalog,ranges:active?.ranges,visits:state?.visits,outbox:state?.outbox};
-   routeGeometry=r?{...M.routeStatusLines(spans,prior.closed,M.routeDeadline(group),{awaiting:prior.awaiting,marked:active?.ranges}),
+   routeGeometry=r?{...M.mapLines(spans,prior.closed?prior.mapConfirmed:null,{awaiting:prior.awaiting,marked:active?.ranges}),
+    confirmedColor:closureColor,
     buffer:scopeSame&&routeGeometry?routeGeometry.buffer:M.bufferRings(spans,buffer)}:null;
   }
   refreshFieldOverlay();paintRouteTools();
   const previousMetres=r?prior.recorded.metres-prior.confirmed.metres:0;
   const awaitingMetres=r?covered.metres-prior.recorded.metres:0;
-  $('fieldRouteSummary').textContent=r?(r.campaign?.name||r.name)+' · '+km(total)+' planejados · '+km(prior.confirmed.metres)+' confirmados nesta rota'+
+  const confirmation=prior?.closed?km(total)+' confirmados · '+spans.length+' de '+spans.length+' vãos (100%) · '+
+   km(prior.confirmed.metres)+' apontados nesta rota':km(prior?.confirmed.metres||0)+' confirmados nesta rota';
+  $('fieldRouteSummary').textContent=r?(r.campaign?.name||r.name)+' · '+km(total)+' planejados · '+confirmation+
    (previousMetres>.001?' · '+km(previousMetres)+' de cobertura anterior':'')+
    (awaitingMetres>.001?' · '+km(awaitingMetres)+' aguardando envio':'')+(marked?' · '+km(marked)+' marcados nesta saída':'')+
    ' · '+km(prior.closed?0:Math.max(0,total-covered.metres-marked))+' pendentes na rota'+(group.length>1?' · parte '+(group.indexOf(r)+1)+'/'+group.length:''):'Baixe suas rotas com internet antes de sair.';
   if(r?.plan){
    const targets=M.schedule(r.plan,M.plannedRouteMetres(group)),current=M.day(Date.now()),target=targets.find(item=>item.day===current);
-   if(target)$('fieldRouteSummary').textContent+=' · meta de hoje '+km(target.metres);
+   if(target&&!prior.closed)$('fieldRouteSummary').textContent+=' · meta de hoje '+km(target.metres);
    if(targets.length&&!prior.closed)$('fieldRouteSummary').textContent+=' · concluir até '+targets.at(-1).day.split('-').reverse().join('/');
   }
-  if(prior?.closed)$('fieldRouteSummary').textContent+=M.finishedLate(prior.closed,M.routeDeadline(group))?' · Rota encerrada fora do prazo':' · Rota encerrada';
+  if(prior?.closed)$('fieldRouteSummary').textContent+=closedLate?' · Rota encerrada fora do prazo':' · Rota encerrada';
   else if(closurePending)$('fieldRouteSummary').textContent+=' · Encerramento aguardando sincronização';
   else if(canClose)$('fieldRouteSummary').textContent+=' · Cobertura suficiente · encerramento disponível';
-  if(r&&!prior.closed&&!closurePending&&M.finishedLate({day:M.day(Date.now())},M.routeDeadline(group)))$('fieldRouteSummary').textContent+=' · Prazo vencido';
+  if(r&&!prior.closed&&!closurePending&&M.finishedLate({day:M.day(Date.now())},deadline))$('fieldRouteSummary').textContent+=' · Prazo vencido';
   if(covered.sharedMetres)$('fieldRouteSummary').textContent+=' · '+km(covered.sharedMetres)+' confirmados em vãos compartilhados';
   const nextPart=group.find(part=>part!==r&&part.spans.some(s=>M.remaining(covered.bySpan.get(s.id)).length));
   const move=$('fieldRouteNextPart');
@@ -597,10 +608,10 @@
   if(geometry.buffer.length&&typeof L.polygon==='function')L.polygon(geometry.buffer.map(ring=>[ring.map(([lon,lat])=>[lat,lon])]),{...style,stroke:false,fillColor:'#167da3',fillOpacity:.23,fillRule:'nonzero'}).addTo(group);
   const outline=Object.keys(M.routeMapColors).flatMap(key=>geometry[key]).map(line=>line.map(([lon,lat])=>[lat,lon]));
   if(outline.length)L.polyline(outline,{...style,color:M.haloColor,weight:14,opacity:.82}).addTo(group);
-  for(const [key,color] of Object.entries(M.routeMapColors)){
+  for(const key of Object.keys(M.routeMapColors)){
    if(!geometry[key].length)continue;
    const lines=geometry[key].map(line=>line.map(([lon,lat])=>[lat,lon]));
-   L.polyline(lines,{...style,color,weight:7,opacity:1}).addTo(group);
+   L.polyline(lines,{...style,color:lineColor(geometry,key),weight:7,opacity:1}).addTo(group);
   }
   return group;
  }
@@ -627,8 +638,9 @@
     }
     for(const halo of [true,false]){
      const overlay=new google.maps.Data({map:googleMap});
-     overlay.addGeoJson({type:'FeatureCollection',features:Object.entries(routeGeometry).filter(([key,lines])=>key!=='buffer'&&lines.length).map(([key,lines])=>({type:'Feature',geometry:{type:'MultiLineString',coordinates:lines},properties:{key}}))});
-     overlay.setStyle(feature=>({clickable:false,strokeColor:halo?M.haloColor:M.routeMapColors[feature.getProperty('key')],strokeWeight:halo?14:7,strokeOpacity:halo ? .82 : 1,zIndex:halo?10:11}));
+     const geometry=routeGeometry;
+     overlay.addGeoJson({type:'FeatureCollection',features:Object.keys(M.routeMapColors).filter(key=>geometry[key].length).map(key=>({type:'Feature',geometry:{type:'MultiLineString',coordinates:geometry[key]},properties:{key}}))});
+     overlay.setStyle(feature=>({clickable:false,strokeColor:halo?M.haloColor:lineColor(geometry,feature.getProperty('key')),strokeWeight:halo?14:7,strokeOpacity:halo ? .82 : 1,zIndex:halo?10:11}));
      layers.push(overlay);
     }
    }
@@ -682,12 +694,12 @@
   if(mapScope?.geometry!==routeGeometry){mapScope?.group.remove();mapScope={geometry:routeGeometry,group:drawLeaflet(map,routeGeometry,'overlayPane')};}
   layer?.remove();layer=L.featureGroup().addTo(map);
   for(const [name,p]of r.outlet?[['Saída da subestação',r.outlet]]:[['Início',M.first(r.spans[0])],['Fim',M.last(r.spans.at(-1))]])L.circleMarker([p[1],p[0]],{radius:6}).addTo(layer).bindTooltip(name,{permanent:true});
-  const prior=against(r),active=session(),deadline=M.routeDeadline(groupOf(r));
+  const prior=against(r),active=session();
   for(const [code,items] of routeCatalog(r).byBlock){
    if(!code)continue;
    const first=M.first(items[0].span),closed=items.every(({span})=>!pendingSpan(prior,active,span.id).length);
    const staged=closed&&items.some(({span})=>active?.ranges[span.id]?.length||prior.awaiting?.has(span.id));
-   const color=prior.closed?(M.finishedLate(prior.closed,deadline)?M.routeMapColors.historical:M.confirmedColor):
+   const color=prior.closed?routeGeometry.confirmedColor:
     staged?M.routeMapColors.marked:M.pendingColor;
    L.circleMarker([first[1],first[0]],{radius:7,color,fillOpacity:.95}).addTo(layer)
     .bindTooltip(esc(code)).on('click',()=>{

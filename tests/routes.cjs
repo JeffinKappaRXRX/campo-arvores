@@ -49,7 +49,7 @@ assert.equal(new URL(M.streetDirections(spans[4].line[1],spans[0].line[0],[spans
 (async()=>{
  const db=await new Promise(resolve=>{const q=indexedDB.open('route-test',1);q.onupgradeneeded=()=>q.result.createObjectStore('meta');q.onsuccess=()=>resolve(q.result);});
  const route={id:'test-route',name:'Piloto',assignee:'operator',feeder:'TAN-01I9',locality:'RIO BRANCO',zone:'URBANO',section:'1',
-  plan:{start:'2026-11-16',metresPerDay:1000},spans};
+  plan:{start:'2026-11-16',metresPerDay:1000},spans:spans.map(span=>({...span,block:'RBR1'}))};
  const remote=new Map();let online=true,returned=false,returnBody=null,assigned=null;
  const req=(name,mode,get)=>new Promise((resolve,reject)=>{const txn=db.transaction(name,mode),q=get(txn.objectStore(name));txn.oncomplete=()=>resolve(q.result);txn.onabort=()=>reject(txn.error);});
  function open(){
@@ -135,9 +135,17 @@ assert.equal(new URL(M.streetDirections(spans[4].line[1],spans[0].line[0],[spans
  await wait(async()=>(await read()).outbox.some(visit=>visit.closeRoute));
  app.w.confirm=()=>true;
  online=true;app.w.dispatchEvent(new app.w.Event('online'));await wait(async()=>(await read()).outbox.length===0);
- await wait(()=>app.options.at(-1).color===M.routeMapColors.historical);
- assert.match(app.d.getElementById('fieldRouteSummary').textContent,/encerrada fora do prazo/);
- assert.equal([...remote.values()].find(visit=>visit.closeRoute).reason,'Sem acesso à internet no encerramento');
+ await wait(()=>app.options.at(-1).color==='#65a30d');
+ const summary=app.d.getElementById('fieldRouteSummary'),items=app.d.getElementById('fieldRouteItems');
+ const spanDetails=items.closest('details');
+ spanDetails.open=true;spanDetails.dispatchEvent(new app.w.Event('toggle'));
+ assert.match(summary.textContent,/0,179 km confirmados · 5 de 5 vãos \(100%\).*encerrada fora do prazo/);
+ assert.match(app.d.getElementById('fieldRouteKeys').textContent,/5 de 5 vãos confirmados/);
+ assert.equal(items.children.length,5);
+ assert([...items.children].every(item=>item.textContent.includes('Confirmado no encerramento')));
+ const receipt=[...remote.values()].find(visit=>visit.closeRoute);
+ assert.equal(receipt.reason,'Sem acesso à internet no encerramento');
+ assert.deepEqual(receipt.ranges,[]);
  app.click('fieldRouteReturn');app.d.getElementById('fieldRouteReturnReason').value='rede';app.d.getElementById('fieldRouteReturnNote').value='Geometria divergente';
  app.d.getElementById('fieldRouteReturnForm').dispatchEvent(new app.w.Event('submit',{bubbles:true,cancelable:true}));
  await wait(async()=>(await read()).routes.length===0);
@@ -167,6 +175,18 @@ assert.equal(new URL(M.streetDirections(spans[4].line[1],spans[0].line[0],[spans
  assert.equal(selector.value,other.id);
  assert.equal(selector.disabled,false);
  assert.equal((await read()).withdrawnSessions[0].routeId,second.id);
+ const split={id:'late-split',name:'Rota encerrada em duas partes',total:2};
+ const splitPart=(index,network)=>({...route,id:split.id+'-'+index,campaign:{...split,index},spans:network,coveredBefore:[]});
+ assigned=[splitPart(1,route.spans.slice(0,2)),splitPart(2,route.spans.slice(2))];
+ const savedVisit={...receipt,id:'old-receipt',routeId:assigned[0].id};
+ remote.set(savedVisit.id,savedVisit);
+ changed();await wait(()=>(app.d.getElementById('fieldRouteSelect').value===assigned[0].id));
+ assert.match(summary.textContent,/5 de 5 vãos \(100%\).*parte 1\/2/);
+ selector.value=assigned[1].id;selector.dispatchEvent(new app.w.Event('change'));
+ assert.match(summary.textContent,/5 de 5 vãos \(100%\).*parte 2\/2/);
+ assert.match(app.d.getElementById('fieldRouteKeys').textContent,/5 de 5 vãos confirmados/);
+ assert([...items.children].every(item=>item.textContent.includes('Confirmado no encerramento')));
+ assert.equal(app.options.at(-1).color,'#65a30d');
  app.close();db.close();console.log('PASS: seleção, conclusão offline, retomada e devolução segura da rota.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 
