@@ -1403,7 +1403,7 @@ async function inspectionCoverage(env,db,manualRecords,{planning=false}={}){
   env.LOGIN_GUARD?.get(VERA_PROGRESS_HISTORY,'json'),
   env.LOGIN_GUARD?.get(VERA_PROGRESS_SGM,'json'),
   db.prepare("SELECT r.id,r.data route,v.data visit,t.data returned FROM campo_routes r "+
-   (planning?'LEFT JOIN':'JOIN')+" campo_route_visits v ON r.id=v.route_id LEFT JOIN campo_route_returns t ON t.scope_id=COALESCE(json_extract(r.data,'$.campaign.id'),r.id)").all(),
+   "LEFT JOIN campo_route_visits v ON r.id=v.route_id LEFT JOIN campo_route_returns t ON t.scope_id=COALESCE(json_extract(r.data,'$.campaign.id'),r.id)").all(),
   manualRecords??veraManualRecords(db),
   planning?env.LOGIN_GUARD?.get(VERA_PROGRESS_PARK,'json'):null
  ]);
@@ -1414,8 +1414,9 @@ async function inspectionCoverage(env,db,manualRecords,{planning=false}={}){
  }
  const source=CampoVeraProgress.ledger(history||{},sgm||{},{routes:[...routes.values()],visits},manual);
  const today=CampoRoutes.day(Date.now());
- return planning?CampoVeraProgress.planningCoverage(source,park?.ids&&park?.groups?CampoVeraProgress.parkCatalogue(park):null,today).ranges:
-  CampoVeraProgress.rangesAt(source.events,today);
+ // An acknowledged closure also settles the tolerated remainder for future field routes.
+ // Only the planning view applies the additional feeder/key tolerance from the park.
+ return CampoVeraProgress.planningCoverage(source,planning&&park?.ids&&park?.groups?CampoVeraProgress.parkCatalogue(park):null,today).ranges;
 }
 function inspectionRemainder(ranges,coverage){
  const grouped=new Map();
@@ -1426,6 +1427,20 @@ function inspectionRemainder(ranges,coverage){
  return [...grouped].flatMap(([spanId,items])=>CampoRoutes.merge(items).flatMap(([a,b])=>
   CampoRoutes.remaining(coverage.get(spanId)).map(([c,d])=>({spanId,start:Math.max(a,c),end:Math.min(b,d)})).filter(range=>range.start<range.end)));
 }
+const ACTIVE_ROUTE_SPANS=`
+ FROM campo_routes r
+ JOIN json_each(r.data,'$.spans') span
+ LEFT JOIN campo_route_returns t ON t.scope_id=COALESCE(json_extract(r.data,'$.campaign.id'),r.id)
+ WHERE t.id IS NULL AND json_extract(r.data,'$.deletedAt') IS NULL
+  AND COALESCE(json_extract(r.data,'$.homologation'),0)=0 AND json_extract(r.data,'$.reinspection') IS NULL
+  AND json_extract(span.value,'$.id') IN (SELECT value FROM json_each(?))
+  AND NOT EXISTS (
+   SELECT 1 FROM campo_route_visits v JOIN campo_routes part ON part.id=v.route_id
+   WHERE v.actor=r.assignee AND COALESCE(json_extract(part.data,'$.campaign.id'),part.id)=COALESCE(json_extract(r.data,'$.campaign.id'),r.id)
+    AND json_extract(v.data,'$.closeRoute')=1
+  )`;
+const ROUTE_CLOSURE_EXISTS=`SELECT v.id FROM campo_route_visits v JOIN campo_routes part ON part.id=v.route_id
+ WHERE v.actor=? AND COALESCE(json_extract(part.data,'$.campaign.id'),part.id)=? AND json_extract(v.data,'$.closeRoute')=1`;
 async function routeAPI(request,env){
  try{
   const admin=isAdministrator(request,env),actor=env.CAMPO_USER?.id,url=new URL(request.url),path=url.pathname;
@@ -1480,7 +1495,11 @@ async function routeAPI(request,env){
    const ids=input?.ids;
    if(!Array.isArray(ids)||!ids.length||ids.length>20000||!ids.every(CampoRoutes.identifier))throw sharedError('Selecione vãos válidos.');
    const coverage=await inspectionCoverage(env,db,undefined,{planning:true});
-   return json({completed:[...new Set(ids)].filter(id=>!CampoRoutes.remaining(coverage.get(id)).length)});
+   const unique=[...new Set(ids)],completed=unique.filter(id=>!CampoRoutes.remaining(coverage.get(id)).length);
+   const pending=unique.filter(id=>CampoRoutes.remaining(coverage.get(id)).length);
+   const assigned=pending.length?(await db.prepare("SELECT DISTINCT json_extract(span.value,'$.id') id"+ACTIVE_ROUTE_SPANS)
+    .bind(JSON.stringify(pending)).all()).results.map(row=>row.id):[];
+   return json({completed,assigned});
   }
   if(path==='/api/routes/saida'&&admin){
    const result=await routeUpdateOutlet(db,input);
@@ -1524,6 +1543,7 @@ async function routeAPI(request,env){
    const route={id,assignee,operator:operator.name,name,locality,feeder,zone,section,...(sections.length>1?{sections}:{}),phase,spans,createdAt:now,...(input.homologation===true?{homologation:true}:{}),...(outlet?{outlet}:{}),...(plan?{plan}:{}),...(input.buffer!=null?{buffer}:{}),...(campaign?{campaign:{id:campaign.id,index:campaign.index,total:campaign.total,name:text(campaign.name)}}:{}),...(reinspection?{reinspection}:{})};
    const known=await db.prepare('SELECT data FROM campo_routes WHERE id=?').bind(id).first();
    if(known)return existingRoute(known,route);
+   let pendingIds=[];
    if(!reinspection&&!route.homologation){
     const coverage=await inspectionCoverage(env,db,undefined,{planning:true});
     const complete=spans.filter(span=>!CampoRoutes.remaining(coverage.get(span.id)).length);
@@ -1531,6 +1551,7 @@ async function routeAPI(request,env){
     if(complete.length&&(!keepCovered||complete.length===spans.length&&!campaign))
      throw sharedError('O recorte contém vãos já vistoriados. Atualize o despacho ou autorize reinspeção de correção.',409);
     const before=spans.flatMap(span=>(coverage.get(span.id)||[]).map(([start,end])=>({spanId:span.id,start,end})));
+    pendingIds=spans.filter(span=>CampoRoutes.remaining(coverage.get(span.id)).length).map(span=>span.id);
     if(before.length)route.coveredBefore=before;
     if(keepCovered)route.pendingAtDispatchMetres=Math.max(0,CampoRoutes.metres(spans)-CampoRoutes.coverage(spans,[],undefined,before).metres);
    }
@@ -1538,8 +1559,14 @@ async function routeAPI(request,env){
     const peer=await db.prepare('SELECT assignee,data FROM campo_routes WHERE id=?').bind(campaign.id+'-1').first();
     if((peer&&(peer.assignee!==assignee||JSON.stringify(JSON.parse(peer.data).plan||null)!==JSON.stringify(plan)||JSON.stringify(JSON.parse(peer.data).outlet||null)!==JSON.stringify(outlet||null)||Boolean(JSON.parse(peer.data).homologation)!==Boolean(route.homologation)||JSON.stringify(JSON.parse(peer.data).reinspection||null)!==JSON.stringify(reinspection)||JSON.parse(peer.data).deletedAt))||(!peer&&campaign.index!==1))throw sharedError('A primeira parte da rota precisa estar gravada para o mesmo inspetor e tipo de vistoria.',409);
    }
-   const insert=await db.prepare('INSERT OR IGNORE INTO campo_routes(id,assignee,data,created_at) VALUES(?,?,?,?)').bind(id,assignee,JSON.stringify(route),now).run();
-   if(!insert.meta?.changes)return existingRoute(await db.prepare('SELECT data FROM campo_routes WHERE id=?').bind(id).first(),route);
+   const overlap=pendingIds.length?' WHERE NOT EXISTS (SELECT 1'+ACTIVE_ROUTE_SPANS+')':'';
+   const insert=await db.prepare('INSERT OR IGNORE INTO campo_routes(id,assignee,data,created_at) SELECT ?,?,?,?'+overlap)
+    .bind(id,assignee,JSON.stringify(route),now,...(pendingIds.length?[JSON.stringify(pendingIds)]:[])).run();
+   if(!insert.meta?.changes){
+    const existing=await db.prepare('SELECT data FROM campo_routes WHERE id=?').bind(id).first();
+    if(existing)return existingRoute(existing,route);
+    throw sharedError('Há vãos pendentes deste recorte em outra rota ativa. Reveja o despacho antes de enviar novamente.',409);
+   }
    await realtimePublish(env,'route-assigned');
    return json({route},201);
   }
@@ -1588,6 +1615,10 @@ async function routeAPI(request,env){
      JSON.stringify(saved.requestedRanges||saved.ranges)===JSON.stringify(requested))return json({visit:{...saved,receivedAt:old.received_at}});
     throw sharedError('O identificador já pertence a outra vistoria.',409);
    }
+   const scope=route.campaign?.id||route.id;
+   const closureQuery=db.prepare(ROUTE_CLOSURE_EXISTS+' LIMIT 1').bind(actor,scope);
+   const closure=await closureQuery.first();
+   if(closure)return json({error:'Esta rota já está encerrada.',code:'route_already_closed'},409);
    const unrestricted=Boolean(route.reinspection)||routeIsTest(route);
    const ranges=inspectionRemainder(requested,unrestricted?new Map():await inspectionCoverage(env,db));
    if(requested.length&&!ranges.length)return json({error:'Esses trechos já estão vistoriados. A gestão pode despachar uma reinspeção de correção.',code:'inspection_already_complete'},409);
@@ -1607,9 +1638,10 @@ async function routeAPI(request,env){
      AND json_extract(incoming.value,'$.start')<json_extract(stored.value,'$.end')
      AND json_extract(incoming.value,'$.end')>json_extract(stored.value,'$.start')
    )`;
-   const result=await db.prepare("INSERT OR IGNORE INTO campo_route_visits(id,route_id,actor,data,received_at) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM campo_routes WHERE id=? AND json_extract(data,'$.deletedAt') IS NULL) AND NOT EXISTS(SELECT 1 FROM campo_route_returns WHERE scope_id=?)"+overlap)
-    .bind(id,routeId,actor,JSON.stringify(visit),now,routeId,route.campaign?.id||route.id,...(unrestricted?[]:[JSON.stringify(ranges)])).run();
+   const result=await db.prepare("INSERT OR IGNORE INTO campo_route_visits(id,route_id,actor,data,received_at) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM campo_routes WHERE id=? AND json_extract(data,'$.deletedAt') IS NULL) AND NOT EXISTS(SELECT 1 FROM campo_route_returns WHERE scope_id=?) AND NOT EXISTS("+ROUTE_CLOSURE_EXISTS+")"+overlap)
+    .bind(id,routeId,actor,JSON.stringify(visit),now,routeId,scope,actor,scope,...(unrestricted?[]:[JSON.stringify(ranges)])).run();
    const row=await db.prepare('SELECT data,received_at FROM campo_route_visits WHERE id=? AND actor=?').bind(id,actor).first();
+   if(!row&&await closureQuery.first())return json({error:'Esta rota já está encerrada.',code:'route_already_closed'},409);
    if(row?.data!==JSON.stringify(visit))throw sharedError('A rota ou a cobertura mudou durante a confirmação. Atualize a inspeção antes de tentar novamente.',409);
    if(result.meta?.changes)await realtimePublish(env,'route-visit');
    return json({visit:{...visit,receivedAt:row.received_at}});

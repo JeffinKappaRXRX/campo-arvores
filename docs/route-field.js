@@ -7,10 +7,13 @@
  const lineColor=(geometry,key)=>key==='confirmed'?geometry.confirmedColor:M.routeMapColors[key];
  const panel=$('fieldRoutes'),status=$('fieldRouteStatus');
  let owner=null,state=null,selected=null,busy=false,refreshing=false,map=null,layer=null,currentGPS=null,sampleWrite=false,loadEpoch=0,routeGeometry=null,coverageInput={},fieldOverlay=null,googleOverlay=null,roadLeg=0,lastRoadSignature="",scopeTiles=null,mapScope=null;
+ const routeViewLabel=document.createElement('label'),routeView=document.createElement('select');
+ routeView.id='fieldRouteView';
+ routeViewLabel.append('Situação das rotas ',routeView);
  const feederLabel=document.createElement('label'),feederFilter=document.createElement('select');
  feederFilter.id='fieldRouteFeeder';
  feederLabel.append('Alimentador da rota ',feederFilter);
- $('fieldRouteSelect').closest('label').before(feederLabel);
+ $('fieldRouteSelect').closest('label').before(routeViewLabel,feederLabel);
  const reinspectionNote=document.createElement('p');reinspectionNote.hidden=true;
  $('fieldRouteSelect').after(reinspectionNote);
  const returnButton=document.createElement('button');
@@ -24,7 +27,7 @@
  closeDialog.setAttribute('aria-labelledby','fieldRouteCloseTitle');
  closeDialog.innerHTML='<form id="fieldRouteCloseForm"><div class="sectionhead"><h2 id="fieldRouteCloseTitle">Encerrar rota</h2><button id="fieldRouteCloseCancel" type="button" class="secondary">Voltar</button></div><p id="fieldRouteCloseReview"></p><label><span id="fieldRouteCloseLabel"></span><textarea id="fieldRouteCloseNote" maxlength="480" rows="3"></textarea></label><p id="fieldRouteCloseFeedback" role="status"></p><button type="submit" class="primary" id="fieldRouteCloseConfirm">Confirmar encerramento</button></form>';
  document.body.append(closeDialog);
- let closeReview=null;
+ let closeReview=null,returnReview=null;
  const returnDialog=document.createElement('dialog');
  returnDialog.id='fieldRouteReturnDialog';returnDialog.className='route-return-dialog';
  returnDialog.innerHTML=`<form id="fieldRouteReturnForm"><div class="sectionhead"><div><span class="eyebrow">DEVOLUÇÃO</span><h2>Devolver rota</h2></div><button type="button" id="fieldRouteReturnClose" class="secondary">Fechar</button></div><p>A rota voltará para a gestão e sairá de Minhas rotas. Se ela foi dividida, todas as partes serão devolvidas juntas.</p><label>Motivo<select id="fieldRouteReturnReason" required><option value="">Selecione</option><option value="acesso">Acesso impedido</option><option value="seguranca">Condição insegura</option><option value="rede">Dados ou traçado da rede incorretos</option><option value="area">Fora da área ou atribuição</option><option value="reprogramacao">Reprogramação operacional</option><option value="homologacao">Homologação</option><option value="outro">Outro</option></select></label><label>Observação<textarea id="fieldRouteReturnNote" maxlength="480" rows="3" placeholder="Detalhe o motivo quando necessário"></textarea></label><div id="fieldRouteReturnAdmin" hidden><p><strong>Homologação exige a senha de um administrador.</strong></p><label>Usuário ou e-mail do administrador<input id="fieldRouteReturnAdminLogin" maxlength="254" autocomplete="username"></label><label>Senha do administrador<input id="fieldRouteReturnAdminPassword" type="password" maxlength="128" autocomplete="current-password"></label></div><p id="fieldRouteReturnFeedback" role="status"></p><button type="submit" class="primary">Confirmar devolução</button></form>`;
@@ -51,25 +54,30 @@
  keyDialog.className='route-return-dialog';
  keyDialog.innerHTML='<form id="fieldRouteKeyForm"><div class="sectionhead"><h2 id="fieldRouteKeyTitle"></h2><button id="fieldRouteKeyClose" type="button" class="secondary">Voltar</button></div><p id="fieldRouteKeyReview"></p><button type="button" id="fieldRouteKeyExceptions">Deixar vãos pendentes no mapa</button><p id="fieldRouteKeyFeedback" role="status"></p><button type="submit" class="primary" id="fieldRouteKeyDone">Concluir chave</button></form>';
  document.body.append(keyDialog);
- let keyReview=null,selection=null,selectionLayer=null,fieldSelectionLayer=null,googleSelectionLayers=[],anchorMode=null,spanPage=0,catalogCache={},spanPanelState=null;
+ let keyReview=null,selection=null,selectionLayer=null,fieldSelectionLayer=null,googleSelectionLayers=[],anchorMode=null,spanPage=0,spanPanelState=null;
+ let groupCache={routes:null,groups:[],byId:new Map()},catalogCache=new Map();
  const spanPageSize=35;
  function routeCatalog(r){
   const group=groupOf(r),scope=group[0];
-  if(catalogCache.items&&catalogCache.routes===state?.routes&&catalogCache.scope===scope)return catalogCache;
-  const items=[],byId=new Map(),byBlock=new Map(),bounds=[];
+  if(catalogCache.has(scope))return catalogCache.get(scope);
+  const items=[],byId=new Map(),byBlock=new Map();
   for(const part of group)for(const span of part.spans){
    if(byId.has(span.id))continue;
    const block=M.blockCode(span.block);
    const item={span,routeId:part.id,block,index:items.length};
    items.push(item);byId.set(span.id,item);
-   const west=Math.min(...span.line.map(point=>point[0])),east=Math.max(...span.line.map(point=>point[0]));
-   const south=Math.min(...span.line.map(point=>point[1])),north=Math.max(...span.line.map(point=>point[1]));
-   bounds.push({span,west,east,south,north});
    if(!byBlock.has(block))byBlock.set(block,[]);
    byBlock.get(block).push(item);
   }
-  const oriented=scope?M.outletOrder(items.map(item=>item.span),scope.outlet):[];
-  return catalogCache={scope,routes:state?.routes,items,byId,byBlock,oriented,bounds};
+  let oriented,bounds;
+  const catalog={scope,items,byId,byBlock,
+   get oriented(){return oriented??=scope?M.outletOrder(items.map(item=>item.span),scope.outlet):[];},
+   get bounds(){return bounds??=items.map(({span})=>({span,
+    west:Math.min(...span.line.map(point=>point[0])),east:Math.max(...span.line.map(point=>point[0])),
+    south:Math.min(...span.line.map(point=>point[1])),north:Math.max(...span.line.map(point=>point[1]))}));}
+  };
+  catalogCache.set(scope,catalog);
+  return catalog;
  }
  function pendingSpan(prior,active,spanId){
   return M.remaining(M.merge([...(prior.bySpan.get(spanId)||[]),...(active?.ranges[spanId]||[])]));
@@ -329,16 +337,45 @@
  $('mapRouteStart').onclick=async()=>{if(await beginRoute())startAnchor('start');};
  $('mapRouteFinish').onclick=()=>void finishRoute(true);
  const identity=()=>window.CampoAccount?.current()?.id;
- const orderedRoutes=routes=>M.campaignParts(routes).flat();
  const routeScope=r=>r.campaign?.id||r.id;
- const groupOf=r=>r?M.campaignParts(state.routes).find(parts=>parts.includes(r))||[r]:[];
- function routeFeeders(r){
-  const feeders=[...new Set(r.spans.map(span=>M.key(span.feeder)).filter(Boolean))];
-  return feeders.length?feeders:M.codes(r.feeder).filter(code=>code!=='/');
+ function routeGroups(){
+  const routes=state?.routes;
+  if(groupCache.routes!==routes){
+   const groups=M.campaignParts(routes||[]);
+   groupCache={routes,groups,byId:new Map(groups.flatMap(parts=>parts.map(part=>[part.id,parts])))};
+   catalogCache=new Map();
+  }
+  return groupCache;
  }
- const matchesFeeder=r=>!feederFilter.value||(!r.homologation&&routeFeeders(r).includes(feederFilter.value));
- function resumeRoute(routes=orderedRoutes(state?.routes||[])){
-  return routes.find(r=>r.spans.some(s=>M.remaining(against(r).bySpan.get(s.id)).length))?.id||routes[0]?.id||null;
+ function groupOf(r){
+  const {byId}=routeGroups();
+  return r?byId.get(r.id)||[r]:[];
+ }
+ function spanFeeders(span,part){
+  return span.feeder?[M.key(span.feeder)]:M.codes(part.feeder).filter(code=>code!=='/');
+ }
+ function routeList(){
+  return routeGroups().groups.map(parts=>{
+   const head=parts[0],prior=against(head),catalog=routeCatalog(head);
+   const partById=new Map(parts.map(part=>[part.id,part]));
+   const closurePending=state.outbox.some(visit=>visit.closeRoute&&partById.has(visit.routeId));
+   const pendingByPart=new Map(),pendingFeeders=new Set(),allFeeders=new Set();
+   for(const {span,routeId} of catalog.items){
+    const codes=spanFeeders(span,partById.get(routeId)||head);
+    codes.forEach(code=>allFeeders.add(code));
+    if(closurePending||!M.remaining(prior.bySpan.get(span.id)).length)continue;
+    if(!pendingByPart.has(routeId))pendingByPart.set(routeId,new Set());
+    codes.forEach(code=>{pendingFeeders.add(code);pendingByPart.get(routeId).add(code);});
+   }
+   return {parts,head,prior,pendingByPart,pendingFeeders,allFeeders,closurePending,
+    mode:head.homologation?'test':prior.closed?'closed':'pending'};
+  });
+ }
+ function preferredPart(item,feeder){
+  const activePart=item.parts.find(part=>part.id===state.session?.routeId);
+  if(activePart)return activePart;
+  const eligible=item.parts.filter(part=>item.pendingByPart.has(part.id)&&(!feeder||item.pendingByPart.get(part.id).has(feeder)));
+  return eligible.find(part=>part.id===selected)||eligible[0]||item.parts.find(part=>part.id===selected)||item.head;
  }
  const blank=()=>({routes:[],visits:[],outbox:[],session:null});
  const coverageCache=new WeakMap();
@@ -361,13 +398,13 @@
  async function boot(force=false){
   const next=identity();
   if(!next){owner=null;state=null;selected=null;currentGPS=null;paint();return;}
-  if(owner===next&&state&&!force)return;
+  if(owner===next&&state&&(!force||busy||refreshing||sampleWrite))return;
   const turn=++loadEpoch;
   const saved=await req('meta','readonly',store=>store.get(dbKey+':'+next));
   if(turn!==loadEpoch||identity()!==next)return;
   const last=owner===next?selected:null;
-  if(owner!==next)feederFilter.value='';
-  owner=next;state=saved||blank();selected=state.session?.routeId||(state.routes.some(r=>r.id===last)?last:resumeRoute())||null;currentGPS=null;
+  if(owner!==next){feederFilter.value='';routeView.value='pending';}
+  owner=next;state=saved||blank();selected=state.session?.routeId||last;currentGPS=null;
   paint();
  }
  function against(route){
@@ -402,15 +439,16 @@
   refreshing=true;
   const actor=owner;
   try{
-   const removed=new Set(),duplicates=new Map(),closed=new Set(),belowMinimum=new Set();
+   const removed=new Set(),duplicates=new Map(),closed=new Set(),belowMinimum=new Set(),accepted=new Map();
    let failure=null;
    for(const visit of state.outbox){
     try{
      const result=await fieldRouteApi('/api/routes/visit',visit);
+     if(result.visit)accepted.set(visit.id,result.visit);
      if(visit.closeRoute&&result.visit?.closeRoute)closed.add(visit.id);
     }
     catch(error){
-     if(error.code==='inspection_already_complete')duplicates.set(visit.id,visit);
+     if(['inspection_already_complete','route_already_closed'].includes(error.code))duplicates.set(visit.id,visit);
      else if(visit.closeRoute&&error.code==='route_coverage_below_minimum')belowMinimum.add(visit.id);
      else if(error.status===410)removed.add(visit.id);
      else{failure={visit,error};break;}
@@ -419,23 +457,35 @@
    }
    const remote=await fieldRouteApi('/api/routes?mine=1');
    if(owner!==actor||identity()!==actor)return;
-   const receipts=new Set(remote.visits.map(v=>v.id)),active=state.session;
    const assigned=new Set(remote.routes.map(r=>r.id)),deleted=new Set(remote.deletedIds||[]);
+   const receipts=new Set(remote.visits.map(v=>v.id)),active=state.session;
+   for(const receipt of accepted.values())if(assigned.has(receipt.routeId)&&!receipts.has(receipt.id)){
+    remote.visits.push(receipt);receipts.add(receipt.id);
+   }
    const withdrawn=id=>!assigned.has(id)&&!deleted.has(id)&&!removed.has(id);
    const withdrawnSession=active&&withdrawn(active.routeId)?active:null;
-   const withdrawnVisits=state.outbox.filter(v=>withdrawn(v.routeId)&&!receipts.has(v.id));
+   const withdrawnVisits=state.outbox.filter(v=>withdrawn(v.routeId)&&!receipts.has(v.id)&&!accepted.has(v.id));
+   const activeParts=active?M.campaignParts(remote.routes).find(parts=>parts.some(part=>part.id===active.routeId)):null;
+   const activeVisits=activeParts?remote.visits.filter(visit=>activeParts.some(part=>part.id===visit.routeId)):[];
+   const activeSpans=activeParts?[...new Map(activeParts.flatMap(part=>part.spans.map(span=>[span.id,span]))).values()]:[];
+   const completedSession=activeParts&&M.completion(activeSpans,activeVisits)?active:null;
    const next={...state,routes:remote.routes,visits:remote.visits,
-    outbox:state.outbox.filter(v=>!withdrawn(v.routeId)&&!receipts.has(v.id)&&!removed.has(v.id)&&!duplicates.has(v.id)&&!closed.has(v.id)&&!belowMinimum.has(v.id)),
-    session:active&&!withdrawnSession&&!remote.deletedIds?.includes(active.routeId)?active:null};
+    outbox:state.outbox.filter(v=>!withdrawn(v.routeId)&&!receipts.has(v.id)&&!accepted.has(v.id)&&!removed.has(v.id)&&!duplicates.has(v.id)&&!closed.has(v.id)&&!belowMinimum.has(v.id)),
+    session:active&&!withdrawnSession&&!completedSession&&!deleted.has(active.routeId)?active:null};
    if(withdrawnSession)next.withdrawnSessions=[...(state.withdrawnSessions||[]),withdrawnSession];
    if(withdrawnVisits.length)next.withdrawnVisits=[...(state.withdrawnVisits||[]),...withdrawnVisits];
    if(duplicates.size)next.alreadyCovered=[...(state.alreadyCovered||[]),...duplicates.values()];
-   await save(next);state=next;
+   if(completedSession)next.alreadyCoveredSessions=[...(state.alreadyCoveredSessions||[]),completedSession];
+   await save(next);
+   if(owner!==actor||identity()!==actor)return;
+   state=next;
    const hadRoute=Boolean(route());
-   if(!hadRoute)selected=state.session?.routeId||resumeRoute();
+   if(!hadRoute)selected=state.session?.routeId||null;
+   refreshing=false;
    paint(!hadRoute);status.textContent=failure&&!withdrawn(failure.visit.routeId)?
     failure.error.message+' Os dados locais continuam salvos.':withdrawnSession||withdrawnVisits.length?
-    'A rota foi retirada pela Gestão. A vistoria pendente ficou salva neste aparelho.':belowMinimum.size?
+    'A rota foi retirada pela Gestão. A vistoria pendente ficou salva neste aparelho.':completedSession?
+    'A rota já foi concluída. A saída local foi preservada e a rota está no histórico.':belowMinimum.size?
     'Vistoria preservada. Confira os vãos pendentes: o painel exige mais de 90% para encerrar a rota.':closed.size?
     'Encerramento confirmado pelo painel.':duplicates.size?
     duplicates.size+' tentativa(s) de conclusão já cobertas na base. Para revisitar, a gestão pode despachar uma reinspeção de correção.':
@@ -491,28 +541,46 @@
   if(active)hint.textContent+=' · '+km(M.trailMetres(active.trails))+' de trilha GPS';
  }
  function paint(fit=true){
-  const routes=orderedRoutes(state?.routes||[]),previous=feederFilter.value;
-  const feeders=[...new Set(routes.filter(item=>!item.homologation).flatMap(routeFeeders))].sort();
-  feederFilter.replaceChildren(new Option('Todos os alimentadores das minhas rotas',''),...feeders.map(code=>new Option(code,code)));
+  const previousRoute=selected;
+  const list=routeList(),previous=feederFilter.value,activeRoute=state?.session?.routeId;
+  const mode=list.find(item=>item.parts.some(part=>part.id===activeRoute))?.mode||routeView.value||'pending';
+  routeView.replaceChildren(...[['pending','Pendentes e a encerrar'],['closed','Concluídas · histórico'],['test','Homologação']].map(([value,label])=>
+   new Option(label+' ('+list.filter(item=>item.mode===value).length+')',value)));
+  routeView.value=mode;
+  routeView.disabled=Boolean(activeRoute);
+  const visible=list.filter(item=>item.mode===mode);
+  const feedersFor=item=>mode==='pending'?item.pendingFeeders:item.allFeeders;
+  const feeders=[...new Set(visible.flatMap(item=>[...feedersFor(item)]))].sort();
+  feederFilter.replaceChildren(new Option(mode==='pending'?'Todos os alimentadores pendentes':'Todos os alimentadores',''),...feeders.map(code=>new Option(code,code)));
   feederFilter.value=feeders.includes(previous)?previous:'';
-  feederFilter.disabled=!feeders.length||Boolean(state?.session);
-  const choices=routes.filter(matchesFeeder);
-  if(selected&&!choices.some(item=>item.id===selected)&&!state?.session)selected=resumeRoute(choices);
+  feederFilter.disabled=!feeders.length||Boolean(activeRoute);
+  const choices=visible.filter(item=>item.parts.some(part=>part.id===activeRoute)||!feederFilter.value||feedersFor(item).has(feederFilter.value));
+  const chosen=choices.find(item=>item.parts.some(part=>part.id===(activeRoute||selected)))||choices[0];
+  selected=chosen?preferredPart(chosen,feederFilter.value).id:null;
+  if(selected!==previousRoute&&!activeRoute)currentGPS=null;
   const r=route(),active=session();
   if(selection&&selection.sessionId!==active?.id)clearMapSelection();
   if(!active)anchorMode=null;
-  $('fieldRouteSelect').replaceChildren(new Option('Selecione uma rota',''));
-  for(const item of choices)$('fieldRouteSelect').add(new Option(item.name+' · '+item.feeder+(item.homologation?' · Homologação':''),item.id));
+  $('fieldRouteSelect').replaceChildren(...choices.map(item=>{
+   const part=preferredPart(item,feederFilter.value),name=item.head.campaign?.name||item.head.name;
+   const codes=[...(mode==='pending'&&item.pendingFeeders.size?item.pendingFeeders:item.allFeeders)].filter(code=>!M.key(name).includes(code));
+   const description=codes.length?' · '+codes.slice(0,3).join(' / ')+(codes.length>3?' +'+(codes.length-3):''):'';
+   const label=item.closurePending?' · Encerramento em envio':mode==='closed'?' · Concluída':
+    !item.pendingByPart.size?' · A encerrar':'';
+   return new Option(name+description+label,part.id);
+  }));
+  if(!choices.length)$('fieldRouteSelect').add(new Option('Nenhuma rota nesta situação',''));
   $('fieldRouteSelect').value=r?.id||'';
   reinspectionNote.hidden=!r?.reinspection;
   reinspectionNote.textContent=r?.reinspection?'Reinspeção autorizada pela gestão. '+r.reinspection.reason:'';
-  $('fieldRouteSelect').disabled=Boolean(state?.session);
+  $('fieldRouteSelect').disabled=!choices.length||Boolean(state?.session);
   const prior=r?against(r):null;
   const catalog=routeCatalog(r),spans=catalog.items.map(item=>item.span);
   const ranges=marks(),canClose=r&&!prior.closed&&readyToClose(spans,prior,ranges);
   const completed=r&&r.spans.every(s=>!M.remaining(prior.bySpan.get(s.id)).length);
   const campaignComplete=r&&spans.every(s=>!M.remaining(prior.bySpan.get(s.id)).length);
-  $('fieldRouteStart').disabled=!r||campaignComplete||Boolean(state?.session);
+  $('fieldRouteStart').disabled=!r||campaignComplete||Boolean(chosen?.closurePending)||Boolean(state?.session);
+  $('fieldRouteStart').hidden=$('fieldRouteStart').disabled;
   $('fieldRouteFinal').hidden=!active;
   $('fieldRouteFinal').textContent=canClose?'Encerrar rota':'Salvar saída e sincronizar';
   $('fieldRouteQueue').textContent=(state?.outbox.length||0)+' conclusão(ões) pendente(s) de envio';
@@ -521,13 +589,15 @@
   const closureColor=closedLate?lateGreen:M.confirmedColor;
   const keys=new Set(group.map(part=>part.id));
   const closurePending=r&&state.outbox.some(visit=>keys.has(visit.routeId)&&visit.closeRoute);
-  closeButton.hidden=!canClose;
+  closeButton.hidden=!canClose||Boolean(closurePending);
   closeButton.disabled=Boolean(closurePending);
    const pendingReturn=r&&state?.outbox.some(visit=>keys.has(visit.routeId));
    returnButton.hidden=!r;returnButton.disabled=!r||Boolean(active)||pendingReturn||busy||refreshing;
    returnButton.title=active?'Finalize a saída antes de devolver.':pendingReturn?'Sincronize a conclusão pendente antes de devolver.':'';
   const covered=prior||M.coverage([],[]),buffer=r?M.bufferMetres(r.buffer):0;
-  const total=M.metres(spans),marked=M.coverage(spans,[{ranges}]).metres;
+  const total=M.metres(spans);
+  const marked=r&&ranges.length?Math.max(0,M.coverage(spans,[{ranges}],undefined,
+   [...covered.bySpan].flatMap(([spanId,items])=>items.map(([start,end])=>({spanId,start,end})))).metres-covered.metres):0;
   const pending=spans.length?spans.filter(span=>pendingSpan(covered,active,span.id).length):[];
   const pendingIds=new Set(pending.map(span=>span.id));
   spanDetails.hidden=!r;
@@ -549,41 +619,44 @@
   if(legend){
    legend.hidden=!r;
    legend.style.setProperty('--route-legend-color',prior?.closed?closureColor:M.pendingColor);
-   legend.textContent=r?'Minha rota · '+km(total)+' de rede · vermelho: aberta · verde: encerrada no prazo · verde-oliva: encerrada fora do prazo · azul: marcações e envio pendente':'';
+   legend.textContent=r?'Minha rota · '+km(total)+' de rede · vermelho: pendente · cinza: cobertura já registrada · verde: encerrada no prazo · verde-oliva: encerrada fora do prazo · azul: marcações e envio pendente':'';
   }
   if(r&&street){
-   const paths=M.pendingPaths(catalog.oriented.filter(span=>catalog.byId.get(span.id).routeId===r.id),prior.bySpan,active?.ranges),stops=M.roadStops(paths);
+   const paths=M.pendingPaths(catalog.oriented.filter(span=>catalog.byId.get(span.id).routeId===r.id&&
+    (!feederFilter.value||spanFeeders(span,r).includes(feederFilter.value))),prior.bySpan,active?.ranges),stops=M.roadStops(paths);
    const signature=r.id+'|'+stops.map(p=>p.join(',')).join('|');
    if(signature!==lastRoadSignature){roadLeg=0;lastRoadSignature=signature;}
    const firstDeparture=!covered.metres&&!active&&r.outlet;
    const next=stops[0],start=firstDeparture||next||M.first(r.spans[0]);
    $('fieldRouteNavigate').textContent=firstDeparture?'Navegar à saída da subestação':next?'Navegar ao próximo ponto':'Navegar ao início';
    $('fieldRouteNavigate').href=M.streetDirections(start);
+   $('fieldRouteNavigate').hidden=!stops.length||Boolean(prior.closed||closurePending);
    const leg=stops.slice(roadLeg,roadLeg+5),trip=$('fieldRouteRoadTrip'),advance=$('fieldRouteRoadNext');
-   trip.hidden=leg.length<2;
+   trip.hidden=leg.length<2||Boolean(prior.closed||closurePending);
    if(leg.length>=2){
     trip.href=M.streetDirections(leg.at(-1),leg[0],leg.slice(1,-1));
     trip.textContent='Trajeto por ruas · '+(Math.floor(roadLeg/4)+1)+'/'+Math.ceil((stops.length-1)/4);
    }
-   if(advance)advance.hidden=stops.length<=5;
+   if(advance)advance.hidden=stops.length<=5||Boolean(prior.closed||closurePending);
   }
   const routeKey=group.map(part=>part.id).join('|');
   if(routeKey!==coverageInput.routeKey||catalog!==coverageInput.catalog||active?.ranges!==coverageInput.ranges||state?.visits!==coverageInput.visits||state?.outbox!==coverageInput.outbox){
    const scopeSame=routeKey===coverageInput.routeKey&&catalog===coverageInput.catalog;
    coverageInput={routeKey,catalog,ranges:active?.ranges,visits:state?.visits,outbox:state?.outbox};
-   routeGeometry=r?{...M.mapLines(spans,prior.closed?prior.mapConfirmed:null,{awaiting:prior.awaiting,marked:active?.ranges}),
+   routeGeometry=r?{...M.mapLines(spans,prior.closed?prior.mapConfirmed:null,{historical:prior.closed?null:prior.recorded.bySpan,awaiting:prior.awaiting,marked:active?.ranges}),
     confirmedColor:closureColor,
     buffer:scopeSame&&routeGeometry?routeGeometry.buffer:M.bufferRings(spans,buffer)}:null;
   }
   refreshFieldOverlay();paintRouteTools();
-  const previousMetres=r?prior.recorded.metres-prior.confirmed.metres:0;
+  const previousMetres=r&&!prior.closed?prior.recorded.metres-prior.confirmed.metres:0;
   const awaitingMetres=r?covered.metres-prior.recorded.metres:0;
   const confirmation=prior?.closed?km(total)+' confirmados · '+spans.length+' de '+spans.length+' vãos (100%) · '+
    km(prior.confirmed.metres)+' apontados nesta rota':km(prior?.confirmed.metres||0)+' confirmados nesta rota';
   $('fieldRouteSummary').textContent=r?(r.campaign?.name||r.name)+' · '+km(total)+' planejados · '+confirmation+
    (previousMetres>.001?' · '+km(previousMetres)+' de cobertura anterior':'')+
    (awaitingMetres>.001?' · '+km(awaitingMetres)+' aguardando envio':'')+(marked?' · '+km(marked)+' marcados nesta saída':'')+
-   ' · '+km(prior.closed?0:Math.max(0,total-covered.metres-marked))+' pendentes na rota'+(group.length>1?' · parte '+(group.indexOf(r)+1)+'/'+group.length:''):'Baixe suas rotas com internet antes de sair.';
+   ' · '+km(prior.closed?0:Math.max(0,total-covered.metres-marked))+' pendentes na rota'+(group.length>1?' · parte '+(group.indexOf(r)+1)+'/'+group.length:''):
+   mode==='pending'?(state?'Nenhuma rota pendente. Consulte as concluídas ou aguarde novo despacho.':'Baixe suas rotas com internet antes de sair.'):'Nenhuma rota nesta situação.';
   if(r?.plan){
    const targets=M.schedule(r.plan,M.plannedRouteMetres(group)),current=M.day(Date.now()),target=targets.find(item=>item.day===current);
    if(target&&!prior.closed)$('fieldRouteSummary').textContent+=' · meta de hoje '+km(target.metres);
@@ -596,12 +669,12 @@
   if(covered.sharedMetres)$('fieldRouteSummary').textContent+=' · '+km(covered.sharedMetres)+' confirmados em vãos compartilhados';
   const nextPart=group.find(part=>part!==r&&part.spans.some(s=>M.remaining(covered.bySpan.get(s.id)).length));
   const move=$('fieldRouteNextPart');
-  if(move){move.hidden=!completed||!nextPart||Boolean(active);move.dataset.target=nextPart?.id||'';}
+  if(move){move.hidden=!completed||!nextPart||Boolean(active)||Boolean(prior?.closed||closurePending);move.dataset.target=nextPart?.id||'';}
   paintGpsSummary(r,active,prior);
   paintSpanDetails(r,prior,active);
   if(estimate)$('fieldRouteSummary').textContent+=' · '+km(estimate)+' estimados pela geometria nesta parte';
 
-  if(!panel.hidden)paintMap(r,fit);
+  if(!panel.hidden)paintMap(r,fit||selected!==previousRoute);
  }
  function drawLeaflet(target,geometry,pane){
   const group=L.featureGroup().addTo(target),style={pane,interactive:false};
@@ -700,7 +773,7 @@
    const first=M.first(items[0].span),closed=items.every(({span})=>!pendingSpan(prior,active,span.id).length);
    const staged=closed&&items.some(({span})=>active?.ranges[span.id]?.length||prior.awaiting?.has(span.id));
    const color=prior.closed?routeGeometry.confirmedColor:
-    staged?M.routeMapColors.marked:M.pendingColor;
+    staged?M.routeMapColors.marked:closed?M.routeMapColors.historical:M.pendingColor;
    L.circleMarker([first[1],first[0]],{radius:7,color,fillOpacity:.95}).addTo(layer)
     .bindTooltip(esc(code)).on('click',()=>{
      if(!selection&&session()&&!closed)showKeyReview(code);
@@ -715,13 +788,14 @@
   if(busy||refreshing||sampleWrite){status.textContent='Aguarde a atualização em andamento e tente novamente.';return false;}
   busy=true;
   let saved=false;
-  try{const next=fn();if(next){await save(next);state=next;saved=true;paint(fit);}}
-  catch(error){status.textContent=error.message;}finally{busy=false;}
+  const actor=owner;
+  try{const next=fn();if(next){await save(next);if(owner===actor&&identity()===actor){state=next;saved=true;}}}
+  catch(error){status.textContent=error.message;}finally{busy=false;if(saved)paint(fit);}
   return saved;
  }
  function beginRoute(){
   return transact(()=>{
-   const r=route();if(!r||state.session)return;
+   const r=route();if(!r||state.session||$('fieldRouteStart').disabled)return;
    currentGPS=null;
    if(typeof startLiveGPS==='function')startLiveGPS();
    routeMessage('Vistoria iniciada. Marque o primeiro vão no mapa ou use a lista de chaves.');
@@ -813,7 +887,7 @@
   routeMessage('Vistoria salva no aparelho. Aguardando confirmação do painel.');
   void loadRemote();
  };
-  const closeReturnDialog=()=>{if(typeof returnDialog.close==='function')returnDialog.close();else returnDialog.removeAttribute('open');$('fieldRouteReturnAdminPassword').value='';};
+  const closeReturnDialog=()=>{if(typeof returnDialog.close==='function')returnDialog.close();else returnDialog.removeAttribute('open');$('fieldRouteReturnAdminPassword').value='';returnReview=null;};
   const showReturnDialog=()=>{if(typeof returnDialog.showModal==='function')returnDialog.showModal();else returnDialog.setAttribute('open','');};
   $('fieldRouteReturnClose').onclick=closeReturnDialog;
   $('fieldRouteReturnReason').onchange=e=>{
@@ -827,6 +901,7 @@
    if(!navigator.onLine){status.textContent='Conecte-se à internet para devolver a rota.';return;}
    if(session()){status.textContent='Finalize a saída atual antes de devolver a rota.';return;}
    if(state.outbox.some(visit=>ids.has(visit.routeId))){status.textContent='Sincronize a conclusão pendente antes de devolver a rota.';return;}
+   returnReview={scope:routeScope(r),actor:owner};
    $('fieldRouteReturnForm').reset();$('fieldRouteReturnAdmin').hidden=true;$('fieldRouteReturnFeedback').textContent='';
    const account=window.CampoAccount?.current?.()||{};$('fieldRouteReturnAdminLogin').value=account.role==='admin'?(account.username||account.email||''):'';
    showReturnDialog();
@@ -834,6 +909,7 @@
   $('fieldRouteReturnForm').onsubmit=async e=>{
    e.preventDefault();const r=route();if(!r||busy||refreshing)return;
    const reasonCode=$('fieldRouteReturnReason').value,note=$('fieldRouteReturnNote').value.trim(),feedback=$('fieldRouteReturnFeedback');
+   if(returnReview?.scope!==routeScope(r)||returnReview.actor!==owner){feedback.textContent='A rota selecionada mudou. Reabra a devolução.';return;}
    if(reasonCode==='outro'&&!note){feedback.textContent='Descreva o outro motivo.';return;}
    if(!navigator.onLine){feedback.textContent='Conecte-se à internet para devolver a rota.';return;}
    if(!confirm('Confirma a devolução desta rota para a gestão?'))return;
@@ -841,9 +917,13 @@
    try{
     const body={id:crypto.randomUUID(),routeId:r.id,reasonCode,note};
     if(reasonCode==='homologacao'){body.adminLogin=$('fieldRouteReturnAdminLogin').value.trim();body.adminPassword=$('fieldRouteReturnAdminPassword').value;}
+    const actor=owner;
     await fieldRouteApi('/api/routes/return',body);
+    if(owner!==actor||identity()!==actor)return;
     const scope=routeScope(r),next={...state,routes:state.routes.filter(item=>routeScope(item)!==scope)};
-    await save(next);state=next;selected=resumeRoute();closeReturnDialog();paint();status.textContent='Rota devolvida para a gestão.';
+    await save(next);
+    if(owner!==actor||identity()!==actor)return;
+    state=next;selected=null;closeReturnDialog();paint();status.textContent='Rota devolvida para a gestão.';
    }catch(error){feedback.textContent=error.message;}finally{busy=false;$('fieldRouteReturnAdminPassword').value='';paint(false);}
   };
  function gpsRanges(r,active,prior){
@@ -892,6 +972,7 @@
  });
  $('fieldRouteSelect').onchange=e=>{selected=e.target.value;currentGPS=null;paint();};
  feederFilter.onchange=()=>{currentGPS=null;paint();};
+ routeView.onchange=()=>{feederFilter.value='';selected=null;currentGPS=null;paint();};
  $('fieldRouteSync').onclick=()=>void boot(true).then(loadRemote).catch(error=>{status.textContent=error.message;});
  document.querySelector('[data-view="fieldRoutes"]').addEventListener('click',()=>void boot(true).then(()=>{paint();return loadRemote();}).catch(e=>{status.textContent=e.message;}));
  window.addEventListener('online',()=>void loadRemote());

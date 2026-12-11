@@ -361,8 +361,9 @@
     status.textContent='Conferindo vãos já vistoriados…';
     try{
      const checkedDraft=draft;
-     const {completed}=await api('/api/routes/inspection-check',{ids:checkedDraft.map(span=>span.id)});
+     const {completed,assigned=[]}=await api('/api/routes/inspection-check',{ids:checkedDraft.map(span=>span.id)});
      if(draft!==checkedDraft){status.textContent='O recorte mudou. Confira os vãos e atribua novamente.';return;}
+     if(assigned.length){status.textContent=assigned.length+' vão(s) pendentes já pertencem a outra rota ativa. Ajuste o recorte ou retire a atribuição anterior antes de despachar.';return;}
      const done=new Set(completed);
      if(done.size){
       if(done.size===draft.length){status.textContent='O recorte já está vistoriado. Ajuste o filtro ou autorize a reinspeção de correção.';return;}
