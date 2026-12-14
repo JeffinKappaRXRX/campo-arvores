@@ -573,7 +573,7 @@
    coverageInput={routeKey,catalog,ranges:active?.ranges,visits:state?.visits,outbox:state?.outbox};
    routeGeometry=r?{...M.mapLines(spans,prior.closed?prior.mapConfirmed:null,{awaiting:prior.awaiting,marked:active?.ranges}),
     confirmedColor:closureColor,
-    buffer:scopeSame&&routeGeometry?routeGeometry.buffer:M.bufferRings(spans,buffer)}:null;
+    buffer:typeof fieldMapLight!=='undefined'&&fieldMapLight||window.CampoMapGuard?.reduced('rota')?[]:scopeSame&&routeGeometry?routeGeometry.buffer:M.bufferRings(spans,buffer)}:null;
   }
   refreshFieldOverlay();paintRouteTools();
   const previousMetres=r?prior.recorded.metres-prior.confirmed.metres:0;
@@ -903,7 +903,7 @@
  const refreshVisible=()=>{if(!document.hidden&&(!panel.hidden||selected))void loadRemote();};
  document.addEventListener('visibilitychange',refreshVisible);
  setInterval(refreshVisible,60000);
- window.addEventListener('campo-account-changed',()=>{if(identity()!==owner||state?.outbox.length)void boot().then(loadRemote).catch(e=>{status.textContent=e.message;});});
+ window.addEventListener('campo-account-changed',()=>{if(typeof fieldRecovery!=='undefined'&&fieldRecovery&&!state)return;if(identity()!==owner||state?.outbox.length)void boot().then(loadRemote).catch(e=>{status.textContent=e.message;});});
  window.addEventListener('campo-route-gps',e=>{
   const active=session(),p=e.detail,at=Date.parse(p.timestamp);
   if(!active||identity()!==owner||busy||refreshing||sampleWrite||!Number.isFinite(at)||p.accuracy>35||at-active.lastSampleAt<6000)return;

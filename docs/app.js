@@ -14,9 +14,9 @@ unknownTree.onclick=()=>{
 };
 for(const [id,name]of [['poda','Necessita poda?'],['projection','Árvore em projeção?'],['grouped','Poda agrupada?']])$('flags').insertAdjacentHTML('beforeend',`<label>${name}<select id="${id}"><option value="">Não avaliado</option><option value="sim">Sim</option><option value="nao">Não</option></select></label>`);
 $('flags').insertAdjacentHTML('beforeend','<label>Local da árvore<select id="treeSite"><option value="">Não informado</option><option value="publico">Público — área pública</option><option value="privado">Privado — dentro de terreno particular</option></select></label>');
-let databaseOpening=null,draftStore=null;
+let databaseOpening=null,draftStore=null,fieldRestoring=false;
 function fieldDraftStore(){return draftStore||(draftStore=CampoDraftStore.create({snapshot:()=>read(),write:value=>req('meta','readwrite',s=>s.put(value,'draft')),read:()=>req('meta','readonly',s=>s.get('draft')),remove:()=>req('meta','readwrite',s=>s.delete('draft'))}));}
-async function checkpointDraft(){if(typeof autoStartInspectionClock==='function')autoStartInspectionClock();return fieldDraftStore().checkpoint();}
+async function checkpointDraft(){if(fieldRestoring)throw Error('Aguarde a recuperação do formulário local.');if(typeof autoStartInspectionClock==='function')autoStartInspectionClock();return fieldDraftStore().checkpoint();}
 function openFieldDatabase(){
  if(db)return Promise.resolve(db);if(databaseOpening)return databaseOpening;
  databaseOpening=new Promise((resolve,reject)=>{const request=indexedDB.open('campo-vegetacao',1);
@@ -35,11 +35,29 @@ async function req(store,mode,op,readResult=request=>request.result){
  });}catch(error){if(!['InvalidStateError','AbortError'].includes(error?.name)||attempt===2)throw error;invalidateFieldDatabase(connection);await new Promise(resolve=>setTimeout(resolve,25*(attempt+1)));}
  }
 }
-// Keep the local index small. The original and stamped photos stay in IndexedDB.
-function localRecordSummary(record){
- return {...record,photos:(record.photos||[]).map(({original,annotated,hasLocalOriginal,hasLocalAnnotation,...metadata})=>({
-  ...metadata,hasLocalOriginal:hasLocalOriginal===true||typeof original==='string'&&Boolean(original.trim()),hasLocalAnnotation:hasLocalAnnotation===true||Boolean(annotated)
- }))};
+async function loadStartupRecords(){
+ if(typeof Worker!=='function')return loadLocalRecordIndex();
+ return new Promise((resolve,reject)=>{
+  const worker=new Worker('record-index.js');
+  const records=[];
+  let timer;
+  const finish=(error)=>{
+   clearTimeout(timer);worker.terminate();
+   if(error)reject(Error(error));else resolve(records);
+  };
+  const armTimeout=()=>{
+   clearTimeout(timer);
+   timer=setTimeout(()=>finish('A leitura de cadastros locais ficou sem resposta.'),30000);
+  };
+  worker.onmessage=({data})=>{
+   if(data.error)return finish(data.error);
+   records.push(...data.batch);
+   if(data.done)finish();else armTimeout();
+  };
+  worker.onerror=()=>finish('Falha no leitor de cadastros locais.');
+  worker.onmessageerror=()=>finish('Não foi possível receber os cadastros locais.');
+  armTimeout();
+ });
 }
 async function loadLocalRecordIndex(){
  const summaries=[];
@@ -56,7 +74,43 @@ async function readLocalSnapshot(summary){
  const current=await readLocalRecord(summary.id);
  return current?.updatedAt===summary.updatedAt?current:null;
 }
-async function init(){await openFieldDatabase();records=await loadLocalRecordIndex();const draft=await req('meta','readonly',s=>s.get('draft'));const context=await req('meta','readonly',s=>s.get('context'));if(draft){restore(draft);tell('Rascunho recuperado neste dispositivo.');}else if(context){$('inspector').value=context.inspector||'';$('feeder').value=context.feeder||'';}const cfg=await req('meta','readonly',s=>s.get('sharepoint'));$('sharepoint').value=cfg||DEFAULT_SHAREPOINT;renderRecords();await storage();await initGeo();if(typeof initSharedTrees==='function')initSharedTrees().catch(e=>sharedStatus(e.message));if(typeof startLiveGPS==='function')startLiveGPS();if(typeof initOfflineStreets==='function')await initOfflineStreets();renderPlantResult();await initSync();await checkPlantServer();if(typeof initFieldReliability==='function')await initFieldReliability(Boolean(draft));if(typeof initCompletion==='function')await initCompletion();if(typeof autoStartInspectionClock==='function')autoStartInspectionClock();}
+async function init(){
+ fieldRestoring=true;
+ $('form').inert=true;
+ try{initGeo();}catch(error){$('mapstatus').textContent='Mapa indisponível nesta abertura: '+error.message;}
+ const localStatus=$('fieldStartupStatus');
+ localStatus.hidden=false;
+ localStatus.textContent='Recuperando formulário e cadastros do aparelho…';
+ await openFieldDatabase();
+ const draft=await req('meta','readonly',s=>s.get('draft'));
+ const context=await req('meta','readonly',s=>s.get('context'));
+ if(draft){restore(draft);tell('Rascunho recuperado neste dispositivo.');}
+ else if(context){$('inspector').value=context.inspector||'';$('feeder').value=context.feeder||'';}
+ $('sharepoint').value=(await req('meta','readonly',s=>s.get('sharepoint')))||DEFAULT_SHAREPOINT;
+ records=await loadStartupRecords();
+ fieldRestoring=false;
+ $('form').inert=false;
+ localStatus.hidden=true;
+ renderRecords();
+ void storage().catch(error=>{$('storageinfo').textContent=error.message;});
+ renderPlantResult();
+ if(typeof initFieldReliability==='function')await initFieldReliability(Boolean(draft));
+ if(typeof initCompletion==='function')await initCompletion();
+ if(typeof autoStartInspectionClock==='function')autoStartInspectionClock();
+ void initSync().catch(error=>syncMessage(error.message,true));
+ void checkPlantServer();
+ if(!fieldMap)return;
+ if(fieldRecovery){
+  $('fieldRecoveryNotice').hidden=false;
+  $('retryNetworkAccess').hidden=false;
+  sharedStatus('Mapa da equipe pausado na recuperação. Toque em Atualizar equipe para abrir.');
+  return;
+ }
+ await runFieldMapStartup('Rede do aparelho',restoreFieldNetwork);
+ if(typeof initOfflineStreets==='function')await runFieldMapStartup('Ruas salvas',initOfflineStreets);
+ if(typeof startLiveGPS==='function')startLiveGPS();
+ if(typeof initSharedTrees==='function')await runFieldMapStartup('Mapa da equipe',initSharedTrees);
+}
 function read(){const v={};for(const id of fields)v[id]=$(id).type==='checkbox'?$(id).checked:CampoDistanceUnits.isNetworkField(id)?CampoDistanceUnits.toMetres($(id).value):$(id).value;const poleCheck=window.CampoFieldPoleCheck;
  if(poleCheck)v.spanNetwork=poleCheck.spanType(v.span,v.spanNetwork);
  const poleAudit=poleCheck?.audit()||null;
@@ -64,8 +118,8 @@ function read(){const v={};for(const id of fields)v[id]=$(id).type==='checkbox'?
  return {...sharedContext,...v,poleAudit,spanReference:typeof CampoFieldSpanQuality==='undefined'?null:CampoFieldSpanQuality.current(v),photos,origin,editing,heightMeasurement,plantIdentification,inspectionTiming:typeof inspectionTimingSnapshot==='function'?inspectionTimingSnapshot():null,measurements:typeof measurementProvenance==='function'?measurementProvenance({...v,origin,heightMeasurement}):null};}
 function restore(v){$('treeSite').value=v.treeSite||'';sharedContext={};for(const k of ['sharedVersion','externalId','imported','area','access','team','photoReference','address','createdAt'])if(v[k]!==undefined)sharedContext[k]=v[k];if(typeof restoreInspectionClock==='function')restoreInspectionClock(v);for(const id of fields){const input=$(id),value=v[id];if(input.type==='checkbox')input.checked=value===true||value==='sim';else input.value=CampoDistanceUnits.isNetworkField(id)?CampoDistanceUnits.toCentimetres(value):value??'';}photos=v.photos||[];origin=v.origin||null;editing=v.editing||null;heightMeasurement=v.heightMeasurement||null;plantIdentification=v.plantIdentification||null;$('formtitle').textContent=editing?'Editar registro':'Nova árvore';if($('cancelEdit'))$('cancelEdit').hidden=!editing;refreshNetworks();window.CampoFieldPoleCheck?.restore(v.poleAudit);if(typeof CampoFieldSpanQuality!=='undefined')CampoFieldSpanQuality.restore(v.spanReference);if(typeof syncMapFeederFilter==='function')syncMapFeederFilter();drawPin();renderPhotos();renderPlantResult();if(typeof setFieldBaseline==='function')setFieldBaseline(v);if(typeof paintInspectionClock==='function')paintInspectionClock();if(typeof renderCompletion==='function')renderCompletion();}
 function refreshNetworks(){for(const n of ['mt','bt','at'])$(n+'Distance').disabled=!$(n).checked;$('position').disabled=$('projection').disabled=$('noNetwork').checked;if(typeof refreshDistanceUnits==='function')refreshDistanceUnits();}
-function scheduleDraft(){if(typeof autoStartInspectionClock==='function')autoStartInspectionClock();clearTimeout(draftTimer);draftTimer=setTimeout(()=>saveDraft().catch(e=>tell('Rascunho não salvo: '+e.message)),400);}
-async function saveDraft(){if(typeof autoStartInspectionClock==='function')autoStartInspectionClock();return fieldDraftStore().save();}
+function scheduleDraft(){if(fieldRestoring)return;if(typeof autoStartInspectionClock==='function')autoStartInspectionClock();clearTimeout(draftTimer);draftTimer=setTimeout(()=>saveDraft().catch(e=>tell('Rascunho não salvo: '+e.message)),400);}
+async function saveDraft(){if(fieldRestoring)throw Error('Aguarde a recuperação do formulário local.');if(typeof autoStartInspectionClock==='function')autoStartInspectionClock();return fieldDraftStore().save();}
 $('form').addEventListener('input',scheduleDraft);$('form').addEventListener('change',()=>{refreshNetworks();scheduleDraft();});
 for(const n of ['mt','bt','at'])$(n).onchange=()=>{
  if($(n).checked)$('noNetwork').checked=false;
@@ -178,7 +232,7 @@ const cancelEdit=document.createElement('button');cancelEdit.type='button';cance
 async function reset(){if(typeof restoreInspectionClock==='function')restoreInspectionClock();gpsGeneration++;gpsStatus('');clearTimeout(draftTimer);const inspector=$('inspector').value,feeder=$('feeder').value;HTMLFormElement.prototype.reset.call($('form'));if(typeof CampoFieldSpanQuality!=='undefined')CampoFieldSpanQuality.restore(null);$('inspector').value=inspector;$('feeder').value=feeder;sharedContext={};photos=[];origin=null;editing=null;heightMeasurement=null;plantIdentification=null;window.CampoFieldPoleCheck?.restore(null);$('formtitle').textContent='Nova árvore';cancelEdit.hidden=true;$('gpsinfo').textContent='Localização ainda não coletada.';updateMapPosition();renderPhotos();renderPlantResult();plantFeedback('');refreshNetworks();await fieldDraftStore().discard();if(typeof setFieldBaseline==='function')setFieldBaseline();if(typeof paintInspectionClock==='function')paintInspectionClock();if(typeof renderCompletion==='function')renderCompletion();}
 $('cancelEdit').onclick=async()=>{if(!editing)return;if(typeof fieldHasChanges==='function'&&fieldHasChanges()&&!confirm('Sair da edição sem salvar estas alterações? O cadastro original será mantido sem nenhuma mudança.'))return;await reset();renderRecords();view('records');tell('Edição cancelada. O cadastro original não foi alterado.');};
 $('clearDraft').onclick=async()=>{if(confirm('Limpar o rascunho atual? Registros salvos serão mantidos.'))await reset();};
-$('form').onsubmit=async e=>{e.preventDefault();if(formSaveBusy)return;formSaveBusy=true;clearTimeout(draftTimer);const button=e.submitter||$('form').querySelector('button[type="submit"]');if(!button){formSaveBusy=false;return;}button.disabled=true;let recordStored=false;$('formSaveStatus').textContent='Salvando a inspeção…';try{await checkpointDraft();
+$('form').onsubmit=async e=>{e.preventDefault();if(fieldRestoring||formSaveBusy)return;formSaveBusy=true;clearTimeout(draftTimer);const button=e.submitter||$('form').querySelector('button[type="submit"]');if(!button){formSaveBusy=false;return;}button.disabled=true;let recordStored=false;$('formSaveStatus').textContent='Salvando a inspeção…';try{await checkpointDraft();
  if(window.CampoFieldPoleCheck)await window.CampoFieldPoleCheck.prepare();
  if(!editing){
   const missing=MIN_INSPECTION_PHOTOS-inspectionPhotoCount(photos);
@@ -243,6 +297,6 @@ $('startcamera').onclick=async()=>{stopCamera();try{if(typeof DeviceOrientationE
 for(const [button,input]of [['capturebase','baseangle'],['capturetop','topangle']])$(button).onclick=()=>captureStableAngle(input,button);
 $('applyheight').onclick=()=>{const h=calc();if(h===null){$('sensorinfo').textContent='Preencha distância positiva e ângulos válidos; topo acima da base.';return;}$('height').value=h.toFixed(1);heightMeasurement={method:'tangent',angleQuality:typeof angleCaptureQuality==='undefined'?null:{...angleCaptureQuality},distanceMeasurement:{...distanceMeasurement},horizontalDistance:Number($('distance').value),baseAngle:Number($('baseangle').value),topAngle:Number($('topangle').value),measuredAt:new Date().toISOString(),confirmedByInspector:true,validated:false};scheduleDraft();$('measurement').close();};
 $('height').oninput=()=>{heightMeasurement=null;};
-window.addEventListener('DOMContentLoaded',()=>init().catch(e=>{tell('Armazenamento indisponível: '+e.message+'. Não realize coleta até corrigir.');document.querySelector('button[type=submit]').disabled=true;}));
+window.addEventListener('DOMContentLoaded',()=>init().catch(e=>{$('fieldStartupStatus').textContent='Não foi possível concluir a abertura: '+e.message; $('fieldStartupStatus').hidden=false;}));
 
 $('saveDraftOnly').onclick=async()=>{const button=$('saveDraftOnly');button.disabled=true;try{clearTimeout(draftTimer);await checkpointDraft();$('formSaveStatus').textContent='Rascunho salvo e conferido neste aparelho. Formulário e fotos mantidos abertos.';}catch(e){$('formSaveStatus').textContent='Não foi possível confirmar o rascunho: '+e.message+' Mantenha esta aba aberta.';}finally{button.disabled=false;}};

@@ -26,7 +26,7 @@ function queueStreetPreparation(reason='',delay=5000){
 async function prepareAutomaticStreets(){
  if(streetAutoRunning||!streetAutoEnabled||!streetAutomationReady||document.hidden||!navigator.onLine)return;
  if(!packageConfig&&!networkData?.features?.length)return;
- if(streetsBusy||streetDownloadPromise||networkImportBusy||centralNetworkBusy||document.getElementById('appUpdateDialog')?.open){queueStreetPreparation('aguardando operação',10000);return;}
+ if((typeof fieldStartupPhase!=='undefined'&&fieldStartupPhase)||streetsBusy||streetDownloadPromise||networkImportBusy||centralNetworkBusy||document.getElementById('appUpdateDialog')?.open){queueStreetPreparation('aguardando operação',10000);return;}
  if(!streetJobPending&&streetAreaReady(streetWorkCenter()))return;
  streetAutoRunning=true;
  try{
@@ -50,13 +50,13 @@ function streetWorkPositionChanged(){
 }
 function streetBasemapChanged(automatic){if(!automatic)streetManualMode=true;}
 function applyMapConnectivity(){
- if(!streetsInitialized||!fieldMap)return Promise.resolve();
+ if(!streetsInitialized||!fieldMap||typeof fieldRecovery!=='undefined'&&fieldRecovery)return Promise.resolve();
  const serial=++streetModeSerial;
  streetModeQueue=streetModeQueue.catch(()=>{}).then(async()=>{
   if(serial!==streetModeSerial)return;
   const online=streetConnectionOnline===null?navigator.onLine:streetConnectionOnline;
   if(online&&streetManualMode)return;
-  const target=online?'xyz':offlineStreets?'streets':'local';
+  const target=online&&!window.CampoMapGuard?.reduced('fundo')?'xyz':offlineStreets?'streets':'local';
   if($('basemap').value!==target){$('basemap').value=target;await $('basemap').onchange({automatic:true});}
   else if(target==='streets')renderStreets();
  });return streetModeQueue;

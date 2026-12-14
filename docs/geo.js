@@ -19,11 +19,41 @@ function mapPreference(key,value){
 const gpsMapInterrupted=Boolean(mapPreference(fieldGpsMoveKey));
 const preferredMapMode=mapPreference(fieldMapModeKey);
 const fieldMapBootInterrupted=Boolean(mapPreference(fieldMapBootKey));
-const fieldMapSafetyRequired=gpsMapInterrupted||fieldMapBootInterrupted||CampoMapStability.lowResource(navigator);
+const fieldStartupKey='arbora.field.startup.pending',fieldRecoveryKey='arbora.field.startup.recovery';
+const recoveryRequest=new URLSearchParams(location.search).get('recuperar');
+const fieldRecovery=recoveryRequest==='1'||(recoveryRequest!=='normal'&&Boolean(mapPreference(fieldStartupKey)||mapPreference(fieldRecoveryKey)));
+if(fieldRecovery)mapPreference(fieldRecoveryKey,'1');
+else if(recoveryRequest==='normal'){
+ mapPreference(fieldRecoveryKey,null);
+ const next=new URL(location.href);
+ next.searchParams.delete('recuperar');
+ history.replaceState(history.state,'',next);
+}
+mapPreference(fieldStartupKey,null);
+const fieldMapSafetyRequired=fieldRecovery||gpsMapInterrupted||fieldMapBootInterrupted||CampoMapStability.lowResource(navigator);
+let fieldStartupPhase=null,fieldStartupQueue=Promise.resolve();
+window.addEventListener('pagehide',()=>{
+ if(fieldStartupPhase&&mapPreference(fieldStartupKey)===fieldStartupPhase)mapPreference(fieldStartupKey,null);
+});
+
+function runFieldMapStartup(label,load){
+ fieldStartupQueue=fieldStartupQueue.then(async()=>{
+  fieldStartupPhase=label;
+  mapPreference(fieldStartupKey,label);
+  try{await load();}
+  catch(error){$('mapstatus').textContent=label+': '+error.message;console.warn(label,error);}
+  finally{
+   if(mapPreference(fieldStartupKey)===label)mapPreference(fieldStartupKey,null);
+   fieldStartupPhase=null;
+  }
+ });
+ return fieldStartupQueue;
+}
+
 let fieldMapLight=CampoMapStability.choose({manual:preferredMapMode,query:location.search,interrupted:fieldMapSafetyRequired,navigatorLike:navigator});
 let gpsMapSettle;
 mapPreference(fieldGpsMoveKey,null);
-mapPreference(fieldMapBootKey,'1');
+mapPreference(fieldMapBootKey,null);
 function trackGpsMapMove(){
  clearTimeout(gpsMapSettle);
  mapPreference(fieldGpsMoveKey,'1');
@@ -43,16 +73,68 @@ $('fieldMapLightMode').onchange=async event=>{
  if(!fieldMap)return;
  renderNetwork();renderInspectionPins();requestNetworkView();
 };
-async function initGeo(){paintMapMode();const mapGuard=window.CampoMapGuard;if(gpsMapInterrupted||fieldMapBootInterrupted||mapGuard?.reduced('fundo')){$('basemap').value='local';gpsStatus('Mapa iniciado em modo seguro após a última interrupção.');}
- if(mapGuard?.reducedList().length)gpsStatus('O mapa fechou sozinho ao desenhar '+mapGuard.names(mapGuard.previous.length?mapGuard.previous:mapGuard.reducedList())+'. Abrimos com essa parte reduzida para não travar de novo.');
+function initGeo(){
+ paintMapMode();
+ $('basemap').value='local';
+ const guard=window.CampoMapGuard;
+ if(guard?.reducedList().length)gpsStatus('A última abertura foi interrompida. O mapa reduziu '+guard.names(guard.reducedList())+'.');
  const fieldRenderer=L.canvas({tolerance:fieldMapLight?5:8,padding:fieldMapLight?.08:.15});
- fieldMap=L.map('map',{preferCanvas:true,renderer:fieldRenderer,zoomAnimation:false,markerZoomAnimation:false,fadeAnimation:false}).setView([-9.975,-67.81],14);window.CampoFieldRouteMap?.refresh();fieldMap.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');L.control.scale({imperial:false}).addTo(fieldMap);fieldMap.on('click',e=>{if(typeof consumeStreetViewClick==='function'&&consumeStreetViewClick(e))return;if(typeof consumeMapRulerClick==='function'&&consumeMapRulerClick(e))return;if(consumeRouteFieldPoint(e.latlng)||selectNetworkAt(e.latlng))return;setTreeLocation(e.latlng.lat,e.latlng.lng);});packageConfig=await req('meta','readonly',s=>s.get('gpkgConfig'));networkData=packageConfig?{type:'FeatureCollection',features:[]}:await req('meta','readonly',s=>s.get('network'));fieldMap.on('movestart',()=>{
- clearTimeout(viewportTimer);clearTimeout(queryTimer);querySerial++;
- if(networkPaintFrame!==null)cancelAnimationFrame(networkPaintFrame);
- networkPaintGeneration++;networkPaintFrame=null;
- if(inspectionPinFrame!==null)cancelAnimationFrame(inspectionPinFrame);
- inspectionPinGeneration++;inspectionPinFrame=null;
- });fieldMap.on('moveend resize',scheduleFieldViewport);networkMapping=await req('meta','readonly',s=>s.get('networkMapping'))||{};feederList=await req('meta','readonly',s=>s.get('feeders'))||[];layerVisibility=await req('meta','readonly',s=>s.get('layerVisibility'))||{};$('googleKey').value=await req('meta','readonly',s=>s.get('googleKey'))||'';$('xyzUrl').value=await req('meta','readonly',s=>s.get('xyzUrl'))||DEFAULT_XYZ;refreshFeeders();renderNetwork();updateMapPosition();renderInspectionPins();if(packageConfig){networkMapping=packageConfig.mapping;ensurePackageWorker();packageWorker.postMessage({action:'restore',config:packageConfig});}else if(networkData&&!origin)fitNetwork();await $('basemap').onchange();setTimeout(()=>mapPreference(fieldMapBootKey,null),15000);}
+ fieldMap=L.map('map',{preferCanvas:true,renderer:fieldRenderer,zoomAnimation:false,markerZoomAnimation:false,fadeAnimation:false}).setView([-9.975,-67.81],14);
+ window.CampoFieldRouteMap?.refresh();
+ fieldMap.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
+ L.control.scale({imperial:false}).addTo(fieldMap);
+ fieldMap.on('click',e=>{
+  if(typeof consumeStreetViewClick==='function'&&consumeStreetViewClick(e))return;
+  if(typeof consumeMapRulerClick==='function'&&consumeMapRulerClick(e))return;
+  if(consumeRouteFieldPoint(e.latlng)||selectNetworkAt(e.latlng))return;
+  setTreeLocation(e.latlng.lat,e.latlng.lng);
+ });
+ fieldMap.on('movestart',()=>{
+  clearTimeout(viewportTimer);clearTimeout(queryTimer);querySerial++;
+  if(networkPaintFrame!==null)cancelAnimationFrame(networkPaintFrame);
+  networkPaintGeneration++;networkPaintFrame=null;
+  if(inspectionPinFrame!==null)cancelAnimationFrame(inspectionPinFrame);
+  inspectionPinGeneration++;inspectionPinFrame=null;
+ });
+ fieldMap.on('moveend resize',scheduleFieldViewport);
+ window.addEventListener('campo-account-changed',()=>requestAnimationFrame(()=>{
+  fieldMap.invalidateSize({pan:false});
+  scheduleFieldViewport();
+ }));
+ $('mapstatus').textContent='Mapa local · toque para marcar a posição.';
+}
+
+async function restoreFieldNetwork(){
+ packageConfig=await req('meta','readonly',s=>s.get('gpkgConfig'));
+ networkMapping=packageConfig?.mapping||await req('meta','readonly',s=>s.get('networkMapping'))||{};
+ feederList=await req('meta','readonly',s=>s.get('feeders'))||[];
+ layerVisibility=await req('meta','readonly',s=>s.get('layerVisibility'))||{};
+ $('googleKey').value=await req('meta','readonly',s=>s.get('googleKey'))||'';
+ $('xyzUrl').value=await req('meta','readonly',s=>s.get('xyzUrl'))||DEFAULT_XYZ;
+ networkData=packageConfig?{type:'FeatureCollection',features:[]}:await req('meta','readonly',s=>s.get('network'));
+ refreshFeeders();
+ renderNetwork();
+ updateMapPosition();
+ if(packageConfig){await resumePackageAccess(packageConfig);return;}
+ if(networkData){if(!origin&&!$('lat').value)fitNetwork();return;}
+ $('mapstatus').textContent='Mapa local · sem uma base de rede instalada.';
+}
+
+$('recoveryOpenNetwork')?.addEventListener('click',async event=>{
+ const button=event.currentTarget;button.disabled=true;
+ try{await runFieldMapStartup('Rede do aparelho',restoreFieldNetwork);}
+ finally{button.disabled=false;}
+});
+$('recoveryOpenStreets')?.addEventListener('click',async event=>{
+ const button=event.currentTarget;button.disabled=true;
+ try{
+  await runFieldMapStartup('Ruas salvas',async()=>{
+   await initOfflineStreets();
+   $('basemap').value='streets';
+   await $('basemap').onchange({automatic:true});
+  });
+ }finally{button.disabled=false;}
+});
 function setTreeLocation(lat,lon){if(typeof consumeStreetViewClick==='function'&&consumeStreetViewClick({latlng:{lat,lng:lon}}))return;if(typeof mapRulerActive==='function'&&mapRulerActive())return;$('lat').value=lat.toFixed(7);$('lon').value=lon.toFixed(7);$('fullCoordinates').textContent=lat.toFixed(6)+', '+lon.toFixed(6);drawPin();scheduleDraft();}
 function updateMapPosition(){if(!fieldMap)return;const has=$('lat').value!==''&&$('lon').value!=='',lat=Number($('lat').value),lon=Number($('lon').value),grouped=CampoTreeMapIcon.grouped({grouped:$('grouped').value}),icon=draftTreeIcons[Number(grouped)];if(has&&Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180){if(!treeMarker){treeMarker=L.marker([lat,lon],{icon,draggable:true}).addTo(fieldMap);treeMarker.on('click',e=>{if(typeof consumeStreetViewClick==='function'&&consumeStreetViewClick(e))return;if(typeof consumeMapRulerClick==='function'&&consumeMapRulerClick(e))return;const point=e.latlng||treeMarker.getLatLng();if(!consumeRouteFieldPoint(point))selectNetworkAt(point);});treeMarker.on('dragend',()=>{const p=treeMarker.getLatLng();setTreeLocation(p.lat,p.lng);});}else{treeMarker.setLatLng([lat,lon]);if(treeMarker.options.icon!==icon)treeMarker.setIcon(icon);}if(!mapCentered){fieldMap.setView([lat,lon],fieldMapLight?16:18,{animate:false});mapCentered=true;}if(googleMap&&!$('googleMap').hidden){if(!googleTree){googleTree=new google.maps.Marker({map:googleMap,position:{lat,lng:lon},draggable:true});googleTree.addListener('click',e=>{if(typeof consumeStreetViewClick==='function'&&consumeStreetViewClick(e))return;if(typeof consumeMapRulerClick==='function'&&consumeMapRulerClick(e))return;if(!consumeRouteFieldPoint(e.latLng))selectNetworkAt(e.latLng);});googleTree.addListener('dragend',e=>setTreeLocation(e.latLng.lat(),e.latLng.lng()));}else googleTree.setPosition({lat,lng:lon});const title=grouped?'Agrupamento de árvores':'Árvore';if(googleTree.getTitle()!==title){googleTree.setTitle(title);googleTree.setIcon(grouped?{path:CampoTreeMapIcon.path(true),fillColor:'#11634f',fillOpacity:1,strokeColor:'#fff',strokeWeight:1.2,scale:1.3,anchor:new google.maps.Point(12,12)}:null);googleTree.setLabel(grouped?null:'Á');}}}
  else {if(treeMarker){fieldMap.removeLayer(treeMarker);treeMarker=null;}if(googleTree){googleTree.setMap(null);googleTree=null;}mapCentered=false;}
@@ -320,7 +402,7 @@ function renderInspectionPinsCore(){
  if(adding.length)inspectionPinFrame=requestAnimationFrame(drawChunk);else inspectionPinFrame=null;
 }
 
-function ensurePackageWorker(){if(packageWorker)return;packageWorker=new Worker('package-worker.js');packageWorker.onerror=()=>{setNetworkImportBusy(false);if(typeof centralNetworkBusy!=='undefined'){centralNetworkBusy=false;centralButtons();}$('networkImportStatus').textContent='Falha no leitor de pacotes. Verifique cache offline e suporte OPFS do navegador.';$('importLayers').disabled=false;};packageWorker.onmessage=async e=>{const m=e.data;try{if(window.CampoFieldPoleCheck?.receive(m))return;if(typeof CampoFieldSpanQuality!=='undefined'&&CampoFieldSpanQuality.handle(m))return;if(typeof handleUniversalMapSearch==='function'&&handleUniversalMapSearch(m))return;if(typeof handleCentralPackageMessage==='function'&&handleCentralPackageMessage(m))return;if(m.action==='busy'){setNetworkImportBusy(false);if(typeof handlePackageBusy==='function')handlePackageBusy(m.message);return;}if(m.action==='paused'){if(typeof handlePackagePaused==='function')handlePackagePaused();return;}if(m.action==='error')throw Error(m.message);if(m.action==='progress'){$('networkImportStatus').textContent=m.message;return;}if(m.action==='zip-list'){setNetworkImportBusy(false);$('zipOptions').hidden=false;$('zipEntry').innerHTML=m.entries.map(x=>`<option value="${x.index}">${esc(x.name)} · ${(x.size/1048576).toFixed(1)} MB</option>`).join('');$('networkImportStatus').textContent=m.entries.length+' GPKG(s) encontrados. Escolha a base.';}else if(m.action==='inspect'){setNetworkImportBusy(false);gpkgLayers=m.layers;$('gpkgOptions').hidden=false;$('geojsonFields').hidden=true;$('layerChoices').innerHTML=gpkgLayers.map((l,i)=>{const p=l.profile;const mapping=p?.mapping||automaticLayerMapping(l);return `<div class="layerchoice"><label><input type="checkbox" data-layer="${i}" checked> ${esc(l.table_name)} · ${l.count.toLocaleString('pt-BR')} feições</label><select aria-label="Classe ${esc(l.table_name)}" data-class="${i}">${['MT','BT','AT','POSTE','EQUIPAMENTO','REDE'].map(c=>`<option ${c===(p?.classification||guessClass(l.table_name,l.geometry_type_name))?'selected':''}>${c}</option>`).join('')}</select><details class="layer-fields"><summary>Referências desta camada${p?' · reconhecida':''}</summary><div class="grid">${[['feeder','Alimentador'],['pole','ID poste'],['span','ID vão'],['voltage','Tensão']].map(([key,title])=>`<label>${title}<select data-layer-field="${i}:${key}"><option value="">Não disponível</option>${l.columns.map(c=>`<option value="${esc(c)}" ${mapping[key]===c?'selected':''}>${esc(c)}</option>`).join('')}</select></label>`).join('')}</div>${p?.warning?`<p class="hint">${esc(p.warning)}</p>`:''}</details></div>`;}).join('');mappingFields([...new Set(gpkgLayers.flatMap(l=>l.columns))]);$('networkImportStatus').textContent='Confira as camadas. As referências já estão associadas por camada. Abra “Referências desta camada” apenas se precisar ajustar.';}else if(m.action==='configured'){const previous=packageConfig;await req('meta','readwrite',s=>{s.put({},'layerVisibility');s.put(m.config,'gpkgConfig');return s.put(m.config.mapping,'networkMapping');});packageConfig=m.config;layerVisibility={};networkMapping=m.config.mapping;packageReady=true;if(typeof CampoFieldSpanQuality!=='undefined')CampoFieldSpanQuality.refresh();setNetworkImportBusy(false);if(typeof centralNetworkConfigured==='function')centralNetworkConfigured(packageConfig);if(previous)packageWorker.postMessage({action:'prune',paths:[previous.path,previous.indexPath]});networkData={type:'FeatureCollection',features:[]};renderLayerControls();$('gpkgOptions').hidden=true;$('zipOptions').hidden=true;refreshFeeders();fitNetwork();requestNetworkView();$('networkImportStatus').textContent=packageConfig.count.toLocaleString('pt-BR')+' feições indexadas em disco · '+packageConfig.skipped+' ignoradas.';if(packageConfig.warnings.length)$('networkImportStatus').textContent+=' '+packageConfig.warnings.join('; ');tell('Base preparada para consulta offline por área.');if(typeof markPackageAccessReady==='function')markPackageAccessReady();}else if(m.action==='restored'){packageReady=true;if(typeof CampoFieldSpanQuality!=='undefined')CampoFieldSpanQuality.refresh();refreshFeeders();if(!origin&&!$('lat').value)fitNetwork();requestNetworkView();$('networkImportStatus').textContent=packageConfig.count.toLocaleString('pt-BR')+' feições · base em disco recuperada.';if(typeof markPackageAccessReady==='function')markPackageAccessReady();if(typeof queueStreetPreparation==='function')queueStreetPreparation('GPKG recuperado');}else if(m.action==='focus'){if(m.requestId===focusSerial)applyNetworkBounds(m.bounds);}else if(m.action==='block-summary'||m.action==='block-error'){if(typeof handleBlockSummary==='function')handleBlockSummary(m);}else if(m.action==='search-results'||m.action==='search-error'){if(typeof handleNetworkSearch==='function')handleNetworkSearch(m);}else if(m.action==='view'){if(m.requestId!==querySerial)return;networkData=m.collection;renderNetwork();if(m.capped)$('mapstatus').textContent+=' · Vista limitada: aproxime o mapa para exibir todos os detalhes.';}}catch(err){setNetworkImportBusy(false);if(typeof centralNetworkBusy!=='undefined'&&centralNetworkBusy){centralNetworkBusy=false;centralButtons();}$('networkImportStatus').textContent='Pacote: '+err.message+' Se for erro de bloqueio, feche outra aba deste aplicativo.';tell('Pacote não concluído: '+err.message);}finally{if(!['progress'].includes(m.action))$('importLayers').disabled=false;}};}
+function ensurePackageWorker(){if(packageWorker)return;packageWorker=new Worker('package-worker.js');packageWorker.onerror=()=>{if(packageAccessState==='opening'){handlePackageBusy('Leitor da rede indisponível. Toque em Retomar acesso à rede para tentar novamente.');return;}setNetworkImportBusy(false);if(typeof centralNetworkBusy!=='undefined'){centralNetworkBusy=false;centralButtons();}$('networkImportStatus').textContent='Falha no leitor de pacotes. Verifique cache offline e suporte OPFS do navegador.';$('importLayers').disabled=false;};packageWorker.onmessage=async e=>{const m=e.data;try{if(window.CampoFieldPoleCheck?.receive(m))return;if(typeof CampoFieldSpanQuality!=='undefined'&&CampoFieldSpanQuality.handle(m))return;if(typeof handleUniversalMapSearch==='function'&&handleUniversalMapSearch(m))return;if(typeof handleCentralPackageMessage==='function'&&handleCentralPackageMessage(m))return;if(m.action==='busy'){setNetworkImportBusy(false);if(typeof handlePackageBusy==='function')handlePackageBusy(m.message);return;}if(m.action==='paused'){if(typeof handlePackagePaused==='function')handlePackagePaused();return;}if(m.action==='error'){if(packageAccessState==='opening'){handlePackageBusy(m.message);return;}throw Error(m.message);}if(m.action==='progress'){$('networkImportStatus').textContent=m.message;return;}if(m.action==='zip-list'){setNetworkImportBusy(false);$('zipOptions').hidden=false;$('zipEntry').innerHTML=m.entries.map(x=>`<option value="${x.index}">${esc(x.name)} · ${(x.size/1048576).toFixed(1)} MB</option>`).join('');$('networkImportStatus').textContent=m.entries.length+' GPKG(s) encontrados. Escolha a base.';}else if(m.action==='inspect'){setNetworkImportBusy(false);gpkgLayers=m.layers;$('gpkgOptions').hidden=false;$('geojsonFields').hidden=true;$('layerChoices').innerHTML=gpkgLayers.map((l,i)=>{const p=l.profile;const mapping=p?.mapping||automaticLayerMapping(l);return `<div class="layerchoice"><label><input type="checkbox" data-layer="${i}" checked> ${esc(l.table_name)} · ${l.count.toLocaleString('pt-BR')} feições</label><select aria-label="Classe ${esc(l.table_name)}" data-class="${i}">${['MT','BT','AT','POSTE','EQUIPAMENTO','REDE'].map(c=>`<option ${c===(p?.classification||guessClass(l.table_name,l.geometry_type_name))?'selected':''}>${c}</option>`).join('')}</select><details class="layer-fields"><summary>Referências desta camada${p?' · reconhecida':''}</summary><div class="grid">${[['feeder','Alimentador'],['pole','ID poste'],['span','ID vão'],['voltage','Tensão']].map(([key,title])=>`<label>${title}<select data-layer-field="${i}:${key}"><option value="">Não disponível</option>${l.columns.map(c=>`<option value="${esc(c)}" ${mapping[key]===c?'selected':''}>${esc(c)}</option>`).join('')}</select></label>`).join('')}</div>${p?.warning?`<p class="hint">${esc(p.warning)}</p>`:''}</details></div>`;}).join('');mappingFields([...new Set(gpkgLayers.flatMap(l=>l.columns))]);$('networkImportStatus').textContent='Confira as camadas. As referências já estão associadas por camada. Abra “Referências desta camada” apenas se precisar ajustar.';}else if(m.action==='configured'){const previous=packageConfig;await req('meta','readwrite',s=>{s.put({},'layerVisibility');s.put(m.config,'gpkgConfig');return s.put(m.config.mapping,'networkMapping');});packageConfig=m.config;layerVisibility={};networkMapping=m.config.mapping;packageReady=true;if(typeof CampoFieldSpanQuality!=='undefined')CampoFieldSpanQuality.refresh();setNetworkImportBusy(false);if(typeof centralNetworkConfigured==='function')centralNetworkConfigured(packageConfig);if(previous)packageWorker.postMessage({action:'prune',paths:[previous.path,previous.indexPath]});networkData={type:'FeatureCollection',features:[]};renderLayerControls();$('gpkgOptions').hidden=true;$('zipOptions').hidden=true;refreshFeeders();fitNetwork();requestNetworkView();$('networkImportStatus').textContent=packageConfig.count.toLocaleString('pt-BR')+' feições indexadas em disco · '+packageConfig.skipped+' ignoradas.';if(packageConfig.warnings.length)$('networkImportStatus').textContent+=' '+packageConfig.warnings.join('; ');tell('Base preparada para consulta offline por área.');if(typeof markPackageAccessReady==='function')markPackageAccessReady();}else if(m.action==='restored'){packageReady=true;if(typeof CampoFieldSpanQuality!=='undefined')CampoFieldSpanQuality.refresh();refreshFeeders();if(!origin&&!$('lat').value)fitNetwork();requestNetworkView();$('networkImportStatus').textContent=packageConfig.count.toLocaleString('pt-BR')+' feições · base em disco recuperada.';if(typeof markPackageAccessReady==='function')markPackageAccessReady();if(typeof queueStreetPreparation==='function')queueStreetPreparation('GPKG recuperado');}else if(m.action==='focus'){if(m.requestId===focusSerial)applyNetworkBounds(m.bounds);}else if(m.action==='block-summary'||m.action==='block-error'){if(typeof handleBlockSummary==='function')handleBlockSummary(m);}else if(m.action==='search-results'||m.action==='search-error'){if(typeof handleNetworkSearch==='function')handleNetworkSearch(m);}else if(m.action==='view'){if(m.requestId!==querySerial)return;networkData=m.collection;renderNetwork();if(m.capped)$('mapstatus').textContent+=' · Vista limitada: aproxime o mapa para exibir todos os detalhes.';}}catch(err){if(packageAccessState==='opening')handlePackageBusy(err.message);setNetworkImportBusy(false);if(typeof centralNetworkBusy!=='undefined'&&centralNetworkBusy){centralNetworkBusy=false;centralButtons();}$('networkImportStatus').textContent='Pacote: '+err.message+' Se for erro de bloqueio, feche outra aba deste aplicativo.';tell('Pacote não concluído: '+err.message);}finally{if(!['progress'].includes(m.action))$('importLayers').disabled=false;}};}
 $('openZipEntry').onclick=()=>{setNetworkImportBusy(true);ensurePackageWorker();packageWorker.postMessage({action:'open-zip',index:Number($('zipEntry').value)});$('zipOptions').hidden=true;$('networkImportStatus').textContent='Descompactando GPKG em disco…';};
 function requestNetworkView(){clearTimeout(queryTimer);if(!packageReady||!packageConfig||!fieldMap||document.hidden||$('inspect').hidden)return;queryTimer=setTimeout(()=>{let b=fieldMap.getBounds();let bounds={west:b.getWest(),east:b.getEast(),north:b.getNorth(),south:b.getSouth()};if($('basemap').value==='google'&&googleMap?.getBounds()){const gb=googleMap.getBounds();bounds={west:gb.getSouthWest().lng(),south:gb.getSouthWest().lat(),east:gb.getNorthEast().lng(),north:gb.getNorthEast().lat()};}packageWorker.postMessage({action:'view',bounds,limit:fieldNetworkLimit(),feeders:selectedMapFeeders(),blocks:typeof activeBlockCodes==='function'?activeBlockCodes():[],visibleLayers:activeLayerNames(),search:typeof activeNetworkSearch==='function'?activeNetworkSearch():null,requestId:++querySerial});},120);}
 

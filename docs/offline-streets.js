@@ -36,12 +36,19 @@ function renderStreets(){
  const covered=streetCoverage();$('mapstatus').textContent=(covered?(offlineStreets.partial?'Ruas offline · download parcial':'Ruas offline · área salva'):'Fora da área salva · retorne à área ou baixe outra região')+' · © OpenStreetMap contributors'+(capped?' · aproxime para detalhar':'');
 }
 async function initOfflineStreets(){
- offlineStreets=await req('meta','readonly',s=>s.get('offlineStreets'))||null;const interrupted=await req('meta','readonly',s=>s.get('streetDownloadJob'));streetJobPending=Boolean(interrupted);if(!offlineStreets)offlineStreets=streetPartial(interrupted);$('resumeStreets').hidden=!interrupted;
+ if(streetsInitialized)return;
+ offlineStreets=await req('meta','readonly',s=>s.get('offlineStreets'))||null;
+ if(!offlineStreets){
+  const interrupted=await req('meta','readonly',s=>s.get('streetDownloadJob'));
+  streetJobPending=Boolean(interrupted);
+  offlineStreets=streetPartial(interrupted);
+ }else streetJobPending=Boolean(await req('meta','readonly',s=>s.getKey('streetDownloadJob')));
+ $('resumeStreets').hidden=!streetJobPending;
  fieldMap.createPane('offlineStreets');fieldMap.getPane('offlineStreets').style.zIndex=210;fieldMap.getPane('offlineStreets').style.pointerEvents='none';
  fieldMap.attributionControl.addAttribution('Ruas: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>');
  fieldMap.on('moveend zoomend',()=>{clearTimeout(streetsTimer);streetsTimer=setTimeout(renderStreets,100);});
  if(offlineStreets)$('streetStatus').textContent=(offlineStreets.partial?'Download parcial · '+offlineStreets.completed+'/'+offlineStreets.total+' partes · ':'')+offlineStreets.collection.features.length+' vias/localidades salvas · '+new Date(offlineStreets.savedAt).toLocaleString('pt-BR')+' · raio '+offlineStreets.radius+' km. Novo download substitui essa área.';
- streetsInitialized=true;if(typeof initStreetAutomation==='function')await initStreetAutomation();
+ streetsInitialized=true;if(!fieldRecovery&&typeof initStreetAutomation==='function')await initStreetAutomation();
 }
 const existingBasemapChange=$('basemap').onchange;
 $('basemap').onchange=async(options={})=>{if($('basemap').value!=='google'&&!$('googleMap').hidden&&googleMap){const c=googleMap.getCenter();fieldMap.setView([c.lat(),c.lng()],googleMap.getZoom(),{animate:false});}if(db&&streetsInitialized&&!options.automatic)await req('meta','readwrite',s=>s.put($('basemap').value,'preferredBasemap'));if($('basemap').value==='streets'){

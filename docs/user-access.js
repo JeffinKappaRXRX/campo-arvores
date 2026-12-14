@@ -34,7 +34,7 @@
     if(!r.ok)throw Error(d.error||'Acesso indisponível.');
     networkFailed=false;checked=true;required=d.required!==false;bootstrap=d.admin===true;verified=d.authenticated===true;account=verified?d.user:null;
     if(account)localStorage.setItem(profileKey,JSON.stringify(account));else localStorage.removeItem(profileKey);
-    changed();await initFieldAccess();if(epoch===authEpoch&&account&&typeof sharedPull==='function')void sharedPull();
+    changed();await initFieldAccess();if(epoch===authEpoch&&account&&typeof sharedReady!=='undefined'&&sharedReady)void sharedPull();
    }catch{
     if(epoch!==authEpoch)return;
     networkFailed=true;checked=true;verified=false;if(typeof revokeAdminPhotoGpsAccess==='function')revokeAdminPhotoGpsAccess();paint();
