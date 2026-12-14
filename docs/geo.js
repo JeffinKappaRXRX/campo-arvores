@@ -11,41 +11,47 @@ const fieldDetailRenderers=new Map();
 const FIELD_NETWORK_LIMIT=1000,FIELD_DETAIL_ZOOM=18;
 const DEFAULT_XYZ='https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}';let xyzLayer=null,packageWorker=null,packageConfig=null,packageReady=false,querySerial=0,queryTimer=null,inspectionPins=null,layerVisibility={},focusSerial=0,mapFeederFilterValue="",mapFeederFilters=[];
 
-const fieldMapModeKey='arbora.field.map.light.manual',fieldGpsMoveKey='arbora.field.gps.pending';
+const fieldMapModeKey='arbora.field.map.light.manual',fieldGpsMoveKey='arbora.field.gps.pending',fieldMapBootKey='arbora.field.map.booting';
 function mapPreference(key,value){
  try{if(value===undefined)return localStorage.getItem(key);if(value===null)localStorage.removeItem(key);else localStorage.setItem(key,value);}catch{}
  return null;
 }
 const gpsMapInterrupted=Boolean(mapPreference(fieldGpsMoveKey));
 const preferredMapMode=mapPreference(fieldMapModeKey);
-let fieldMapLight=preferredMapMode===null?new URLSearchParams(location.search).get('mapa')==='leve':preferredMapMode==='1';
+const fieldMapBootInterrupted=Boolean(mapPreference(fieldMapBootKey));
+const fieldMapSafetyRequired=gpsMapInterrupted||fieldMapBootInterrupted||CampoMapStability.lowResource(navigator);
+let fieldMapLight=CampoMapStability.choose({manual:preferredMapMode,query:location.search,interrupted:fieldMapSafetyRequired,navigatorLike:navigator});
 let gpsMapSettle;
 mapPreference(fieldGpsMoveKey,null);
+mapPreference(fieldMapBootKey,'1');
 function trackGpsMapMove(){
  clearTimeout(gpsMapSettle);
  mapPreference(fieldGpsMoveKey,'1');
  gpsMapSettle=setTimeout(()=>mapPreference(fieldGpsMoveKey,null),4000);
 }
-function fieldNetworkLimit(){return fieldMapLight?420:FIELD_NETWORK_LIMIT;}
+function fieldNetworkLimit(){return fieldMapLight?240:FIELD_NETWORK_LIMIT;}
 function paintMapMode(){
  const control=$('fieldMapLightMode');
  control.checked=fieldMapLight;
+ control.disabled=fieldMapSafetyRequired;
+ control.title=fieldMapSafetyRequired?'Modo seguro automático neste aparelho':'Agrupa mais pontos para reduzir o trabalho do mapa';
 }
 $('fieldMapLightMode').onchange=async event=>{
- fieldMapLight=event.target.checked;
+ fieldMapLight=fieldMapSafetyRequired||event.target.checked;
  mapPreference(fieldMapModeKey,fieldMapLight?'1':'0');
  paintMapMode();
  if(!fieldMap)return;
  renderNetwork();renderInspectionPins();requestNetworkView();
 };
-async function initGeo(){paintMapMode();if(gpsMapInterrupted){$('basemap').value='local';gpsStatus('Mapa iniciado com a rede local após a última interrupção.');}
- fieldMap=L.map('map',{preferCanvas:!fieldMapLight,zoomAnimation:false,markerZoomAnimation:false,fadeAnimation:false,...(fieldMapLight?{}:{renderer:L.canvas({tolerance:8,padding:.15})})}).setView([-9.975,-67.81],14);window.CampoFieldRouteMap?.refresh();fieldMap.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');L.control.scale({imperial:false}).addTo(fieldMap);fieldMap.on('click',e=>{if(typeof consumeStreetViewClick==='function'&&consumeStreetViewClick(e))return;if(typeof consumeMapRulerClick==='function'&&consumeMapRulerClick(e))return;if(consumeRouteFieldPoint(e.latlng)||selectNetworkAt(e.latlng))return;setTreeLocation(e.latlng.lat,e.latlng.lng);});packageConfig=await req('meta','readonly',s=>s.get('gpkgConfig'));networkData=packageConfig?{type:'FeatureCollection',features:[]}:await req('meta','readonly',s=>s.get('network'));fieldMap.on('movestart',()=>{
+async function initGeo(){paintMapMode();if(gpsMapInterrupted||fieldMapBootInterrupted){$('basemap').value='local';gpsStatus('Mapa iniciado em modo seguro após a última interrupção.');}
+ const fieldRenderer=L.canvas({tolerance:fieldMapLight?5:8,padding:fieldMapLight?.08:.15});
+ fieldMap=L.map('map',{preferCanvas:true,renderer:fieldRenderer,zoomAnimation:false,markerZoomAnimation:false,fadeAnimation:false}).setView([-9.975,-67.81],14);window.CampoFieldRouteMap?.refresh();fieldMap.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');L.control.scale({imperial:false}).addTo(fieldMap);fieldMap.on('click',e=>{if(typeof consumeStreetViewClick==='function'&&consumeStreetViewClick(e))return;if(typeof consumeMapRulerClick==='function'&&consumeMapRulerClick(e))return;if(consumeRouteFieldPoint(e.latlng)||selectNetworkAt(e.latlng))return;setTreeLocation(e.latlng.lat,e.latlng.lng);});packageConfig=await req('meta','readonly',s=>s.get('gpkgConfig'));networkData=packageConfig?{type:'FeatureCollection',features:[]}:await req('meta','readonly',s=>s.get('network'));fieldMap.on('movestart',()=>{
  clearTimeout(viewportTimer);clearTimeout(queryTimer);querySerial++;
  if(networkPaintFrame!==null)cancelAnimationFrame(networkPaintFrame);
  networkPaintGeneration++;networkPaintFrame=null;
  if(inspectionPinFrame!==null)cancelAnimationFrame(inspectionPinFrame);
  inspectionPinGeneration++;inspectionPinFrame=null;
- });fieldMap.on('moveend resize',scheduleFieldViewport);networkMapping=await req('meta','readonly',s=>s.get('networkMapping'))||{};feederList=await req('meta','readonly',s=>s.get('feeders'))||[];layerVisibility=await req('meta','readonly',s=>s.get('layerVisibility'))||{};$('googleKey').value=await req('meta','readonly',s=>s.get('googleKey'))||'';$('xyzUrl').value=await req('meta','readonly',s=>s.get('xyzUrl'))||DEFAULT_XYZ;refreshFeeders();renderNetwork();updateMapPosition();renderInspectionPins();if(packageConfig){networkMapping=packageConfig.mapping;ensurePackageWorker();packageWorker.postMessage({action:'restore',config:packageConfig});}else if(networkData&&!origin)fitNetwork();await $('basemap').onchange();}
+ });fieldMap.on('moveend resize',scheduleFieldViewport);networkMapping=await req('meta','readonly',s=>s.get('networkMapping'))||{};feederList=await req('meta','readonly',s=>s.get('feeders'))||[];layerVisibility=await req('meta','readonly',s=>s.get('layerVisibility'))||{};$('googleKey').value=await req('meta','readonly',s=>s.get('googleKey'))||'';$('xyzUrl').value=await req('meta','readonly',s=>s.get('xyzUrl'))||DEFAULT_XYZ;refreshFeeders();renderNetwork();updateMapPosition();renderInspectionPins();if(packageConfig){networkMapping=packageConfig.mapping;ensurePackageWorker();packageWorker.postMessage({action:'restore',config:packageConfig});}else if(networkData&&!origin)fitNetwork();await $('basemap').onchange();setTimeout(()=>mapPreference(fieldMapBootKey,null),15000);}
 function setTreeLocation(lat,lon){if(typeof consumeStreetViewClick==='function'&&consumeStreetViewClick({latlng:{lat,lng:lon}}))return;if(typeof mapRulerActive==='function'&&mapRulerActive())return;$('lat').value=lat.toFixed(7);$('lon').value=lon.toFixed(7);$('fullCoordinates').textContent=lat.toFixed(6)+', '+lon.toFixed(6);drawPin();scheduleDraft();}
 function updateMapPosition(){if(!fieldMap)return;const has=$('lat').value!==''&&$('lon').value!=='',lat=Number($('lat').value),lon=Number($('lon').value),grouped=CampoTreeMapIcon.grouped({grouped:$('grouped').value}),icon=draftTreeIcons[Number(grouped)];if(has&&Number.isFinite(lat)&&Number.isFinite(lon)&&Math.abs(lat)<=90&&Math.abs(lon)<=180){if(!treeMarker){treeMarker=L.marker([lat,lon],{icon,draggable:true}).addTo(fieldMap);treeMarker.on('click',e=>{if(typeof consumeStreetViewClick==='function'&&consumeStreetViewClick(e))return;if(typeof consumeMapRulerClick==='function'&&consumeMapRulerClick(e))return;const point=e.latlng||treeMarker.getLatLng();if(!consumeRouteFieldPoint(point))selectNetworkAt(point);});treeMarker.on('dragend',()=>{const p=treeMarker.getLatLng();setTreeLocation(p.lat,p.lng);});}else{treeMarker.setLatLng([lat,lon]);if(treeMarker.options.icon!==icon)treeMarker.setIcon(icon);}if(!mapCentered){fieldMap.setView([lat,lon],fieldMapLight?16:18,{animate:false});mapCentered=true;}if(googleMap&&!$('googleMap').hidden){if(!googleTree){googleTree=new google.maps.Marker({map:googleMap,position:{lat,lng:lon},draggable:true});googleTree.addListener('click',e=>{if(typeof consumeStreetViewClick==='function'&&consumeStreetViewClick(e))return;if(typeof consumeMapRulerClick==='function'&&consumeMapRulerClick(e))return;if(!consumeRouteFieldPoint(e.latLng))selectNetworkAt(e.latLng);});googleTree.addListener('dragend',e=>setTreeLocation(e.latLng.lat(),e.latLng.lng()));}else googleTree.setPosition({lat,lng:lon});const title=grouped?'Agrupamento de árvores':'Árvore';if(googleTree.getTitle()!==title){googleTree.setTitle(title);googleTree.setIcon(grouped?{path:CampoTreeMapIcon.path(true),fillColor:'#11634f',fillOpacity:1,strokeColor:'#fff',strokeWeight:1.2,scale:1.3,anchor:new google.maps.Point(12,12)}:null);googleTree.setLabel(grouped?null:'Á');}}}
  else {if(treeMarker){fieldMap.removeLayer(treeMarker);treeMarker=null;}if(googleTree){googleTree.setMap(null);googleTree=null;}mapCentered=false;}
@@ -293,7 +299,7 @@ function inspectionPinText(r){
 }
 function renderInspectionPins(){
  if(!fieldMap)return;const generation=++inspectionPinGeneration;if(inspectionPinFrame!==null)cancelAnimationFrame(inspectionPinFrame);
- const pinLimit=typeof fieldMapLight!=='undefined'&&fieldMapLight?80:FIELD_PIN_LIMIT;
+ const pinLimit=typeof fieldMapLight!=='undefined'&&fieldMapLight?45:FIELD_PIN_LIMIT;
  if(!inspectionPins)inspectionPins=L.layerGroup().addTo(fieldMap);
  if(!savedInspectionIcons)savedInspectionIcons=[false,true].map(grouped=>L.divIcon({className:'saved-tree-pin',html:CampoTreeMapIcon.svg(grouped),iconSize:grouped?[28,28]:[23,23],iconAnchor:grouped?[14,14]:[11,11]}));
  const list=typeof sharedReady!=='undefined'&&sharedReady?visibleSharedTrees():records.filter(r=>!r.deletedRemote),feeders=typeof selectedMapFeeders==='function'?selectedMapFeeders():[],bounds=fieldMap.getBounds().pad(.1),wanted=new Map(),visible=[];let total=0;
