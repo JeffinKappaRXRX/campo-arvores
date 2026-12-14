@@ -97,6 +97,69 @@ function searchCondition(layer,search){
  return {sql:' AND '+sql,bind};
 }
 function rowFeature(layer,row,transform){const geometry=decodeGeometry(row[layer.column_name],transform);if(!geometry)return null;delete row[layer.column_name];const id=layer.table_name+':'+row._campo_rid;delete row._campo_rid;for(const k of Object.keys(row))if(row[k] instanceof Uint8Array)delete row[k];return {type:'Feature',id,geometry,properties:{...row,_layer:layer.table_name,_class:layer.classification}};}
+function inspectionPole(m){
+ const id=String(m.pole||'').trim();
+ if(!id||id.length>100||!sourceDb||!indexDb)return null;
+ const isPoint=p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&Math.abs(p[0])<=180&&Math.abs(p[1])<85;
+ let point=isPoint(m.point)?m.point:null;
+ if(!point){
+  const points=[];
+  for(const layer of currentLayers.filter(l=>l.classification==='POSTE')){
+   const column=(layer.mapping||currentMapping)?.pole;
+   if(!column)continue;
+   const found=rows(sourceDb,'SELECT '+q(layer.column_name)+' AS geom FROM '+q(layer.table_name)+' WHERE '+q(column)+' = ? COLLATE NOCASE LIMIT 3',[id]);
+   const transform=projection(layer.srs_id);
+   for(const row of found){const g=decodeGeometry(row.geom,transform);if(g?.type==='Point'&&isPoint(g.coordinates))points.push(g.coordinates);}
+  }
+  if(points.length!==1)return null;
+  point=points[0];
+ }
+ const [lon,lat]=point,y=111195,x=y*Math.cos(lat*Math.PI/180),limit=1.5;
+ const bind=[lon+limit/x,lon-limit/x,lat+limit/y,lat-limit/y],links={};
+ for(const [i,layer] of currentLayers.entries()){
+  const network=layer.classification?.toLowerCase();
+  if(!['mt','bt','at'].includes(network))continue;
+  const hits=rows(indexDb,'SELECT r.row_id FROM spatial s CROSS JOIN refs r ON r.id=s.id WHERE s.minx<=? AND s.maxx>=? AND s.miny<=? AND s.maxy>=? AND r.layer=? LIMIT 161',[...bind,i]);
+  if(!hits.length||hits.length>160)continue;
+  const column=(layer.mapping||currentMapping)?.span;
+  const result=rows(sourceDb,'SELECT '+q(layer.column_name)+' AS _pole_geom'+(column?','+q(column)+' AS _pole_span':'')+
+   (m.details?',*':'')+' FROM '+q(layer.table_name)+' WHERE rowid IN ('+hits.map(r=>Number(r.row_id)).join(',')+')');
+  const transform=projection(layer.srs_id),close=p=>Math.hypot((p[0]-lon)*x,(p[1]-lat)*y)<=limit;
+  for(const row of result){
+   const g=decodeGeometry(row._pole_geom,transform);
+   const lines=g?.type==='LineString'?[g.coordinates]:g?.type==='MultiLineString'?g.coordinates:[];
+   if(!lines.some(line=>line.length>1&&(close(line[0])||close(line.at(-1)))))continue;
+   links[network]??=[];
+   const id=String(row._pole_span??'').trim().slice(0,100);
+   if(!id||links[network].length>=20||links[network].some(span=>(m.details?span.id:span)===id))continue;
+   if(!m.details){links[network].push(id);continue;}
+   const properties=new Map(Object.entries(row).map(([name,value])=>[routeColumnName(name),value]));
+   const value=(...names)=>names.map(name=>properties.get(name)).find(v=>v!=null&&String(v).trim());
+   const section=String(value('tipotrecho','trecho')||'').trim().replace(/^T\s*/i,'').replace(/\.0$/,'');
+   links[network].push({id,feeder:packageFeeder(layer,row,currentMapping)||'',
+    section:['1','2','3'].includes(section)?section:null,block:value('namebloco','chave','bloco')||'',
+    locality:value('localidade','municipio','cidade')||'',zone:value('zona','urbanorural')||''});
+  }
+ }
+ return links;
+}
+function inspectionSpan(m){
+ const candidates=[];
+ if(sourceDb&&typeof m.id==='string'&&m.id.length<=1000)for(const layer of currentLayers){
+  const column=(layer.mapping||currentMapping)?.span;
+  if(!column||!['MT','BT','AT','REDE'].includes(layer.classification))continue;
+  const found=rows(sourceDb,'SELECT rowid AS _campo_rid,* FROM '+q(layer.table_name)+' WHERE TRIM(CAST('+q(column)+' AS TEXT)) = ? COLLATE NOCASE LIMIT 33',[m.id]);
+  if(found.length===33)return [];
+  const transform=projection(layer.srs_id);
+  for(const row of found){
+   const feature=rowFeature(layer,row,transform);
+   if(['LineString','MultiLineString'].includes(feature?.geometry?.type)){
+    candidates.push({geometry:feature.geometry,feeder:packageFeeder(layer,row,currentMapping)});
+   }
+  }
+ }
+ return candidates;
+}
 function searchNetwork(m){
  if(!sourceDb)return postMessage({action:m.action==='universal-search'?'universal-search-results':'search-results',requestId:m.requestId,features:[],more:false});
  const groups=[];
@@ -104,15 +167,15 @@ function searchNetwork(m){
  const features=[];for(let i=0;i<33;i++)for(const group of groups)if(group[i]&&features.length<33)features.push(group[i]);
  postMessage({action:m.action==='universal-search'?'universal-search-results':'search-results',requestId:m.requestId,features:features.slice(0,32),more:features.length>32});
 }
-function queryFiltered(m){
+function queryFiltered(m,limit){
  const b=m.bounds,bind=[b.east,b.west,b.north,b.south],selection=feederSelection(m,!m.strictFeeders),filter=selection.sql;bind.push(...selection.bind);
  const onlyLayer=m.search?.layer?currentLayers.findIndex(l=>l.table_name===m.search?.layer):-1,searchLayerClause=m.search?.layer?(onlyLayer>=0?' AND r.layer='+onlyLayer:' AND 0'):'';const refs=indexDb.prepare('SELECT r.layer,r.row_id FROM spatial s CROSS JOIN refs r ON r.id=s.id WHERE s.minx<=? AND s.maxx>=? AND s.miny<=? AND s.maxy>=?'+filter+layerClause(m)+searchLayerClause).bind(bind),features=[];const pending=currentLayers.map(()=>[]),conditions=currentLayers.map(l=>combinedNetworkCondition(l,m)),transforms=currentLayers.map(l=>projection(l.srs_id));let count=0;
- const flush=()=>{for(let i=0;i<pending.length;i++){const ids=pending[i];if(!ids.length)continue;const l=currentLayers[i],condition=conditions[i];if(!m.search?.layer||m.search?.layer===l.table_name){const matches=rows(sourceDb,'SELECT rowid AS _campo_rid,* FROM '+q(l.table_name)+' WHERE rowid IN ('+ids.map(Number).join(',')+')'+condition.sql+' LIMIT '+(4001-features.length),condition.bind);for(const row of matches){const f=rowFeature(l,row,transforms[i]);if(f)features.push(f);}}pending[i]=[];}};
- try{while(refs.step()){const row=refs.get({});pending[row.layer].push(row.row_id);if(++count%500===0){flush();if(features.length>4000)break;}}if(features.length<=4000)flush();}finally{refs.finalize();}
- postMessage({action:'view',requestId:m.requestId,collection:{type:'FeatureCollection',features:features.slice(0,4000)},capped:features.length>4000});
+ const flush=()=>{for(let i=0;i<pending.length;i++){const ids=pending[i];if(!ids.length)continue;const l=currentLayers[i],condition=conditions[i];if(!m.search?.layer||m.search?.layer===l.table_name){const matches=rows(sourceDb,'SELECT rowid AS _campo_rid,* FROM '+q(l.table_name)+' WHERE rowid IN ('+ids.map(Number).join(',')+')'+condition.sql+' LIMIT '+(limit+1-features.length),condition.bind);for(const row of matches){const f=rowFeature(l,row,transforms[i]);if(f)features.push(f);}}pending[i]=[];}};
+ try{while(refs.step()){const row=refs.get({});pending[row.layer].push(row.row_id);if(++count%500===0){flush();if(features.length>limit)break;}}if(features.length<=limit)flush();}finally{refs.finalize();}
+ postMessage({action:'view',requestId:m.requestId,collection:{type:'FeatureCollection',features:features.slice(0,limit)},capped:features.length>limit});
 }
-function query(m){if(!indexDb)return;if(m.search?.text||m.blocks?.length)return queryFiltered(m);const b=m.bounds,bind=[b.east,b.west,b.north,b.south],selection=feederSelection(m,!m.strictFeeders),filter=selection.sql;bind.push(...selection.bind);let refs=rows(indexDb,'SELECT r.layer,r.row_id FROM spatial s CROSS JOIN refs r ON r.id=s.id WHERE s.minx<=? AND s.maxx>=? AND s.miny<=? AND s.maxy>=?'+filter+layerClause(m)+' LIMIT 4001',bind);const capped=refs.length>4000;if(capped){const active=currentLayers.map((l,i)=>!Array.isArray(m.visibleLayers)||m.visibleLayers.includes(l.table_name)?i:-1).filter(i=>i>=0);const quota=Math.floor(4000/Math.max(1,active.length));refs=active.flatMap(i=>rows(indexDb,'SELECT r.layer,r.row_id FROM spatial s CROSS JOIN refs r ON r.id=s.id WHERE s.minx<=? AND s.maxx>=? AND s.miny<=? AND s.maxy>=?'+filter+' AND r.layer=? LIMIT '+quota,[...bind,i]));}const features=[];for(let i=0;i<currentLayers.length;i++){const l=currentLayers[i],ids=refs.slice(0,4000).filter(r=>r.layer===i).map(r=>r.row_id);if(!ids.length)continue;const transform=projection(l.srs_id),stmt=sourceDb.prepare('SELECT rowid AS _campo_rid,* FROM '+q(l.table_name)+' WHERE rowid IN ('+ids.map(Number).join(',')+')');try{while(stmt.step()){const row=stmt.get({}),g=decodeGeometry(row[l.column_name],transform);delete row[l.column_name];const id=l.table_name+':'+row._campo_rid;delete row._campo_rid;for(const k of Object.keys(row))if(row[k] instanceof Uint8Array)delete row[k];features.push({type:'Feature',id,geometry:g,properties:{...row,_layer:l.table_name,_class:l.classification}});}}finally{stmt.finalize();}}postMessage({action:'view',requestId:m.requestId,collection:{type:'FeatureCollection',features},capped});}
-let queue=Promise.resolve();onmessage=e=>{if(e.data.action==='cancel'){cancelled=true;return;}queue=queue.then(async()=>{const m=e.data;try{cancelled=false;if(m.action==='import-remote')await importRemote(m.manifest);else if(m.action==='inspect-file'){remoteSource=null;await importFile(m.file);}else if(m.action==='zip-list'){remoteSource=null;await zipDirectory(m.file);}else if(m.action==='open-zip')await openZip(m.index);else if(m.action==='configure')await configure(m);else if(m.action==='view')query(m);else if(m.action==='focus')focus(m);else if(m.action==='search'||m.action==='universal-search')searchNetwork(m);else if(m.action==='route-reference')postMessage({action:'route-reference',requestId:m.requestId,count:await loadRouteReference(m.file)});else if(m.action==='route-network'){let referenceError='';try{await loadRouteReference();}catch(e){referenceError=e.message;}postMessage({action:'route-network',requestId:m.requestId,referenceError,...routeNetwork(m)});}else if(m.action==='block-summary')postMessage({action:'block-summary',requestId:m.requestId,items:blockSummary(m)});else if(m.action==='pause')await pausePackage();else if(m.action==='restore'){await engine();close();currentPath=m.config.path;currentIndex=m.config.indexPath;currentLayers=m.config.layers;currentMapping=m.config.mapping;sourceDb=new pool.OpfsSAHPoolDb(currentPath,'r');indexDb=new pool.OpfsSAHPoolDb(currentIndex,'r');postMessage({action:'restored'});}else if(m.action==='prune'){for(const path of m.paths||[])if(path&&path!==currentPath&&path!==currentIndex)pool.unlink(path);}else if(m.action==='remove'){close();if(currentPath)pool.unlink(currentPath);if(currentIndex)pool.unlink(currentIndex);postMessage({action:'removed'});}}catch(e){const busy=e.code==='CAMPO_PACKAGE_BUSY'||/createSyncAccessHandle|Access Handles|another open.*Handle/i.test(e.message);postMessage({action:busy?'busy':m.action==='universal-search'?'universal-search-error':m.action==='search'?'search-error':m.action==='block-summary'?'block-error':['route-network','route-reference'].includes(m.action)?'route-network-error':'error',requestId:m.requestId,message:busy?packageBusyError().message:e.message});}});};
+function query(m){if(!indexDb)return;const limit=Number.isInteger(m.limit)?Math.max(100,Math.min(4000,m.limit)):4000;if(m.search?.text||m.blocks?.length)return queryFiltered(m,limit);const b=m.bounds,bind=[b.east,b.west,b.north,b.south],selection=feederSelection(m,!m.strictFeeders),filter=selection.sql;bind.push(...selection.bind);let refs=rows(indexDb,'SELECT r.layer,r.row_id FROM spatial s CROSS JOIN refs r ON r.id=s.id WHERE s.minx<=? AND s.maxx>=? AND s.miny<=? AND s.maxy>=?'+filter+layerClause(m)+' LIMIT '+(limit+1),bind);const capped=refs.length>limit;if(capped){const active=currentLayers.map((l,i)=>!Array.isArray(m.visibleLayers)||m.visibleLayers.includes(l.table_name)?i:-1).filter(i=>i>=0);const quota=Math.floor(limit/Math.max(1,active.length));refs=active.flatMap(i=>rows(indexDb,'SELECT r.layer,r.row_id FROM spatial s CROSS JOIN refs r ON r.id=s.id WHERE s.minx<=? AND s.maxx>=? AND s.miny<=? AND s.maxy>=?'+filter+' AND r.layer=? LIMIT '+quota,[...bind,i]));}const features=[];for(let i=0;i<currentLayers.length;i++){const l=currentLayers[i],ids=refs.slice(0,limit).filter(r=>r.layer===i).map(r=>r.row_id);if(!ids.length)continue;const transform=projection(l.srs_id),stmt=sourceDb.prepare('SELECT rowid AS _campo_rid,* FROM '+q(l.table_name)+' WHERE rowid IN ('+ids.map(Number).join(',')+')');try{while(stmt.step()){const feature=rowFeature(l,stmt.get({}),transform);if(feature)features.push(feature);}}finally{stmt.finalize();}}postMessage({action:'view',requestId:m.requestId,collection:{type:'FeatureCollection',features},capped});}
+let queue=Promise.resolve(),latestView=null;onmessage=e=>{if(e.data.action==='cancel'){cancelled=true;return;}const m=e.data;if(m.action==='view')latestView=m;queue=queue.then(async()=>{if(m.action==='view'&&latestView!==m)return;try{cancelled=false;if(m.action==='import-remote')await importRemote(m.manifest);else if(m.action==='inspect-file'){remoteSource=null;await importFile(m.file);}else if(m.action==='zip-list'){remoteSource=null;await zipDirectory(m.file);}else if(m.action==='open-zip')await openZip(m.index);else if(m.action==='configure')await configure(m);else if(m.action==='view')query(m);else if(m.action==='focus')focus(m);else if(m.action==='inspection-pole'){let links=null;try{links=inspectionPole(m);}catch{}postMessage({action:'inspection-pole',requestId:m.requestId,links});}else if(m.action==='inspection-span'){let candidates=[];try{candidates=inspectionSpan(m);}catch{}postMessage({action:'inspection-span',requestId:m.requestId,candidates});}else if(m.action==='search'||m.action==='universal-search')searchNetwork(m);else if(m.action==='route-reference')postMessage({action:'route-reference',requestId:m.requestId,count:await loadRouteReference(m.file)});else if(m.action==='route-network'){let referenceError='';try{await loadRouteReference();}catch(e){referenceError=e.message;}postMessage({action:'route-network',requestId:m.requestId,referenceError,...routeNetwork(m)});}else if(m.action==='block-summary')postMessage({action:'block-summary',requestId:m.requestId,items:blockSummary(m)});else if(m.action==='pause')await pausePackage();else if(m.action==='restore'){await engine();close();currentPath=m.config.path;currentIndex=m.config.indexPath;currentLayers=m.config.layers;currentMapping=m.config.mapping;sourceDb=new pool.OpfsSAHPoolDb(currentPath,'r');indexDb=new pool.OpfsSAHPoolDb(currentIndex,'r');postMessage({action:'restored'});}else if(m.action==='prune'){for(const path of m.paths||[])if(path&&path!==currentPath&&path!==currentIndex)pool.unlink(path);}else if(m.action==='remove'){close();if(currentPath)pool.unlink(currentPath);if(currentIndex)pool.unlink(currentIndex);postMessage({action:'removed'});}}catch(e){const busy=e.code==='CAMPO_PACKAGE_BUSY'||/createSyncAccessHandle|Access Handles|another open.*Handle/i.test(e.message);postMessage({action:busy?'busy':m.action==='universal-search'?'universal-search-error':m.action==='search'?'search-error':m.action==='block-summary'?'block-error':['route-network','route-reference'].includes(m.action)?'route-network-error':'error',requestId:m.requestId,message:busy?packageBusyError().message:e.message});}});};
 
 function feederSelection(m,includeUnassigned=true){const values=[...new Set((Array.isArray(m.feeders)?m.feeders:(m.feeder?[m.feeder]:[])).map(v=>String(v).trim()).filter(Boolean))];return values.length?{sql:' AND (r.feeder IN ('+values.map(()=>'?').join(',')+')'+(includeUnassigned?" OR r.feeder=''":'')+')',bind:values}:{sql:'',bind:[]};}
 
