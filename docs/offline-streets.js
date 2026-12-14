@@ -1,5 +1,5 @@
 'use strict';
-let offlineStreets=null,streetsLayer=null,streetsTimer=null,streetsInitialized=false,streetsBusy=false,streetDownloadPromise=null,streetJobPending=false;
+let offlineStreets=null,streetsLayer=null,streetOnlineLayer=null,streetsTimer=null,streetsInitialized=false,streetsBusy=false,streetDownloadPromise=null,streetJobPending=false;
 function streetBounds(center,radius){const dy=radius/111.32,dx=radius/(111.32*Math.max(.1,Math.cos(center.lat*Math.PI/180)));return {south:Math.max(-85,center.lat-dy),north:Math.min(85,center.lat+dy),west:Math.max(-180,center.lng-dx),east:Math.min(180,center.lng+dx)};}
 function streetsFromOSM(data,allowEmpty=false){
  if(data.remark)throw Object.assign(Error('O serviço devolveu uma consulta incompleta. Aguardando para retomar.'),{retryable:true});
@@ -12,10 +12,28 @@ function streetContains(bounds,point){return Boolean(bounds&&point&&point.lat>=b
 function streetCoverage(){if(!offlineStreets||!fieldMap)return false;const c=fieldMap.getCenter();return offlineStreets.partial?(offlineStreets.partBounds||[]).some(b=>streetContains(b,c)):streetContains(offlineStreets.bounds,c);}
 function streetPartial(job){if(!job?.features?.length||!job.next)return null;return {collection:{type:'FeatureCollection',features:job.features},bounds:job.bounds,center:job.center,radius:job.radius,partial:true,completed:job.next,total:job.parts.length,partBounds:job.parts.slice(0,job.next).map(p=>streetBounds(p.center,p.radius)),savedAt:job.savedAt||new Date().toISOString()};}
 const streetFeatureBounds=new WeakMap();
+function syncStreetOnlineLayer(show){
+ if(show&&!streetOnlineLayer){
+  // Only request the visible viewport. Offline streets are downloaded as vector data.
+  streetOnlineLayer=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+   maxZoom:22,maxNativeZoom:19,keepBuffer:0,updateWhenIdle:true,updateWhenZooming:false,
+   attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+  }).addTo(fieldMap);
+ }else if(!show&&streetOnlineLayer){
+  fieldMap.removeLayer(streetOnlineLayer);streetOnlineLayer=null;
+ }
+}
 function renderStreets(){
- if(!fieldMap)return;if(streetsLayer){fieldMap.removeLayer(streetsLayer);streetsLayer=null;}
- if($('basemap').value!=='streets')return;
- if(!offlineStreets){$('mapstatus').textContent='Sem ruas salvas. Baixe a área com internet; rede e árvores locais continuam disponíveis.';return;}
+ if(!fieldMap)return;
+ const active=$('basemap').value==='streets';
+ const covered=active&&streetCoverage();
+ syncStreetOnlineLayer(active&&!covered&&navigator.onLine);
+ if(streetsLayer){fieldMap.removeLayer(streetsLayer);streetsLayer=null;}
+ if(!active)return;
+ if(!offlineStreets||!streetsInitialized){
+  $('mapstatus').textContent=navigator.onLine?'Ruas online · preparando a área para uso offline.':'Ruas ainda indisponíveis offline nesta área. A preparação começa quando a internet voltar.';
+  return;
+ }
  const b=fieldMap.getBounds(),west=b.getWest(),south=b.getSouth(),east=b.getEast(),north=b.getNorth();
  const source=offlineStreets.collection.features,visible=[];
  const limit=typeof fieldMapLight!=='undefined'&&fieldMapLight?500:1200;
@@ -33,7 +51,7 @@ function renderStreets(){
   visible.push(feature);
  }
  streetsLayer=L.geoJSON(visible,{pane:'offlineStreets',interactive:false,style:f=>({color:['motorway','trunk','primary'].includes(f.properties.highway)?'#c68c42':'#8599a3',weight:['footway','path','track'].includes(f.properties.highway)?2:4,opacity:.85}),pointToLayer:(f,p)=>L.circleMarker(p,{pane:'offlineStreets',interactive:false,radius:2,weight:0,fillOpacity:0}),onEachFeature:(f,l)=>{if(f.properties.name){l.bindTooltip(esc(f.properties.name),{permanent:(fieldMap.getZoom()>=15||Boolean(f.properties.place))&&shown++<(limit===500?28:60),direction:'center',className:'street-label',interactive:false});}}}).addTo(fieldMap);
- const covered=streetCoverage();$('mapstatus').textContent=(covered?(offlineStreets.partial?'Ruas offline · download parcial':'Ruas offline · área salva'):'Fora da área salva · retorne à área ou baixe outra região')+' · © OpenStreetMap contributors'+(capped?' · aproxime para detalhar':'');
+ $('mapstatus').textContent=(covered?(offlineStreets.partial?'Ruas offline · download parcial':'Ruas offline · área salva'):navigator.onLine?'Ruas online · fora da área salva':'Fora da área de ruas salva neste aparelho')+' · © OpenStreetMap contributors'+(capped?' · aproxime para detalhar':'');
 }
 async function initOfflineStreets(){
  if(streetsInitialized)return;
@@ -48,22 +66,24 @@ async function initOfflineStreets(){
  fieldMap.attributionControl.addAttribution('Ruas: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>');
  fieldMap.on('moveend zoomend',()=>{clearTimeout(streetsTimer);streetsTimer=setTimeout(renderStreets,100);});
  if(offlineStreets)$('streetStatus').textContent=(offlineStreets.partial?'Download parcial · '+offlineStreets.completed+'/'+offlineStreets.total+' partes · ':'')+offlineStreets.collection.features.length+' vias/localidades salvas · '+new Date(offlineStreets.savedAt).toLocaleString('pt-BR')+' · raio '+offlineStreets.radius+' km. Novo download substitui essa área.';
- streetsInitialized=true;if(!fieldRecovery&&typeof initStreetAutomation==='function')await initStreetAutomation();
+ streetsInitialized=true;
+ if($('basemap').value==='streets')renderStreets();
+ if(typeof queueStreetPreparation==='function')queueStreetPreparation('ruas salvas conferidas',1000);
 }
 const existingBasemapChange=$('basemap').onchange;
 $('basemap').onchange=async(options={})=>{if($('basemap').value!=='google'&&!$('googleMap').hidden&&googleMap){const c=googleMap.getCenter();fieldMap.setView([c.lat(),c.lng()],googleMap.getZoom(),{animate:false});}if(db&&streetsInitialized&&!options.automatic)await req('meta','readwrite',s=>s.put($('basemap').value,'preferredBasemap'));if($('basemap').value==='streets'){
  if(xyzLayer){fieldMap.removeLayer(xyzLayer);xyzLayer=null;}$('map').hidden=false;$('googleMap').hidden=true;fieldMap.invalidateSize();renderStreets();requestNetworkView();
- }else{if(streetsLayer){fieldMap.removeLayer(streetsLayer);streetsLayer=null;}await existingBasemapChange();}syncFullMapTools();if(typeof streetBasemapChanged==='function')streetBasemapChanged(options.automatic===true);};
+ }else{syncStreetOnlineLayer(false);if(streetsLayer){fieldMap.removeLayer(streetsLayer);streetsLayer=null;}await existingBasemapChange(options);}syncFullMapTools();if(typeof streetBasemapChanged==='function')streetBasemapChanged(options.automatic===true);};
 $('fitStreets').onclick=()=>{if(!offlineStreets){$('streetStatus').textContent='Baixe uma área primeiro.';return;}const b=offlineStreets.bounds;$('basemap').value='streets';$('basemap').onchange();fieldMap.fitBounds([[b.south,b.west],[b.north,b.east]]);};
 function streetParts(center,radius){
  const n=Math.ceil(radius/10);if(n===1)return [{center,radius}];const b=streetBounds(center,radius),parts=[];
  for(let y=0;y<n;y++)for(let x=0;x<n;x++)parts.push({center:{lat:b.south+(y+.5)*(b.north-b.south)/n,lng:b.west+(x+.5)*(b.east-b.west)/n},radius:11});return parts.sort((a,b)=>(a.center.lat-center.lat)**2+(a.center.lng-center.lng)**2-(b.center.lat-center.lat)**2-(b.center.lng-center.lng)**2);
 }
 async function fetchStreetPart(part){
- const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),90000);
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),55000);
  try{const bounds=streetBounds(part.center,part.radius),box=[bounds.south,bounds.west,bounds.north,bounds.east].join(','),query='[out:json][timeout:25][maxsize:134217728];(way["highway"]('+box+');node["place"]('+box+'););out geom;';
- let response;try{response=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({data:query}),signal:controller.signal});}catch(e){if(controller.signal.aborted)throw e;}
- if(!response?.ok)response=await fetch('/api/streets/area',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lat:part.center.lat,lon:part.center.lng,radius:part.radius}),signal:controller.signal});
+ let response;try{response=await fetch('/api/streets/area',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lat:part.center.lat,lon:part.center.lng,radius:part.radius}),signal:controller.signal});}catch(e){if(controller.signal.aborted)throw e;}
+ if(!response||[403,404,405].includes(response.status))response=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({data:query}),signal:controller.signal});
  if(!response.ok){let data;try{data=await response.json();}catch{}const error=Error(data?.error||'Serviço de ruas indisponível.');error.status=response.status;error.retryable=[408,429,500,502,503,504].includes(response.status);const after=Number(response.headers.get('Retry-After'));error.retryAfter=Number.isFinite(after)?Math.min(60000,after*1000):0;throw error;}
  const reader=response.body.getReader(),chunks=[];let size=0;while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>16*1024*1024){await reader.cancel();throw Error('Uma parte excedeu 16 MB. Escolha um raio menor.');}chunks.push(value);}
  return streetsFromOSM(JSON.parse(await new Blob(chunks).text()),true);
@@ -95,7 +115,7 @@ async function runStreetDownload(resume=false,options={}){
    $('streetStatus').textContent=progress+'. Pode continuar usando o app.';
    const collection=await fetchStreetPartWithRetry(job.parts[i],progress);for(const f of collection.features)merged.set(f.id,f);
    if(merged.size>150000)throw Error('Área excede 150 mil vias/localidades. Escolha um raio menor.');
-   job.features=Array.from(merged.values());job.next=i+1;job.savedAt=new Date().toISOString();delete job.retryAt;delete job.lastError;await req('meta','readwrite',s=>s.put(job,'streetDownloadJob'));
+   job.features=Array.from(merged.values());job.next=i+1;job.savedAt=new Date().toISOString();delete job.retryAt;delete job.lastError;delete job.blocked;await req('meta','readwrite',s=>s.put(job,'streetDownloadJob'));
    if(!offlineStreets||offlineStreets.partial){offlineStreets=streetPartial(job);if($('basemap').value==='streets')renderStreets();}
    if(typeof paintStreetPreparation==='function')paintStreetPreparation();
   }

@@ -12,3 +12,11 @@ assert.equal(r.status,405,'Without config.js the admin endpoint must still be re
 r=await window.fetch('/api/auth/status');
 assert.equal(r.status,200,'The inspector session check must also use the same-origin API');
 console.log('PASS Pages login routes without config.js.');
+const streetCheck = source => pages.fetch(new Request(origin+'/api/streets/area',{
+ method:'POST',headers:{Origin:source,'Content-Type':'application/json'},body:'{}'
+}),bound);
+r=await streetCheck(origin);
+assert.equal(r.status,400,'The Pages binding must carry the official origin in both the request URL and header.');
+r=await streetCheck('https://evil.test');
+assert.equal(r.status,403);
+console.log('PASS street download reaches backend area validation and rejects other origins.');

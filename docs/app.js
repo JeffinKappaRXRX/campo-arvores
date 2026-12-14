@@ -100,15 +100,18 @@ async function init(){
  void initSync().catch(error=>syncMessage(error.message,true));
  void checkPlantServer();
  if(!fieldMap)return;
+ void initStreetAutomation().catch(error=>{$('streetStatus').textContent=error.message;});
+ if(typeof initOfflineStreets==='function'&&(!fieldRecovery||recoveryPhase!=='Ruas salvas')){
+  await runFieldMapStartup('Ruas salvas',initOfflineStreets);
+ }
  if(fieldRecovery){
   $('fieldRecoveryNotice').hidden=false;
   $('retryNetworkAccess').hidden=false;
   sharedStatus('Mapa da equipe pausado na recuperação. Toque em Atualizar equipe para abrir.');
   return;
  }
- await runFieldMapStartup('Rede do aparelho',restoreFieldNetwork);
- if(typeof initOfflineStreets==='function')await runFieldMapStartup('Ruas salvas',initOfflineStreets);
  if(typeof startLiveGPS==='function')startLiveGPS();
+ await runFieldMapStartup('Rede do aparelho',restoreFieldNetwork);
  if(typeof initSharedTrees==='function')await runFieldMapStartup('Mapa da equipe',initSharedTrees);
 }
 function read(){const v={};for(const id of fields)v[id]=$(id).type==='checkbox'?$(id).checked:CampoDistanceUnits.isNetworkField(id)?CampoDistanceUnits.toMetres($(id).value):$(id).value;const poleCheck=window.CampoFieldPoleCheck;
