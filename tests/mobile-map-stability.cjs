@@ -12,6 +12,18 @@ assert.equal(stability.choose({manual:'0',interrupted:true,navigatorLike:{userAg
 assert.equal(stability.choose({manual:'1',navigatorLike:{userAgent:'Desktop',deviceMemory:8,hardwareConcurrency:8}}),true);
 assert.equal(stability.choose({manual:'0',navigatorLike:{userAgent:'Desktop',deviceMemory:8,hardwareConcurrency:8}}),false);
 
+// guarda: a etapa que estava desenhando quando a aba morreu abre reduzida na próxima vez
+const mem=()=>{const m=new Map();return {getItem:k=>m.has(k)?m.get(k):null,setItem:(k,v)=>m.set(k,String(v)),removeItem:k=>m.delete(k)};};
+{const st=mem();let g=stability.guard(st);assert.deepEqual(g.reducedList(),[]);
+ g.begin('rota');               // aba morre aqui: end() nunca roda
+ g=stability.guard(st);assert.deepEqual(g.previous,['rota']);assert.equal(g.reduced('rota'),true);assert.equal(g.reduced('pinos'),false);
+ g.begin('pinos');g.end('pinos',0);
+ g=stability.guard(st);assert.deepEqual(g.previous,[]);assert.equal(g.reduced('rota'),true,'continua reduzida por 24 h');
+ g=stability.guard(st,()=>Date.now()+25*3600*1000);assert.equal(g.reduced('rota'),false,'volta ao normal depois de 24 h');
+ g=stability.guard(null);g.begin('rede');g.end('rede',0);assert.equal(g.reduced('rede'),false,'sem armazenamento não quebra');}
+const rf=fs.readFileSync(path.join(__dirname,'..','docs','route-field.js'),'utf8');
+assert.match(rf,/if\(!lean&&geometry\.buffer\.length/,'faixa da rota fora no modo leve');
+assert.match(rf,/CampoMapGuard\?\.begin\('rota'\)/);
 const root=path.join(__dirname,'..','docs');
 const geo=fs.readFileSync(path.join(root,'geo.js'),'utf8');
 const html=fs.readFileSync(path.join(root,'index.html'),'utf8');

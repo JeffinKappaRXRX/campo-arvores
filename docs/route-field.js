@@ -603,11 +603,12 @@
 
   if(!panel.hidden)paintMap(r,fit);
  }
- function drawLeaflet(target,geometry,pane){
+ function drawLeaflet(target,geometry,pane,lean=false){
   const group=L.featureGroup().addTo(target),style={pane,interactive:false};
-  if(geometry.buffer.length&&typeof L.polygon==='function')L.polygon(geometry.buffer.map(ring=>[ring.map(([lon,lat])=>[lat,lon])]),{...style,stroke:false,fillColor:'#167da3',fillOpacity:.23,fillRule:'nonzero'}).addTo(group);
+  // No celular a faixa (um anel por trecho de vão) é o desenho mais pesado da rota: fica de fora; as linhas da rota continuam.
+  if(!lean&&geometry.buffer.length&&typeof L.polygon==='function')L.polygon(geometry.buffer.map(ring=>[ring.map(([lon,lat])=>[lat,lon])]),{...style,stroke:false,fillColor:'#167da3',fillOpacity:.23,fillRule:'nonzero'}).addTo(group);
   const outline=Object.keys(M.routeMapColors).flatMap(key=>geometry[key]).map(line=>line.map(([lon,lat])=>[lat,lon]));
-  if(outline.length)L.polyline(outline,{...style,color:M.haloColor,weight:14,opacity:.82}).addTo(group);
+  if(outline.length&&!(lean&&window.CampoMapGuard?.reduced('rota')))L.polyline(outline,{...style,color:M.haloColor,weight:14,opacity:.82}).addTo(group);
   for(const key of Object.keys(M.routeMapColors)){
    if(!geometry[key].length)continue;
    const lines=geometry[key].map(line=>line.map(([lon,lat])=>[lat,lon]));
@@ -625,13 +626,16 @@
   }
   if(typeof fieldMap!=='undefined'&&fieldMap&&fieldOverlay?.geometry!==routeGeometry){
    fieldOverlay?.group?.remove();
-   fieldOverlay={geometry:routeGeometry,group:routeGeometry?drawLeaflet(fieldMap,routeGeometry,'myInspectionRoute'):null};
+   const lean=Boolean(window.CampoMapGuard?.reduced('rota')||(typeof fieldMapLight!=='undefined'&&fieldMapLight));
+   window.CampoMapGuard?.begin('rota');
+   try{fieldOverlay={geometry:routeGeometry,group:routeGeometry?drawLeaflet(fieldMap,routeGeometry,'myInspectionRoute',lean):null};}
+   finally{window.CampoMapGuard?.end('rota');}
   }
   if(typeof google!=='undefined'&&typeof googleMap!=='undefined'&&googleMap&&googleOverlay?.geometry!==routeGeometry){
    for(const overlay of googleOverlay?.layers||[])overlay.setMap(null);
    const layers=[];
    if(routeGeometry){
-    if(routeGeometry.buffer.length){
+    if(routeGeometry.buffer.length&&!(window.CampoMapGuard?.reduced('rota')||(typeof fieldMapLight!=='undefined'&&fieldMapLight))){
      const corridor=new google.maps.Data({map:googleMap});
      corridor.addGeoJson({type:'Feature',geometry:{type:'MultiPolygon',coordinates:routeGeometry.buffer.map(ring=>[ring])},properties:{}});
      corridor.setStyle({clickable:false,fillColor:'#167da3',fillOpacity:.23,strokeWeight:0,zIndex:9});layers.push(corridor);
