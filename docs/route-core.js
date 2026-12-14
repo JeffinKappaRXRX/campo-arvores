@@ -3,6 +3,7 @@ const CampoRoutes=(()=>{
  const FULL=10000;
  const text=(value,max=100)=>String(value??'').trim().slice(0,max);
  const key=value=>text(value,100).toUpperCase();
+ const blockCode=value=>{const code=key(value);return /^(?:0|-+|SEM (?:CHAVE|BLOCO)|NULL|N[/]?A)$/.test(code)?'':code;};
  const codes=value=>[...new Set(String(value??'').toUpperCase().split(/[\s,;]+/).filter(Boolean))];
  const sections=values=>[...new Set(values.map(v=>key(v).replace(/^T\s*/, '').replace(/\.0+$/, '')).filter(v=>['1','2','3'].includes(v)))].sort();
  const sectionLabel=route=>(route.sections||[route.section]).map(s=>'T'+s).join(' + ');
@@ -48,15 +49,27 @@ const CampoRoutes=(()=>{
    locality:p.routelocality??p.localidade??p.cidade,block:p.routeblock??p.namebloco??p.bloco??p.chave,zone:['URBANO','RURAL'].includes(zone)?zone:'',section:sections([p.routesection??p.tipotrecho??p.trecho])[0]});
  }
  const metres=spans=>spans.reduce((sum,span)=>sum+span.metres,0);
+ const isInspectionComplete=(done,total)=>total>0&&done-total*.9>Math.max(1e-8,total*1e-12);
+ const plannedRouteMetres=parts=>parts.reduce((sum,part)=>sum+(part.pendingAtDispatchMetres??metres(part.spans)),0);
  const pendingColor='#ee344a',confirmedColor='#168756',haloColor='#fff4f0';
- function mapLines(spans,coverage,marked={}){
-  const lines={pending:[],confirmed:[]};
+ const routeMapColors={pending:pendingColor,confirmed:confirmedColor,historical:'#68788b',marked:'#397bdb'};
+ function mapLines(spans,coverage,{historical,awaiting,marked={}}={}){
+  const lines={pending:[],confirmed:[],historical:[],marked:[]};
   for(const span of spans){
-   const ranges=merge([...(coverage?.get(span.id)||[]),...(Object.hasOwn(marked,span.id)?marked[span.id]:[])]);
-   for(const [state,items] of [['pending',remaining(ranges)],['confirmed',ranges]])
+   const confirmed=merge(coverage?.get(span.id)||[]);
+   const history=uncoveredRanges(historical?.get(span.id)||[],confirmed);
+   const saved=[...confirmed,...history];
+   const staged=uncoveredRanges([...(awaiting?.get(span.id)||[]),...(Object.hasOwn(marked,span.id)?marked[span.id]:[])],saved);
+   const pending=remaining([...saved,...staged]);
+   for(const [state,items] of Object.entries({pending,confirmed,historical:history,marked:staged}))
     for(const [a,b] of items)lines[state].push(portion(span,a,b));
   }
   return lines;
+ }
+ function uncoveredRanges(ranges,covered){
+  if(!ranges.length)return [];
+  const gaps=remaining(covered);
+  return merge(ranges).flatMap(([start,end])=>gaps.map(([a,b])=>[Math.max(a,start),Math.min(b,end)]).filter(([a,b])=>a<b));
  }
  function streetDirections(destination,origin,waypoints=[]){
   const coords=([lon,lat])=>lat.toFixed(6)+','+lon.toFixed(6);
@@ -124,6 +137,141 @@ const CampoRoutes=(()=>{
   }
   return result;
  }
+ function routeTreeMatcher(groups){
+  const byId=new Map(),grid=new Map(),wide=[],cell=.003;
+  const add=(map,id,value)=>{
+   if(!map.has(id))map.set(id,[]);
+   map.get(id).push(value);
+  };
+  for(const {spans,buffer} of groups){
+   const metres=bufferMetres(buffer),dy=metres/111000;
+   for(const span of spans){
+    const feeder=key(span.feeder),lat=span.line.map(p=>p[1]),lon=span.line.map(p=>p[0]);
+    const spanId=key(span.id);
+    if(spanId)add(byId,spanId,feeder);
+    const dx=dy/Math.max(.01,Math.cos(Math.max(...lat.map(Math.abs))*Math.PI/180));
+    const left=Math.floor((Math.min(...lon)-dx)/cell),right=Math.floor((Math.max(...lon)+dx)/cell);
+    const bottom=Math.floor((Math.min(...lat)-dy)/cell),top=Math.floor((Math.max(...lat)+dy)/cell);
+    const candidate={feeder,metres,line:{type:'LineString',coordinates:span.line}};
+    if((right-left+1)*(top-bottom+1)>64){wide.push(candidate);continue;}
+    for(let x=left;x<=right;x++)for(let y=bottom;y<=top;y++)add(grid,x+':'+y,candidate);
+   }
+  }
+  return tree=>{
+   const feeder=key(tree.feeder||tree.alimentador),span=key(tree.span||tree.vao);
+   const matches=value=>!feeder||!value||feeder===value;
+   if(byId.get(span)?.some(matches))return true;
+   if(span||tree.lat==null||tree.lon==null||tree.lat===''||tree.lon==='')return false;
+   const lat=Number(tree.lat),lon=Number(tree.lon);
+   const local=grid.get(Math.floor(lon/cell)+':'+Math.floor(lat/cell))||[];
+   return [...local,...wide].some(item=>matches(item.feeder)&&
+    (CampoSpanQuality.measure(lat,lon,item.line)?.metres??Infinity)<=item.metres);
+  };
+ }
+ // Area review only selects whole spans. Check every open interval between crossings
+ // so a line whose endpoints lie inside a concave boundary is handled correctly.
+ function spansInsideArea(spans,ring){
+  const cross=(ax,ay,bx,by)=>ax*by-ay*bx;
+  const edges=ring.map((point,i)=>[point,ring[(i+1)%ring.length]]);
+  const eps=1e-9;
+  const contains=([x,y])=>{
+   let inside=false;
+   for(const [[ax,ay],[bx,by]] of edges){
+    const dx=bx-ax,dy=by-ay;
+    if(Math.abs(cross(dx,dy,x-ax,y-ay))<=eps*Math.hypot(dx,dy)&&x>=Math.min(ax,bx)-eps&&x<=Math.max(ax,bx)+eps&&y>=Math.min(ay,by)-eps&&y<=Math.max(ay,by)+eps)return true;
+    if((ay>y)!==(by>y)&&x<ax+(y-ay)*dx/dy)inside=!inside;
+   }
+   return inside;
+  };
+  if(ring.length<3||Math.abs(edges.reduce((sum,[[ax,ay],[bx,by]])=>sum+cross(ax-ring[0][0],ay-ring[0][1],bx-ring[0][0],by-ring[0][1]),0))<eps*eps)return [];
+  const xs=ring.map(p=>p[0]),ys=ring.map(p=>p[1]);
+  const west=Math.min(...xs),east=Math.max(...xs),south=Math.min(...ys),north=Math.max(...ys);
+  return spans.filter(({line})=>{
+   if(!line.every(([x,y])=>x>=west-eps&&x<=east+eps&&y>=south-eps&&y<=north+eps&&contains([x,y])))return false;
+   for(let i=1;i<line.length;i++){
+    const [x,y]=line[i-1],dx=line[i][0]-x,dy=line[i][1]-y,cuts=[0,1];
+    for(const [[ax,ay],[bx,by]] of edges){
+     const ex=bx-ax,ey=by-ay,den=cross(dx,dy,ex,ey);
+     if(Math.abs(den)<=eps*eps)continue;
+     const t=cross(ax-x,ay-y,ex,ey)/den,u=cross(ax-x,ay-y,dx,dy)/den;
+     if(t>0&&t<1&&u>=-eps&&u<=1+eps)cuts.push(t);
+    }
+    cuts.sort((a,b)=>a-b);
+    for(let j=1;j<cuts.length;j++){
+     const mid=(cuts[j-1]+cuts[j])/2;
+     if(!contains([x+mid*dx,y+mid*dy]))return false;
+    }
+   }
+   return true;
+  });
+ }
+ function spanAtPoint(spans,point,radius){
+  const y=111195,x=y*Math.cos(point[1]*Math.PI/180);
+  let picked=null,best=Infinity,second=Infinity;
+  for(const span of spans){
+   let nearest=Infinity;
+   for(let i=1;i<span.line.length;i++){
+    const [a,b]=[span.line[i-1],span.line[i]];
+    const ax=(a[0]-point[0])*x,ay=(a[1]-point[1])*y,bx=(b[0]-point[0])*x,by=(b[1]-point[1])*y;
+    if((ax>radius&&bx>radius)||(ax< -radius&&bx< -radius)||(ay>radius&&by>radius)||(ay< -radius&&by< -radius))continue;
+    const dx=bx-ax,dy=by-ay,length=dx*dx+dy*dy;
+    const t=length?Math.max(0,Math.min(1,(-ax*dx-ay*dy)/length)):0;
+    nearest=Math.min(nearest,Math.hypot(ax+t*dx,ay+t*dy));
+   }
+   if(nearest<best){second=best;best=nearest;picked=span;}
+   else second=Math.min(second,nearest);
+  }
+  return best<=radius&&second-best>=1?picked:null;
+ }
+ // Treat the tapped spans as the first and last whole edges. A branch outside
+ // the connecting path never adds coverage, and a loop with two paths requires review.
+ function networkTrail(spans,startId,endId){
+  const start=spans.find(s=>s.id===startId),end=spans.find(s=>s.id===endId);
+  if(!start||!end||start.feeder!==end.feeder)return null;
+  if(start===end)return {spans:[start],junctions:new Set()};
+  const nodes=new Map(),starts=new Map();
+  const endpoint=p=>p.map(n=>n.toFixed(5)).join(',');
+  const add=(a,b,span)=>{
+   if(!nodes.has(a))nodes.set(a,[]);
+   if(!nodes.has(b))nodes.set(b,[]);
+   nodes.get(a).push({to:b,span});nodes.get(b).push({to:a,span});
+  };
+  for(const span of spans){
+   if(span.feeder!==start.feeder)continue;
+   const a=endpoint(span.line[0]),b=endpoint(span.line.at(-1));
+   if(span===start||span===end){
+    const middle='span:'+span.id;
+    starts.set(span.id,middle);add(a,middle,span);add(middle,b,span);
+   }else if(a!==b)add(a,b,span);
+  }
+  const from=starts.get(startId),to=starts.get(endId),queue=[from],prev=new Map([[from,null]]);
+  for(let i=0;i<queue.length&&!prev.has(to);i++)for(const link of nodes.get(queue[i])||[]){
+   if(!prev.has(link.to)){prev.set(link.to,{node:queue[i],span:link.span});queue.push(link.to);}
+  }
+  if(!prev.has(to))return null;
+  const vertices=[to],path=[];
+  for(let n=to;n!==from;){
+   const link=prev.get(n);
+   path.push({span:link.span,from:link.node});vertices.push(link.node);n=link.node;
+  }
+  const pathIndex=new Map(vertices.map((v,i)=>[v,i])),seen=new Set();
+  for(const [vertex,i] of pathIndex)for(const link of nodes.get(vertex)){
+   const j=pathIndex.get(link.to),neighbor=prev.get(vertex)?.node===link.to?prev.get(vertex):prev.get(link.to)?.node===vertex?prev.get(link.to):null;
+   if(j!==undefined){
+    if(Math.abs(i-j)!==1||neighbor?.span!==link.span)return null;
+    continue;
+   }
+   if(seen.has(link.to))continue;
+   const branch=[link.to];seen.add(link.to);
+   for(let at=0;at<branch.length;at++)for(const next of nodes.get(branch[at])){
+    if(pathIndex.has(next.to)){
+     if(next.to!==vertex)return null;
+    }else if(!seen.has(next.to)){seen.add(next.to);branch.push(next.to);}
+   }
+  }
+  path.reverse();
+  return {spans:path.map(step=>step.span),junctions:new Set(path.filter(step=>nodes.get(step.from).length>2).map(step=>step.span.id))};
+ }
  function matchedRanges(spans,previous,position){
   const lat=previous[1],y=111195,x=y*Math.cos(lat*Math.PI/180);
   const local=p=>[(p[0]-previous[0])*x,(p[1]-lat)*y];
@@ -149,14 +297,21 @@ const CampoRoutes=(()=>{
    const valid=ranges.map(([a,b])=>[Math.round(FULL*a/offset),Math.round(FULL*b/offset)]).filter(([a,b])=>a<b);
    if(valid.length)results.push({spanId:span.id,ranges:merge(valid)});
   }
-  // GPS cannot reliably distinguish overlapping or parallel candidate spans.
-  const ids=new Map(spans.map(s=>[s.id,s]));
-  return results.filter((result,i)=>results.every((other,j)=>{
-   if(i===j)return true;
-   const a=ids.get(result.spanId),b=ids.get(other.spanId);
-   return [a.line[0],a.line.at(-1)].some(p=>[b.line[0],b.line.at(-1)].some(q=>distance(p,q)<3))&&
-    !(distance(a.line[0],b.line[0])<3&&distance(a.line.at(-1),b.line.at(-1))<3);
-  }));
+  if(results.length<2)return results;
+  // A GPS sample may cross several consecutive spans. Separate or overlapping paths remain ambiguous.
+  const byId=new Map(spans.map(span=>[span.id,span]));
+  const endpoints=results.map(({spanId})=>{const {line}=byId.get(spanId);return [line[0],line.at(-1)];});
+  const links=endpoints.map(()=>[]);
+  for(let i=0;i<endpoints.length;i++)for(let j=i+1;j<endpoints.length;j++){
+   const [a,b]=endpoints[i],[c,d]=endpoints[j];
+   const ac=distance(a,c)<3,ad=distance(a,d)<3,bc=distance(b,c)<3,bd=distance(b,d)<3;
+   if(ac&&bd||ad&&bc)return [];
+   if(ac||ad||bc||bd){links[i].push(j);links[j].push(i);}
+  }
+  if(links.some(neighbours=>neighbours.length>2))return [];
+  const reached=new Set([0]),queue=[0];
+  for(const i of queue)for(const j of links[i])if(!reached.has(j)){reached.add(j);queue.push(j);}
+  return reached.size===results.length?results:[];
  }
  function routeParts(spans){
   const parts=[];let part=[],bytes=0;
@@ -203,6 +358,100 @@ const CampoRoutes=(()=>{
   }
   return result;
  }
+ // Direct the selected network from the confirmed substation outlet. Unrooted, cyclic
+ // or disconnected sections remain available for manual/GPS inspection.
+ function directedRoute(spans,outlet){
+  if(!Array.isArray(outlet)||outlet.length!==2||!outlet.every(Number.isFinite))return null;
+  const nodes=new Map(),pointKey=p=>p.map(n=>n.toFixed(5)).join(',');
+  const node=p=>{
+   const id=pointKey(p);
+   if(!nodes.has(id))nodes.set(id,{id,point:p,edges:[],depth:0,children:[]});
+   return nodes.get(id);
+  };
+  for(const span of spans){
+   const a=node(span.line[0]),b=node(span.line.at(-1)),edge={span,a,b};
+   a.edges.push(edge);b.edges.push(edge);
+  }
+  const roots=[...nodes.values()].filter(n=>n.edges.length===1&&n.edges[0].span.section==='1')
+   .map(n=>({n,d:distance(n.point,outlet)})).filter(x=>x.d<=35).sort((a,b)=>a.d-b.d);
+  if(!roots.length||roots.length>1&&roots[1].d-roots[0].d<3)return null;
+  const root=roots[0].n,feeder=root.edges[0].span.feeder,walk=[root],seen=new Set([root]);
+  for(let at=0;at<walk.length;at++){
+   const n=walk[at];
+   for(const edge of n.edges){
+    if(edge===n.parent||edge.span.feeder!==feeder)continue;
+    const next=edge.a===n?edge.b:edge.a;
+    if(seen.has(next))return null;
+    seen.add(next);walk.push(next);next.parent=edge;
+    const directed={edge,from:n,to:next};
+    n.children.push(directed);
+   }
+  }
+  const orderOf=link=>Number(link.edge.span.section)||4;
+  for(const n of [...walk].reverse()){
+   n.children.sort((a,b)=>orderOf(a)-orderOf(b)||(b.edge.span.metres+b.to.depth)-(a.edge.span.metres+a.to.depth)||a.edge.span.id.localeCompare(b.edge.span.id));
+   if(n.children.length)n.depth=n.children[0].edge.span.metres+n.children[0].to.depth;
+  }
+  return {root,feeder};
+ }
+ function lateralKeySpans(spans,outlet){
+  const network=directedRoute(spans,outlet);
+  if(!network)return null;
+  const pending=[{node:network.root,lateral:false,block:'',keyed:false}],held=new Set();
+  for(let at=0;at<pending.length;at++){
+   const parent=pending[at];
+   for(const [i,{edge,to}] of parent.node.children.entries()){
+    const span=edge.span,block=blockCode(span.block),lateral=parent.lateral||i>0;
+    const keyed=lateral&&Boolean(block)&&(parent.keyed||block!==parent.block);
+    if(keyed)held.add(span.id);
+    pending.push({node:to,lateral,block,keyed});
+   }
+  }
+  return held;
+ }
+ function outletOrder(spans,outlet){
+  const network=directedRoute(spans,outlet);
+  if(!network)return spans;
+  const pending=[...network.root.children].reverse(),oriented=[],seen=new Set();
+  while(pending.length){
+   const {edge,from,to}=pending.pop();
+   oriented.push({...edge.span,reverse:edge.b===from});
+   seen.add(edge.span.id);
+   for(let i=to.children.length-1;i>=0;i--)pending.push(to.children[i]);
+  }
+  return [...oriented,...spans.filter(span=>!seen.has(span.id))];
+ }
+ function keySections(spans,outlet){
+  const network=directedRoute(spans,outlet);
+  if(!network)return [];
+  const {root,feeder}=network;
+  const byKey=new Map(),pending=root.children.map(child=>({child,segment:null,branch:false}));
+  for(let index=0;index<pending.length;index++){
+   const {child,segment,branch}=pending[index],{edge,from,to}=child,code=edge.span.block;
+   let part=segment;
+   if(code&&(!part||part.code!==code||branch)){
+    part={id:edge.span.id,code,branch,start:from.point,end:to.point,ids:[],metres:0};
+    if(!byKey.has(code))byKey.set(code,[]);
+    byKey.get(code).push(part);
+   }
+   if(part&&code){
+    part.ids.push(edge.span.id);part.end=to.point;part.metres+=edge.span.metres;
+   }
+   for(const [i,next] of to.children.entries()){
+    const diverges=i>0;
+    pending.push({child:next,segment:code?part:null,branch:diverges});
+   }
+  }
+  const counts=new Map();
+  for(const span of spans)if(span.feeder===feeder&&span.block)counts.set(span.block,(counts.get(span.block)||0)+1);
+  return [...byKey].flatMap(([code,segments])=>segments.reduce((n,part)=>n+part.ids.length,0)===counts.get(code)?[{code,segments}]:[]);
+ }
+ function keyProgress(section,cover){
+  return section.segments.map(segment=>{
+   const ranges=segment.ids.flatMap(spanId=>remaining(cover?.get(spanId)).map(([start,end])=>({spanId,start,end})));
+   return {...segment,closed:!ranges.length,ranges};
+  });
+ }
  function bounds(intervals){
   return intervals.map(([start,end])=>{
    if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end>FULL||start>=end)throw Error('Faixa de cobertura inválida.');
@@ -224,9 +473,11 @@ const CampoRoutes=(()=>{
   if(cursor<FULL)out.push([cursor,FULL]);
   return out;
  }
- function coverage(spans,visits,filter=()=>true){
+ function coverage(spans,visits,filter=()=>true,baseline=[]){
   const byId=new Map(spans.map(s=>[s.id,s])),bySpan=new Map(),shared=new Map();
   const append=(map,id,range)=>{if(!map.has(id))map.set(id,[]);map.get(id).push(range);};
+  // The consolidated baseline already belongs to specific vãos; it must not be copied to parallel circuits again.
+  for(const {spanId,start,end} of baseline)if(byId.has(spanId))append(bySpan,spanId,[start,end]);
   for(const visit of visits.filter(filter))for(const {spanId,start,end} of visit.ranges){
    const base=byId.get(spanId);if(!base)continue;
    append(bySpan,spanId,[start,end]);
@@ -250,7 +501,11 @@ const CampoRoutes=(()=>{
  const lengthIn=(intervals,metres)=>intervals.reduce((sum,[a,b])=>sum+(b-a)*metres/FULL,0);
  function dailyCoverage(spans,visits){
   const days=new Map(),seen=new Map(),lengths=new Map(spans.map(s=>[s.id,s.metres]));
-  for(const visit of visits){if(!days.has(visit.day))days.set(visit.day,[]);days.get(visit.day).push(visit);}
+  for(const visit of visits){
+   if(visit.closeRoute)continue;
+   if(!days.has(visit.day))days.set(visit.day,[]);
+   days.get(visit.day).push(visit);
+  }
   return [...days.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([day,entries])=>{
    const result=coverage(spans,entries);
    let metres=0,sharedMetres=0;
@@ -262,6 +517,32 @@ const CampoRoutes=(()=>{
    return {day,metres,sharedMetres,track:entries.reduce((n,v)=>n+(v.trackMetres||0),0)};
   });
  }
+ function explicitClosure(visits){
+  return visits.reduce((first,visit)=>visit.closeRoute&&(!first||visit.endedAt<first.endedAt)?visit:first,null);
+ }
+ function completion(spans,visits,daily){
+  const explicit=explicitClosure(visits);
+  if(explicit)return explicit;
+  const total=metres(spans);
+  let covered=0;
+  const full=total>0&&(daily||dailyCoverage(spans,visits)).find(entry=>{
+   covered+=entry.metres;
+   return covered>=total-Math.max(1e-9,total*1e-12);
+  });
+  if(!full)return null;
+  const reason=visits.find(visit=>visit.day===full.day&&visit.ranges.length&&visit.reason)?.reason;
+  return {day:full.day,reason};
+ }
+ function routeDeadline(parts){
+  return schedule(parts[0]?.plan,plannedRouteMetres(parts)).at(-1)?.day||'';
+ }
+ const finishedLate=(closure,deadline)=>Boolean(deadline&&closure?.day>deadline);
+ function routeStatusLines(spans,closure,deadline,staging){
+  if(!closure)return mapLines(spans,null,staging);
+  const covered=closedCoverage(spans);
+  return finishedLate(closure,deadline)?mapLines(spans,null,{historical:covered}):mapLines(spans,covered);
+ }
+ const closedCoverage=spans=>new Map(spans.map(span=>[span.id,[[0,FULL]]]));
  function routePlan(raw){
   const date=String(raw?.start||''),start=new Date(date+'T12:00:00Z'),metresPerDay=Number(raw?.metresPerDay);
   if(!/^20\d\d-\d\d-\d\d$/.test(date)||!Number.isFinite(+start)||start.toISOString().slice(0,10)!==date||
@@ -309,6 +590,6 @@ const CampoRoutes=(()=>{
   return ({'URBANO:1':1,'URBANO:2':1,'URBANO:3':2,'RURAL:1':3,'RURAL:2':3,'RURAL:3':4})[key(zone)+':'+key(section).replace(/^T/,'').trim()]||0;
  }
  const day=at=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(at));
- return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,campaignParts,pendingPaths,roadStops,matchedRanges,metres,mapLines,dailyCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,streetDirections,routeParts,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
+ return {FULL,DEFAULT_BUFFER,bufferMetres,bufferRings,routeTreeMatcher,spansInsideArea,spanAtPoint,networkTrail,campaignParts,pendingPaths,roadStops,matchedRanges,metres,isInspectionComplete,plannedRouteMetres,mapLines,routeStatusLines,dailyCoverage,explicitClosure,completion,routeDeadline,finishedLate,closedCoverage,routePlan,schedule,capacity,pendingColor,confirmedColor,haloColor,routeMapColors,streetDirections,routeParts,blockCode,outletOrder,lateralKeySpans,keySections,keyProgress,text,key,codes,sections,sectionLabel,identifier,distance,first,last,span,feature,order,merge,remaining,coverage,portion,trailMetres,phase,day};
 })();
 if(typeof module!=='undefined')module.exports=CampoRoutes;

@@ -21,7 +21,7 @@
 #routeCandidates small{display:block;margin-top:.15rem}
 #routeNetworkStatus,#routePlannerStatus{overflow-wrap:anywhere}
 #routeMapLegend,#fieldRouteMapLegend{font-weight:700;line-height:1.45}
-.route-legend-mark::before{content:'';display:inline-block;width:1.4em;height:.32em;background:#ee344a;box-shadow:0 0 0 2px #fff4f0;border-radius:.2em;margin-right:.6em;vertical-align:.18em}
+.route-legend-mark::before{content:'';display:inline-block;width:1.4em;height:.32em;background:var(--route-legend-color,#ee344a);box-shadow:0 0 0 2px #fff4f0;border-radius:.2em;margin-right:.6em;vertical-align:.18em}
 #fieldRouteMapLegend{font-size:clamp(.67rem,1.4vw,.82rem)}
 #fieldRouteStreet a,#routeRoad a{display:inline-block;padding:.6rem .85rem;border:1px solid currentColor;border-radius:.55rem;text-decoration:none}
 
@@ -38,3 +38,18 @@
 .route-return-dialog form,.route-return-dialog label{display:grid;gap:.4rem}
 .route-return-dialog form{gap:.8rem}
 .route-return-dialog textarea{width:100%;resize:vertical;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:.5rem;padding:.55rem}
+
+#fieldRouteCoverage{margin:.8rem 0}
+#fieldRouteKeys{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:.4rem;margin:.5rem 0}
+#fieldRouteKeys button{text-align:left;padding:.5rem .65rem}
+#fieldRouteKeys button small{display:block;font-weight:400}
+#fieldRouteMapSelection{scroll-margin-top:.8rem;margin:.6rem 0}
+#fieldRouteMapSelection button[aria-pressed=true]{outline:2px solid #338c69;outline-offset:-2px}
+#fieldRouteSpanGroup{max-width:26rem}
+#fieldRouteOnMap{display:none}
+.map-expanded #fieldRouteOnMap:not([hidden]){display:block;position:absolute;z-index:800;left:12px;bottom:72px;max-width:min(580px,calc(100% - 24px));padding:.45rem .6rem;border:1px solid var(--line);border-radius:12px;background:var(--card,#16372b);box-shadow:0 3px 12px #0005}
+#fieldRouteOnMap .route-buttons{gap:.35rem}
+#fieldRouteOnMap button{padding:.38rem .6rem;min-height:34px;font-size:.77rem}
+#fieldRouteOnMap p{font-size:.78rem;margin:.3rem 0 0}
+#fieldRouteOnMap p:empty,#fieldRouteOnMap .route-buttons:not(:has(button:not([hidden]))){display:none}
+#fieldRouteOnMap #fieldRouteMapSelection{margin:.3rem 0 0}

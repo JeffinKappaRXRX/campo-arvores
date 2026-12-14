@@ -15,7 +15,7 @@
   [/torres/i,'postes','POSTE',11,true,true,false,dot('#3a0f33','#c64f95',6)],
   [/postes?_?transmiss/i,'postes','POSTE',12,true,true,false,dot('#3a0f33','#d98cc0',6)],
   [/postes?_?ornamen/i,'postes','POSTE',16,false,false,false,dot('#555','#ccc',5)],
-  [/13_?postes|^postes?$/i,'postes','POSTE',15,true,true,false,dot('#000','#fff',7)],
+  [/13_?postes|^(?:postes?(?:[ _-]+gerais?)?|gerais?[ _-]+postes?)$/i,'postes','POSTE',15,true,true,false,dot('#000','#fff',7)],
   [/estrutura_?civil/i,'postes','POSTE',15,false,false,false,dot('#444','#a7a7a7',5)],
   [/\b10_ip\b/i,'postes','POSTE',17,false,false,false,dot('#6b5a00','#f2d94e',4)],
   [/transformador/i,'equip','EQUIPAMENTO',15,true,true,false,dot('#fff','#1f3a93',7),'square'],
