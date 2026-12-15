@@ -161,6 +161,7 @@ function currentGPS(){
   {enableHighAccuracy:true,timeout:20000,maximumAge:5000});
  });
 }
+const GPS_CENTER_ZOOM=20;
 async function refreshGPS(placeTree=false){
  if(gpsBusy)return;
  gpsBusy=true;
@@ -186,13 +187,14 @@ async function refreshGPS(placeTree=false){
   if(typeof acceptLiveGPSPosition==='function')acceptLiveGPSPosition(position,false);
   if(fieldMap&&!$('map').hidden){
    const zoom=fieldMap.getZoom();
-   const targetZoom=Math.max(light?15:16,zoom);
+   // Centralizar/capturar GPS enquadra perto do chão (escala de ~10 m), sem afastar quem já está mais perto.
+   const targetZoom=Math.max(GPS_CENTER_ZOOM,zoom);
    if(targetZoom!==zoom||fieldMap.getCenter().distanceTo([position.lat,position.lon])>=2){
     fieldMap.setView([position.lat,position.lon],targetZoom,{animate:false});
    }
   }
   if(googleMap&&!$('googleMap').hidden){
-   const center={lat:position.lat,lng:position.lon},zoom=Math.max(17,googleMap.getZoom()||17);
+   const center={lat:position.lat,lng:position.lon},zoom=Math.max(GPS_CENTER_ZOOM,googleMap.getZoom()||GPS_CENTER_ZOOM);
    if(googleMap.moveCamera)googleMap.moveCamera({center,zoom});
    else{googleMap.setCenter(center);googleMap.setZoom(zoom);}
   }
