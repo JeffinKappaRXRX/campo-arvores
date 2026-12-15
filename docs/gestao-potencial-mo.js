@@ -119,12 +119,13 @@
   const us=Number($('pmoUs').value)||0,usValue=Number($('pmoUsValue').value)||0,price=us*usValue;
   const pay=C.money({motoqueiros:count,mensal:Number($('pmoMonthly').value)||0,start,end});
   const costPoint=total.covered?pay.total/total.covered:0;
+  const waiting=$('pmoMode').value==='real'&&!live&&!liveError;
   $('pmoSummary').innerHTML=[
    tile('Pontos MO PODA no recorte',num(total.points),`${num(total.mapped)} já mapeados · ${num(total.check)} a verificar · ${num(total.noId)} sem ID`),
    tile('Pontos a mapear (potencial)',num(total.todo),`MO potencial ${num(total.todoMo)} · ${pct(total.todo,total.points)} dos pontos`,true),
    tile('Valor do potencial · por poste | por MO',brl(total.todo*price)+' | '+brl(total.todoMo*price),`${num(total.todo)} postes ou ${num(total.todoMo)} MO × ${brl2(price)} (${String(us).replace('.',',')} US × ${brl2(usValue)})`),
    tile('MO que já saiu da conta',num(total.mappedMo),`${num(total.mapped)} postes com árvore cadastrada`),
-   tile(`Capacidade ${start.slice(8,10)}/${start.slice(5,7)} a ${end.slice(8,10)}/${end.slice(5,7)}`,num(capacity)+' pontos',`${num(count)} × ${num(perDay,1)} pontos/dia × ${num(days)} dias úteis`),
+   tile(`Capacidade ${start.slice(8,10)}/${start.slice(5,7)} a ${end.slice(8,10)}/${end.slice(5,7)}`,waiting?'Calculando ritmo…':num(capacity)+' pontos',`${num(count)} × ${num(perDay,1)} pontos/dia × ${num(days)} dias úteis`),
    tile('Cobertura do plano · postes | MO',num(total.covered)+' | '+num(total.coveredMo),`${pct(total.covered,total.todo)} dos postes · ${pct(total.coveredMo,total.todoMo)} do MO · vale ${brl(total.covered*price)} por poste | ${brl(total.coveredMo*price)} por MO`,true),
    tile('O que vai faltar · postes | MO',num(total.left)+' | '+num(total.leftMo),`vale ${brl(total.left*price)} por poste | ${brl(total.leftMo*price)} por MO`),
    tile('Pagamento dos motoqueiros',brl(pay.total),`${num(count)} × ${brl(Number($('pmoMonthly').value)||0)} × ${num(pay.months,pay.months%1?1:0)} meses · ${total.covered?brl2(costPoint)+' por poste coberto · '+brl2(pay.total/Math.max(1,total.coveredMo))+' por MO coberto':'sem pontos cobertos'}${price?' · empata com '+num(Math.ceil(pay.total/price))+' postes ou MO de uso mútuo':''}`)
