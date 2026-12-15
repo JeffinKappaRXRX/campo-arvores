@@ -189,6 +189,8 @@
   yearField.replaceChildren(new Option('Todos os anos até hoje',''),...years.map(value=>new Option('Até o fim de '+value,value)));
   yearField.value=years.includes(year)?year:'';
   render();
+  const coverage=ledger&&park?core.planningCoverage(ledger,park,localDay(),true).coverage:[];
+  window.CampoCoverageProjection?.update({snapshot,coverage,historyUpdatedAt,parkUpdatedAt});
  }
  function renderSpans(){
   if(!ledger||!selection||!get('details').open)return;
@@ -845,6 +847,7 @@
   get('feederSet').replaceChildren(new Option('Todos',''));
   get('feederSet').disabled=true;
   get('reload').disabled=false;
+  window.CampoCoverageProjection?.clear();
  });
  function openHistoryLink(){
   if(location.hash!=='#moPodaHistorico')return;

@@ -10,6 +10,7 @@ const expected = [
   'Extrair Template',
   'Rotas de Vistoria',
   'KPI de rotas',
+  'Projeção T1/T2',
   'Avanço VERA e oportunidades',
   'Risco VERA',
   'Sugestões',
@@ -59,6 +60,8 @@ for (const retainedScript of [
   'campo-risco.js',
   'route-core.js',
   'route-planner.js',
+  'coverage-projection-core.js',
+  'gestao-coverage-projection.js',
   'vera-progress-core.js',
   'gestao-vera-progress.js',
 ]) {
