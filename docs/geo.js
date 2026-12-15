@@ -21,17 +21,21 @@ const preferredMapMode=mapPreference(fieldMapModeKey);
 const fieldMapBootInterrupted=Boolean(mapPreference(fieldMapBootKey));
 const fieldStartupKey='arbora.field.startup.pending',fieldRecoveryKey='arbora.field.startup.recovery';
 const recoveryRequest=new URLSearchParams(location.search).get('recuperar');
-const recoveryPhase=mapPreference(fieldStartupKey)||mapPreference(fieldRecoveryKey);
-const fieldRecovery=recoveryRequest==='1'||(recoveryRequest!=='normal'&&Boolean(recoveryPhase));
-if(fieldRecovery)mapPreference(fieldRecoveryKey,recoveryPhase||'1');
-else if(recoveryRequest==='normal'){
- mapPreference(fieldRecoveryKey,null);
+// Abertura interrompida NÃO prende mais o aparelho em recuperação: rede, árvores da equipe e sincronização
+// abrem sempre (sem a rede não dá para cadastrar). A interrupção só liga o modo leve e, se foi na rede,
+// abre a rede reduzida por 24 h. A recuperação manual continua por ?recuperar=1 e vale só para aquela abertura.
+const recoveryPhase=mapPreference(fieldStartupKey);
+const fieldRecovery=recoveryRequest==='1';
+const fieldStartupInterrupted=Boolean(recoveryPhase);
+mapPreference(fieldRecoveryKey,null);
+if(recoveryRequest){
  const next=new URL(location.href);
  next.searchParams.delete('recuperar');
  history.replaceState(history.state,'',next);
 }
+if(recoveryPhase==='Rede do aparelho')window.CampoMapGuard?.mark?.('rede');
 mapPreference(fieldStartupKey,null);
-const fieldMapSafetyRequired=fieldRecovery||gpsMapInterrupted||fieldMapBootInterrupted||CampoMapStability.lowResource(navigator);
+const fieldMapSafetyRequired=fieldRecovery||fieldStartupInterrupted||gpsMapInterrupted||fieldMapBootInterrupted||CampoMapStability.lowResource(navigator);
 let fieldStartupPhase=null,fieldStartupQueue=Promise.resolve();
 window.addEventListener('pagehide',()=>{
  if(fieldStartupPhase&&mapPreference(fieldStartupKey)===fieldStartupPhase)mapPreference(fieldStartupKey,null);
@@ -60,7 +64,14 @@ function trackGpsMapMove(){
  mapPreference(fieldGpsMoveKey,'1');
  gpsMapSettle=setTimeout(()=>mapPreference(fieldGpsMoveKey,null),4000);
 }
-function fieldNetworkLimit(){return window.CampoMapGuard?.reduced('rede')?120:fieldMapLight?240:FIELD_NETWORK_LIMIT;}
+function fieldNetworkLimit(){
+ // Perto do chão a área à vista é pequena: mostra toda a rede dela, até em celular fraco.
+ // De longe (zoom baixo) segura o volume para o navegador do PWA não morrer.
+ const reduced=window.CampoMapGuard?.reduced('rede'),zoom=fieldMap?fieldZoom():0;
+ if(zoom>=FIELD_DETAIL_ZOOM-1)return reduced?1500:4000;
+ if(zoom>=FIELD_POLE_ZOOM)return reduced?600:fieldMapLight?1200:2500;
+ return reduced?120:fieldMapLight?240:FIELD_NETWORK_LIMIT;
+}
 function paintMapMode(){
  const control=$('fieldMapLightMode');
  control.checked=fieldMapLight;
@@ -76,7 +87,7 @@ $('fieldMapLightMode').onchange=async event=>{
 };
 function initGeo(){
  paintMapMode();
- $('basemap').value='local';
+ $('basemap').value=navigator.onLine?'xyz':'local';
  const guard=window.CampoMapGuard;
  if(guard?.reducedList().length)gpsStatus('A última abertura foi interrompida. O mapa reduziu '+guard.names(guard.reducedList())+'.');
  const fieldRenderer=L.canvas({tolerance:fieldMapLight?5:8,padding:fieldMapLight?.08:.15});
@@ -103,6 +114,7 @@ function initGeo(){
   scheduleFieldViewport();
  }));
  $('mapstatus').textContent='Mapa local · toque para marcar a posição.';
+ if($('basemap').value==='xyz'){try{applyXYZ();$('mapstatus').textContent='Google híbrido · abrindo a rede do aparelho…';}catch{$('basemap').value='local';}}
 }
 
 async function restoreFieldNetwork(){
@@ -420,7 +432,7 @@ function applyXYZ(){
  const selected=()=>xyzLayer===layer&&$('basemap').value==='xyz';
  layer.on('loading',()=>{
   clearTimeout(timeout);
-  timeout=setTimeout(()=>{if(selected())reportHybridTileFailure({immediate:true});},6500);
+  timeout=setTimeout(()=>{if(selected()&&!navigator.onLine)reportHybridTileFailure({immediate:true});},6500);
  });
  layer.on('tileload',()=>{
   if(!selected())return;
@@ -446,7 +458,9 @@ function renderInspectionPins(){
 }
 function renderInspectionPinsCore(){
  if(!fieldMap)return;const generation=++inspectionPinGeneration;if(inspectionPinFrame!==null)cancelAnimationFrame(inspectionPinFrame);
- const pinLimit=window.CampoMapGuard?.reduced('pinos')?15:typeof fieldMapLight!=='undefined'&&fieldMapLight?45:FIELD_PIN_LIMIT;
+ // Árvores da equipe: de perto mostra todas uma a uma (evita cadastro em duplicidade); de longe agrupa.
+ const pinZoom=fieldMap.getZoom(),pinReduced=window.CampoMapGuard?.reduced('pinos'),pinLight=typeof fieldMapLight!=='undefined'&&fieldMapLight;
+ const pinLimit=pinZoom>=FIELD_DETAIL_ZOOM-1?(pinReduced?400:1500):pinZoom>=FIELD_POLE_ZOOM?(pinReduced?150:pinLight?300:600):pinReduced?15:pinLight?45:FIELD_PIN_LIMIT;
  if(!inspectionPins)inspectionPins=L.layerGroup().addTo(fieldMap);
  if(!savedInspectionIcons)savedInspectionIcons=[false,true].map(grouped=>L.divIcon({className:'saved-tree-pin',html:CampoTreeMapIcon.svg(grouped),iconSize:grouped?[28,28]:[23,23],iconAnchor:grouped?[14,14]:[11,11]}));
  const list=typeof sharedReady!=='undefined'&&sharedReady?visibleSharedTrees():records.filter(r=>!r.deletedRemote),feeders=typeof selectedMapFeeders==='function'?selectedMapFeeders():[],bounds=fieldMap.getBounds().pad(.1),wanted=new Map(),visible=[];let total=0;

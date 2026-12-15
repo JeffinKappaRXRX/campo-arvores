@@ -38,6 +38,7 @@
    names:list=>list.map(s=>NOMES[s]||s).join(', '),
    begin(stage){active.set(stage,(active.get(stage)||0)+1);save();},
    end(stage,delay=3000){const done=()=>{const n=(active.get(stage)||1)-1;if(n<=0)active.delete(stage);else active.set(stage,n);save();};if(delay>0)setTimeout(done,delay);else done();},
+   mark(stage){reduced[stage]=clock();put(SKIP,JSON.stringify(reduced));},
    restore(){reduced={};put(SKIP,null);}
   };
  }

@@ -30,7 +30,15 @@ const html=fs.readFileSync(path.join(root,'index.html'),'utf8');
 const sw=fs.readFileSync(path.join(root,'sw.js'),'utf8');
 assert.match(geo,/preferCanvas:true,renderer:fieldRenderer/);
 assert.match(geo,/fieldMapLight\?240:FIELD_NETWORK_LIMIT/);
-assert.match(geo,/fieldMapLight\?45:FIELD_PIN_LIMIT/);
+assert.match(geo,/pinLight\?45:FIELD_PIN_LIMIT/);
+// perto do chão (zoom 17+) mostra toda a rede e todas as árvores da área à vista, mesmo em celular fraco
+assert.match(geo,/zoom>=FIELD_DETAIL_ZOOM-1\)return reduced\?1500:4000/);
+assert.match(geo,/pinZoom>=FIELD_DETAIL_ZOOM-1\?\(pinReduced\?400:1500\)/);
+// abertura interrompida não prende o aparelho sem rede: recuperação só manual (?recuperar=1) e sem ficar gravada
+assert.match(geo,/const fieldRecovery=recoveryRequest==='1';/);
+assert.match(geo,/mapPreference\(fieldRecoveryKey,null\);/);
+assert.match(fs.readFileSync('docs/app.js','utf8'),/if\(fieldRecovery\)\{[^}]*restoreFieldNetwork[^}]*initSharedTrees[^}]*return;/,'recuperação manual também abre a rede e as árvores da equipe');
+{const st=mem();const g=stability.guard(st);g.mark('rede');assert.equal(stability.guard(st).reduced('rede'),true,'rede reduzida após abertura interrompida');}
 assert.match(geo,/control\.disabled=fieldMapSafetyRequired/);
 assert.match(geo,/fieldMapLight=fieldMapSafetyRequired\|\|event\.target\.checked/);
 assert(html.indexOf('field-map-stability.js')<html.indexOf('geo.js'));

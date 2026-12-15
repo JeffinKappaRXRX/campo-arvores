@@ -17,7 +17,7 @@ function resumePackageAccess(config){
    ensurePackageWorker();
    $('networkImportStatus').textContent='Retomando a base local…';
    await new Promise(resolve=>{
-    const timeout=setTimeout(()=>handlePackageBusy('A abertura da rede ficou sem resposta. Toque em Retomar acesso à rede para tentar novamente.'),25000);
+    const timeout=setTimeout(()=>{$('mapstatus').textContent='A rede salva ainda está abrindo neste aparelho… ela aparece sozinha ao terminar.';$('retryNetworkAccess').hidden=false;finishPackageOpening?.();},25000);
     finishPackageOpening=()=>{clearTimeout(timeout);finishPackageOpening=null;resolve();};
     try{packageWorker.postMessage({action:'restore',config:latest});}
     catch(error){handlePackageBusy(error.message);}
