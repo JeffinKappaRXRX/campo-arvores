@@ -6,7 +6,7 @@ const GestaoMulti = (() => {
  const selected=select=>[...select.selectedOptions].map(option=>option.value).filter(Boolean);
  const controls=new WeakMap();
  let bound=false;
- function mount(select,label) {
+ function mount(select,label,emptyLabel='Todos') {
   if(controls.has(select))return controls.get(select);
   if(!bound){
    document.addEventListener('click',e=>document.querySelectorAll('details.gestao-multi[open]').forEach(menu=>{
@@ -35,7 +35,7 @@ const GestaoMulti = (() => {
   }
   function paint(){
    const values=selected(select);
-   title.textContent=values.length===0?'Todos':values.length===1?[...select.selectedOptions].find(x=>x.value)?.textContent:values.length+' selecionados';
+   title.textContent=values.length===0?emptyLabel:values.length===1?[...select.selectedOptions].find(x=>x.value)?.textContent:values.length+' selecionados';
    const marked=new Set(values);
    for(const input of list.querySelectorAll('input'))input.checked=marked.has(input.value);
   }

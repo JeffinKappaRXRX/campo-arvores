@@ -18,6 +18,7 @@ let browser;
   else if(path==='/api/shared/admin/deletions')data={requests:[]};
   else if(path==='/api/admin/users')data={users:[]};
   else if(path==='/api/admin/gerencial/equipes')data={teams:[],members:[]};
+  else if(path==='/api/admin/gerencial/inspetores')data={accounts:[{id:'luc',name:'Lucivaldo'},{id:'her',name:'Herlen'},{id:'ana',name:'Ana Técnica'},{id:'joao',name:'João Técnico'}],enabled:[{id:'luc'},{id:'her'},{id:'ana'}]};
   else if(path==='/api/routes')data={routes:[],visits:[],returns:[]};
   else if(path==='/api/vera/progress')data={history:{},sgm:{},manual:[]};
   await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(data)});
@@ -38,16 +39,32 @@ let browser;
    ],visits:[
     visit('lv1','luc-1','2026-12-01',8,16,'L1'),visit('lv2','luc-1','2026-12-02',8,12,'L2'),
     visit('hv1','her-1','2026-12-01',8,16,'H1'),visit('hv2','her-1','2026-12-02',8,12,'H2'),
+    {id:'hist-2025',routeId:'sem-rota',day:'2025-12-01',startedAt:'2025-12-01T08:00:00Z',endedAt:'2025-12-01T09:00:00Z',ranges:[]},
    ]},
    coverage:[
     {municipality:'Rio Branco',section:'1',total:100000,done:20000,spans:100},
     {municipality:'Rio Branco',section:'2',total:50000,done:10000,spans:50},
+    {municipality:'Sena Madureira',section:'1',total:200000,done:0,spans:200},
+    {municipality:'Cruzeiro do Sul',section:'1',total:300000,done:0,spans:300},
    ]
   });
+  const choose=(id,values)=>{const field=document.getElementById(id),wanted=new Set(values);for(const option of field.options)option.selected=wanted.has(option.value);field.dispatchEvent(new Event('change',{bubbles:true}));};
+  choose('coveragePole',['Rio Branco']);choose('coverageMunicipality',['Rio Branco']);
  });
  const text=await page.locator('#coverageProjection').innerText();
  assert.match(text,/Lucivaldo/);assert.match(text,/Herlen/);assert.match(text,/14,00 km\/dia/);assert.match(text,/25\/12\/2026/);
- assert.equal(await page.locator('#coverageInspectors input:checked').count(),2);
+ assert.equal(await page.locator('#coverageInspectors option:checked').count(),2);
+ assert.equal(await page.locator('#coverageInspectors option').count(),5,'todos + quatro profissionais');
+ assert.equal(await page.locator('#coveragePole option').count(),3,'todos + dois polos');
+ assert.equal(await page.locator('#coverageMunicipality option').count(),3,'todos + duas cidades do polo Rio Branco');
+ assert.equal(await page.locator('#coverageYears option').count(),3,'global + 2025 e 2026');
+ assert.equal(await page.locator('#coverageSectionFilter option:checked').count(),2,'T1 e T2 selecionados');
+ assert.match(await page.locator('.gestao-multi-field[data-filter="coverageYears"] summary').innerText(),/Global/);
+ await page.evaluate(()=>{const choose=(id,values)=>{const field=document.getElementById(id),wanted=new Set(values);for(const option of field.options)option.selected=wanted.has(option.value);field.dispatchEvent(new Event('change',{bubbles:true}));};choose('coveragePole',['Rio Branco','Cruzeiro do Sul']);choose('coverageMunicipality',['Rio Branco','Sena Madureira']);choose('coverageYears',['2025','2026']);});
+ assert.equal(await page.locator('#coveragePole option:checked').count(),2,'dois polos simultâneos');
+ assert.equal(await page.locator('#coverageMunicipality option:checked').count(),2,'duas cidades simultâneas');
+ assert.equal(await page.locator('#coverageYears option:checked').count(),2,'dois anos simultâneos');
+ assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('[id]')].map(node=>node.id).filter((id,index,all)=>all.indexOf(id)!==index)),[],'não pode haver IDs duplicados na tela');
  assert.equal(await page.locator('#headerTreeTotal').innerText(),'15.000\nárvores cadastradas');
  assert.equal(await page.locator('nav a[href="#coverageProjection"]').count(),1);
  assert.deepEqual(errors.filter(message=>/CoverageProjection|coverageProjection/.test(message)),[]);
