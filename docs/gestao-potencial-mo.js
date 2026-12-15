@@ -3,7 +3,7 @@
 // quanto isso vale pela tabela de uso mútuo e quanto os motoqueiros cobrem no período contratado.
 (()=>{
  const C=window.CampoPotencialMO,$=id=>document.getElementById(id);
- if(!C||!window.GestaoMulti)return;
+ if(!C||typeof GestaoMulti==='undefined')return;
  const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
  const num=(value,digits=0)=>new Intl.NumberFormat('pt-BR',{minimumFractionDigits:digits,maximumFractionDigits:digits}).format(value||0);
  const brl=value=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0}).format(value||0);
