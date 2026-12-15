@@ -122,12 +122,12 @@
   $('pmoSummary').innerHTML=[
    tile('Pontos MO PODA no recorte',num(total.points),`${num(total.mapped)} já mapeados · ${num(total.check)} a verificar · ${num(total.noId)} sem ID`),
    tile('Pontos a mapear (potencial)',num(total.todo),`MO potencial ${num(total.todoMo)} · ${pct(total.todo,total.points)} dos pontos`,true),
-   tile('Valor do potencial',brl(total.todo*price),`${num(total.todo)} pontos × ${brl2(price)} (${String(us).replace('.',',')} US × ${brl2(usValue)})`),
+   tile('Valor do potencial · por poste | por MO',brl(total.todo*price)+' | '+brl(total.todoMo*price),`${num(total.todo)} postes ou ${num(total.todoMo)} MO × ${brl2(price)} (${String(us).replace('.',',')} US × ${brl2(usValue)})`),
    tile('MO que já saiu da conta',num(total.mappedMo),`${num(total.mapped)} postes com árvore cadastrada`),
    tile(`Capacidade ${start.slice(8,10)}/${start.slice(5,7)} a ${end.slice(8,10)}/${end.slice(5,7)}`,num(capacity)+' pontos',`${num(count)} × ${num(perDay,1)} pontos/dia × ${num(days)} dias úteis`),
-   tile('Cobertura do plano',num(total.covered)+' pontos',`${pct(total.covered,total.todo)} do potencial · MO ${num(total.coveredMo)} · ${brl(total.covered*price)}`,true),
-   tile('O que vai faltar',num(total.left)+' pontos',`MO ${num(total.leftMo)} · ${brl(total.left*price)}`),
-   tile('Pagamento dos motoqueiros',brl(pay.total),`${num(count)} × ${brl(Number($('pmoMonthly').value)||0)} × ${num(pay.months,pay.months%1?1:0)} meses · ${total.covered?brl2(costPoint)+' por ponto coberto':'sem pontos cobertos'}${price?' · empata com '+num(Math.ceil(pay.total/price))+' pontos de uso mútuo':''}`)
+   tile('Cobertura do plano · postes | MO',num(total.covered)+' | '+num(total.coveredMo),`${pct(total.covered,total.todo)} dos postes · ${pct(total.coveredMo,total.todoMo)} do MO · vale ${brl(total.covered*price)} por poste | ${brl(total.coveredMo*price)} por MO`,true),
+   tile('O que vai faltar · postes | MO',num(total.left)+' | '+num(total.leftMo),`vale ${brl(total.left*price)} por poste | ${brl(total.leftMo*price)} por MO`),
+   tile('Pagamento dos motoqueiros',brl(pay.total),`${num(count)} × ${brl(Number($('pmoMonthly').value)||0)} × ${num(pay.months,pay.months%1?1:0)} meses · ${total.covered?brl2(costPoint)+' por poste coberto · '+brl2(pay.total/Math.max(1,total.coveredMo))+' por MO coberto':'sem pontos cobertos'}${price?' · empata com '+num(Math.ceil(pay.total/price))+' postes ou MO de uso mútuo':''}`)
   ].join('');
   $('pmoRhythm').innerHTML=rhythm.rows.length?'<table><thead><tr><th>Motoqueiro</th><th>Dias com cadastro</th><th>Postes com árvore cadastrada</th><th>Postes por dia</th></tr></thead><tbody>'+rhythm.rows.map(row=>`<tr><td>${esc(row.name)}</td><td>${num(row.days)}</td><td>${num(row.poles)}</td><td>${num(row.perDay,1)}</td></tr>`).join('')+`<tr><td><strong>Média por motoqueiro</strong></td><td></td><td></td><td><strong>${num(rhythm.perDay,1)}</strong></td></tr></tbody></table>`:
    `<p class="small">${liveRequest?'Carregando o ritmo dos motoqueiros…':liveError||'Sem cadastros no campo para os motoqueiros marcados; use a meta.'}</p>`;
@@ -141,7 +141,7 @@
  }
  function row(level,node,path,price,canOpen){
   const t=node.total,width=t.todo?Math.max(2,Math.round(60*t.covered/t.todo)):0;
-  return `<tr class="pmo-n${level}"${canOpen?` data-open="${open.has(path)?1:0}" data-path="${esc(path)}"`:''}><td>${esc(node.name)}</td><td>${num(t.points)}</td><td>${num(t.mapped)}</td><td>${num(t.todo)}</td><td>${num(t.todoMo)}</td><td>${brl(t.todo*price)}</td><td><span class="pmo-bar" style="width:${width}px"></span>${num(t.covered)} (${pct(t.covered,t.todo)})</td><td>${num(t.left)}</td><td>${brl(t.left*price)}</td></tr>`;
+  return `<tr class="pmo-n${level}"${canOpen?` data-open="${open.has(path)?1:0}" data-path="${esc(path)}"`:''}><td>${esc(node.name)}</td><td>${num(t.points)}</td><td>${num(t.mapped)}</td><td>${num(t.todo)}</td><td>${num(t.todoMo)}</td><td>${brl(t.todo*price)}</td><td>${brl(t.todoMo*price)}</td><td><span class="pmo-bar" style="width:${width}px"></span>${num(t.covered)} (${pct(t.covered,t.todo)}) · MO ${num(t.coveredMo)}</td><td>${num(t.left)} · MO ${num(t.leftMo)}</td><td>${brl(t.left*price)} | ${brl(t.leftMo*price)}</td></tr>`;
  }
  function paintTree(){
   if(!view)return;
@@ -157,12 +157,12 @@
      if(!open.has(kp))continue;
      for(const point of k.items.slice().sort((a,b)=>b.mo-a.mo).slice(0,300)){
       const state=point.state==='a_mapear'?(covered.has(point.id)?'No plano':'Fica para depois'):point.state==='mapeado'?`Mapeado (${point.mapped} árv.)`:point.state==='verificar'?'A verificar':'Sem ID';
-      html.push(`<tr class="pmo-n3"><td>${esc(point.id)}</td><td colspan="2">${esc(state)}</td><td>${point.state==='a_mapear'?1:0}</td><td>${num(point.mo)}</td><td>${point.state==='a_mapear'?brl(price):'—'}</td><td colspan="3">${esc([...point.orders.values()].map(o=>o.order+(o.day?' · '+o.day.split('-').reverse().join('/'):'')+(o.quantity!=null?' · QTD '+o.quantity:'')).join(' | '))}</td></tr>`);
+      html.push(`<tr class="pmo-n3"><td>${esc(point.id)}</td><td colspan="2">${esc(state)}</td><td>${point.state==='a_mapear'?1:0}</td><td>${num(point.mo)}</td><td>${point.state==='a_mapear'?brl(price):'—'}</td><td>${point.state==='a_mapear'?brl(point.mo*price):'—'}</td><td colspan="3">${esc([...point.orders.values()].map(o=>o.order+(o.day?' · '+o.day.split('-').reverse().join('/'):'')+(o.quantity!=null?' · QTD '+o.quantity:'')).join(' | '))}</td></tr>`);
      }
     }
    }
   }
-  $('pmoTree').innerHTML=html.length?'<table><thead><tr><th>Polo / município / chave / poste</th><th>Pontos MO</th><th>Já mapeados</th><th>A mapear</th><th>MO potencial</th><th>Valor potencial</th><th>Cobre no plano</th><th>Falta</th><th>Valor que falta</th></tr></thead><tbody>'+html.join('')+'</tbody></table>':'<p class="small">Nenhum ponto MO PODA no recorte.</p>';
+  $('pmoTree').innerHTML=html.length?'<table><thead><tr><th>Polo / município / chave / poste</th><th>Pontos MO</th><th>Já mapeados</th><th>Postes a mapear</th><th>MO potencial</th><th>Valor por poste</th><th>Valor por MO</th><th>Cobre no plano (postes · MO)</th><th>Falta (postes · MO)</th><th>Valor que falta (poste | MO)</th></tr></thead><tbody>'+html.join('')+'</tbody></table>':'<p class="small">Nenhum ponto MO PODA no recorte.</p>';
  }
  $('pmoTree').addEventListener('click',event=>{const tr=event.target.closest('tr[data-path]');if(!tr)return;const path=tr.dataset.path;if(open.has(path))open.delete(path);else open.add(path);paintTree();});
  $('pmoItem').addEventListener('change',()=>{$('pmoUs').value=C.ITENS.find(item=>item.id===$('pmoItem').value)?.us??0;render();});
@@ -178,8 +178,8 @@
  $('pmoCsv').onclick=()=>{
   if(!view)return;
   const cell=value=>{let text=String(value??'');if(typeof value==='string'&&/^[=+@-]/.test(text))text="'"+text;return '"'+text.replaceAll('"','""')+'"';};
-  const data=[['POSTE','POLO','MUNICÍPIO','ALIMENTADOR','CHAVE','TRECHO','ZONA','SITUAÇÃO','ÁRVORES CADASTRADAS','MO','NO PLANO','VALOR USO MÚTUO','LATITUDE','LONGITUDE','OS']];
-  for(const p of view.filtered)data.push([p.id,p.pole,p.municipality,p.feeder,p.block,p.section,p.zone,p.state,p.mapped??'',p.mo,view.covered.has(p.id)?'SIM':'NÃO',p.state==='a_mapear'?view.price.toFixed(2).replace('.',','):'',p.lat??'',p.lon??'',[...p.orders.keys()].join(' | ')]);
+  const data=[['POSTE','POLO','MUNICÍPIO','ALIMENTADOR','CHAVE','TRECHO','ZONA','SITUAÇÃO','ÁRVORES CADASTRADAS','MO','NO PLANO','VALOR POR POSTE','VALOR POR MO','LATITUDE','LONGITUDE','OS']];
+  for(const p of view.filtered)data.push([p.id,p.pole,p.municipality,p.feeder,p.block,p.section,p.zone,p.state,p.mapped??'',p.mo,view.covered.has(p.id)?'SIM':'NÃO',p.state==='a_mapear'?view.price.toFixed(2).replace('.',','):'',p.state==='a_mapear'?(p.mo*view.price).toFixed(2).replace('.',','):'',p.lat??'',p.lon??'',[...p.orders.keys()].join(' | ')]);
   const url=URL.createObjectURL(new Blob(['﻿'+data.map(r=>r.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
   const link=document.createElement('a');link.href=url;link.download='arbora-potencial-mo-poda-'+localDay()+'.csv';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
  };
