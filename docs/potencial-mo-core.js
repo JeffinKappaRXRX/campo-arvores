@@ -23,13 +23,21 @@
  }
  // Município de cada (alimentador, chave) pelo cadastro de vãos: fica o município com mais metros de rede.
  function blockMunicipalities(totals=[]){
-  const best=new Map();
+  // Chave: município com mais rede na chave. Alimentador (reserva para chave fora do cadastro): município com mais rede no alimentador.
+  const best=new Map(),feeders=new Map();
   for(const row of totals){
-   if(!row.block||!row.municipality)continue;
-   const key=upper(row.feeder)+'\n'+upper(row.block),old=best.get(key);
-   if(!old||row.total>old.total)best.set(key,{municipality:row.municipality,total:row.total});
+   if(!row.municipality)continue;
+   if(row.block){
+    const key=upper(row.feeder)+'\n'+upper(row.block),old=best.get(key);
+    if(!old||row.total>old.total)best.set(key,{municipality:row.municipality,total:row.total});
+   }
+   const feeder=upper(row.feeder);
+   if(!feeders.has(feeder))feeders.set(feeder,new Map());
+   const towns=feeders.get(feeder);towns.set(row.municipality,(towns.get(row.municipality)||0)+row.total);
   }
-  return new Map([...best].map(([key,value])=>[key,value.municipality]));
+  const out=new Map([...best].map(([key,value])=>[key,value.municipality]));
+  for(const [feeder,towns] of feeders)out.set(feeder+'\n*',[...towns].sort((a,b)=>b[1]-a[1])[0][0]);
+  return out;
  }
  // rows: [sourceId, alimentador, chave, trecho, zona, situação, quantidade, dia, lat, lon, OS]
  function points(rows=[],trees=null,complete=false,municipalities=new Map()){
@@ -52,7 +60,7 @@
   for(const point of groups.values()){
    const mapped=point.post&&trees?trees.get(point.post)||0:null;
    const state=!point.post?'sem_id':mapped>0?'mapeado':mapped===0&&complete?'a_mapear':'verificar';
-   const municipality=municipalities.get(point.feeder+'\n'+point.block)||'';
+   const municipality=municipalities.get(point.feeder+'\n'+point.block)||municipalities.get(point.feeder+'\n*')||'';
    out.push({...point,mapped,state,municipality,pole:municipality&&Coverage?Coverage.poleFor(municipality):'',mo:point.expected??1});
   }
   return out;

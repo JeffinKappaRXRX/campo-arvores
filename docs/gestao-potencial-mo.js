@@ -136,7 +136,7 @@
   const b=bridge();
   $('pmoUpdated').textContent=b?.pruning?.file?.name?('Base MO PODA: '+b.pruning.file.name+(b.pruning.file.modified?' · '+new Date(b.pruning.file.modified).toLocaleDateString('pt-BR'):'')):'';
   $('pmoNote').textContent=(rhythm.rows.length&&$('pmoMode').value==='real'?'Ritmo real = postes distintos com árvore cadastrada por dia trabalhado, média dos motoqueiros marcados. Ponto visitado sem árvore não gera cadastro, então o ritmo real tende a ser conservador. ':'')+
-   (total.check?num(total.check)+' pontos estão "a verificar" porque a conferência dos cadastros não veio completa. ':'')+'Postes sem polo/município: chave não encontrada no cadastro de vãos.';
+   (total.check?num(total.check)+' pontos estão "a verificar" porque a conferência dos cadastros não veio completa. ':'')+'Polo e município vêm da chave no cadastro de vãos; chave fora do cadastro usa o município principal do alimentador.';
   persist();
  }
  function row(level,node,path,price,canOpen){
