@@ -615,7 +615,10 @@
   get('reviewPruningCsv').disabled=!selected.length;
   get('pruningSelection').textContent=selected.length?int(selected.length)+' poste(s) selecionado(s) no filtro.':'';
  }
+ let bridgeTimer=0;
+ const notifyBridge=()=>{clearTimeout(bridgeTimer);bridgeTimer=setTimeout(()=>window.dispatchEvent(new Event('gestao-vera-data')),60);};
  function renderPruning(){
+  notifyBridge();
   if(!get('pruningDetails').open)return;
   const state=get('pruningStatus').value,coverage=get('pruningCoverage').value;
   const points=pruningPoints(state,get('pruningSearch').value);
@@ -682,6 +685,7 @@
   renderPruning();
   return mappedRequest;
  }
+ window.GestaoVeraBridge={get pruning(){return pruning;},get mapped(){return mapped;},get park(){return park;},loadPruning:force=>{openPruning(force);}};
  function openPruning(force=false){
   void loadPruning(force);
   void loadPruningMapped(force);
@@ -701,6 +705,7 @@
   document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
  function render(){
+  notifyBridge();
   const filter=options(),{field,period}=filter;
   get('monthLabel').hidden=field!=='day';
   get('yearLabel').hidden=field!=='month';
