@@ -685,7 +685,7 @@
   renderPruning();
   return mappedRequest;
  }
- window.GestaoVeraBridge={get pruning(){return pruning;},get mapped(){return mapped;},get park(){return park;},loadPruning:force=>{openPruning(force);}};
+ window.GestaoVeraBridge={get pruning(){return pruning;},get mapped(){return mapped;},get park(){return park;},loadPruning:force=>{openPruning(force);},load:force=>load(force)};
  function openPruning(force=false){
   void loadPruning(force);
   void loadPruningMapped(force);
