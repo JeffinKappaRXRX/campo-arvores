@@ -128,6 +128,7 @@ const internalApp={async fetch(request,env){
  if(['/api/routes','/api/routes/visit','/api/routes/return','/api/routes/history/archive','/api/routes/homologacao','/api/routes/saida','/api/routes/reference','/api/routes/geometry','/api/routes/inspection-check'].includes(url.pathname))return routeAPI(request,env);
  if(['/api/control/corrections','/api/corrections','/api/corrections/complete'].includes(url.pathname))return correctionAPI(request,env);
  if(url.pathname.startsWith('/api/control/'))return controlAPI(request,env);
+ if(url.pathname==='/api/field/pruning-points'||url.pathname==='/api/field/pruning-answer'||url.pathname==='/api/vera/pruning-answers')return pruningConfirmAPI(request,env);
  if(url.pathname==='/api/vera/progress')return veraProgressAPI(request,env);
  if(url.pathname.startsWith('/api/vera/'))return veraAPI(request,env);
  if(url.pathname==='/api/ciclo-poda')return cicloPodaAPI(request,env);
