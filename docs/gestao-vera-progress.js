@@ -190,6 +190,7 @@
   yearField.value=years.includes(year)?year:'';
   render();
   const coverage=ledger&&park?core.planningCoverage(ledger,park,localDay(),true).coverage:[];
+  lastCoverage=coverage;
   window.CampoCoverageProjection?.update({snapshot,coverage,historyUpdatedAt,parkUpdatedAt});
  }
  function renderSpans(){
@@ -685,7 +686,8 @@
   renderPruning();
   return mappedRequest;
  }
- window.GestaoVeraBridge={get pruning(){return pruning;},get mapped(){return mapped;},get park(){return park;},loadPruning:force=>{openPruning(force);},load:force=>load(force)};
+ let lastCoverage=[];
+ window.GestaoVeraBridge={get coverage(){return lastCoverage;},get pruning(){return pruning;},get mapped(){return mapped;},get park(){return park;},loadPruning:force=>{openPruning(force);},load:force=>load(force)};
  function openPruning(force=false){
   void loadPruning(force);
   void loadPruningMapped(force);

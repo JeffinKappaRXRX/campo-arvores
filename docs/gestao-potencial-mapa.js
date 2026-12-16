@@ -131,14 +131,15 @@
  function persist(){try{localStorage.setItem(KEY,JSON.stringify({show:$('potShow').checked,vera:$('potVera').checked,posts:$('potPosts').value,pole:picked('potPole'),town:picked('potTown'),section:picked('potSection'),zone:picked('potZone'),feeder:picked('potFeeder'),block:picked('potBlock')}));}catch{}}
 
  // ---------- números do cabeçalho ----------
+ // Km da rede já inspecionada (rotas e vistorias, mesma conta da projeção de cobertura) x rede total do recorte.
  function kmOf(f){
-  const totals=bridge()?.park?.totals||[];let all=0,inside=0;
-  for(const row of totals){
-   all+=row.total;
+  const coverage=bridge()?.coverage||[],rows=coverage.length?coverage:bridge()?.park?.totals||[];let total=0,done=0;
+  for(const row of rows){
    const town=row.municipality||'',terr={pole:town?window.CampoCoverageProjectionCore?.poleFor(town)||'':'',town,section:String(row.section||''),zone:zoneOf(row.zone),feeder:upper(row.feeder),block:upper(row.block),post:''};
-   if(matchTerr({...f,posts:new Set()},terr))inside+=row.total;
+   if(!matchTerr({...f,posts:new Set()},terr))continue;
+   const length=Number(row.total)||0;total+=length;done+=Math.min(length,Number(row.done)||0);
   }
-  return {all:all/1000,inside:inside/1000,ready:totals.length>0};
+  return {total:total/1000,done:done/1000,ready:rows.length>0,withDone:coverage.length>0};
  }
  function paintHeader(){
   if(!allowed()){header.innerHTML='';return;}
@@ -151,7 +152,7 @@
   header.innerHTML=`<span>${on?'Filtro':'Geral'} · Parque mapeado <b>${num(mapped)}</b> árvores <span class="small">(${num(vera)} registros VERA + ${num(treeList.length-vera)} do campo)</span></span>
   <span>Parque potencial <b>${num(mo)}</b> MO em ${num(todo.length)} postes</span>
   <span>Avanço VERA <b class="pot-pct">${num(pct,1)}%</b> <span class="small">mapeado ÷ (mapeado + potencial)</span></span>
-  <span>Rede ${km.ready?`<b>${num(on?km.inside:km.all,1)} km</b>${on?` de ${num(km.all,1)} km (${num(km.all?100*km.inside/km.all:0,1)}%)`:''}`:'<span class="small">aguardando cadastro de vãos</span>'}</span>`;
+  <span>Rede inspecionada ${km.ready?(km.withDone?`<b>${num(km.done,1)} km</b> de ${num(km.total,1)} km <b class="pot-pct">${num(km.total?100*km.done/km.total:0,1)}%</b>`:`<span class="small">calculando · rede ${num(km.total,1)} km</span>`):'<span class="small">aguardando cadastro de vãos</span>'}</span>`;
  }
 
  // ---------- camada no mapa ----------
