@@ -33,7 +33,7 @@
   <label>IDs de poste (vírgula ou espaço)<input id="potPosts" type="search" autocomplete="off" placeholder="12249325 58226689"></label>
  </div>
  <div class="pot-actions"><button type="button" id="potPolygon" aria-pressed="false">⬠ Selecionar por polígono</button><button type="button" id="potFit">Enquadrar filtro</button><button type="button" id="potClear">Limpar filtros</button><button type="button" id="potReload">Atualizar dados</button></div>
- <p id="potLegend" class="small"><span class="pot-dot"></span> Potencial: tamanho pelo MO do poste · a árvore VERA segue a cor de risco do parque.</p>
+ <p id="potLegend" class="small"><span class="pot-icon"></span> Árvore potencial: laranja com contorno tracejado, maior quanto maior o MO do poste (ícone de grupo a partir de 3 MO) · a árvore VERA segue a cor de risco do parque, com contorno branco.</p>
  <div id="potSelection" hidden></div>
  <p id="potStatus" class="small" role="status"></p>`;
  $('parqueMenu').after(menu);
@@ -43,12 +43,13 @@
  .pot-menu{max-height:min(78vh,720px);overflow:auto;min-width:340px}
  .pot-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
  .pot-filters label{font-size:11px}.pot-actions{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
- .pot-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#ff8c1a;border:1.5px solid #3b1d00;vertical-align:middle}
+ .pot-icon{display:inline-block;width:16px;height:16px;vertical-align:middle}
  #potSelection{margin-top:8px;padding:8px;border:1px solid var(--line);border-radius:8px;font-size:12px}
  #potSelection ul{max-height:160px;overflow:auto;margin:6px 0;padding-left:16px}
  .pot-extra button{display:block;width:100%;text-align:left;margin:2px 0}
  .pot-extra h5{margin:8px 0 2px;font-size:11px;color:var(--muted)}`;
  document.head.append(style);
+ const legendIcon=document.querySelector('#potLegend .pot-icon');if(legendIcon&&typeof CampoTreeMapIcon!=='undefined')legendIcon.innerHTML='<svg viewBox="0 0 24 24" width="16" height="16"><path d="'+CampoTreeMapIcon.path(false)+'" fill="#ff8c1a" stroke="#3b1d00" stroke-width="1.3" stroke-dasharray="2.2 1.6"/></svg>';
  const multi={
   pole:GestaoMulti.mount($('potPole'),'Polo','Todos os polos'),
   town:GestaoMulti.mount($('potTown'),'Cidade','Todas as cidades'),
@@ -154,7 +155,16 @@
  }
 
  // ---------- camada no mapa ----------
- function radius(mo){return Math.max(3,Math.min(11,2.5+Math.sqrt(mo)*1.6));}
+ function radius(mo){return Math.max(6,Math.min(14,5+Math.sqrt(mo)*1.7));}
+ // Árvore potencial: mesmo desenho de árvore do parque, mas laranja com contorno escuro tracejado
+ // (o parque VERA usa cor de risco com contorno branco). Grupo de árvores quando o poste tem 3 MO ou mais.
+ let PotTree=null,potPaths=null;
+ function potTree(ll,options){
+  if(!PotTree)PotTree=L.CircleMarker.extend({_updatePath(){const r=this._renderer;if(!r._drawing||this._empty())return;const c=r._ctx,p=this._point,s=this._radius/12*1.15;c.save();c.translate(p.x-12*s,p.y-12*s);c.scale(s,s);
+   potPaths||=[new Path2D(CampoTreeMapIcon.path(false)),new Path2D(CampoTreeMapIcon.path(true))];
+   const shape=potPaths[Number(this.options.grouped)];c.lineJoin='round';c.lineWidth=3.2;c.strokeStyle='#fff4e6';c.stroke(shape);c.fillStyle='#ff8c1a';c.globalAlpha=.9;c.fill(shape);c.globalAlpha=1;c.setLineDash([2.2,1.6]);c.lineWidth=1.3;c.strokeStyle='#3b1d00';c.stroke(shape);c.restore();}});
+  return new PotTree(ll,options);
+ }
  function popup(p){
   const local=treePostCounts().get(p.post)||0,os=[...p.orders.values()].sort((a,b)=>String(b.day).localeCompare(String(a.day))).slice(0,6);
   return `<strong>Poste ${esc(p.id)}</strong><br>Potencial: <b>${num(p.mo)} MO</b> · árvores já cadastradas no poste: ${num(Math.max(local,p.mapped||0))}<br>${esc(p.pole||'Sem polo')} · ${esc(p.municipality||'—')} · ${esc(p.zone||'')} · T${esc(p.section)}<br>${esc(p.feeder)} / ${esc(p.block||'sem chave')}<br><span class="small">${os.map(o=>esc(o.order)+(o.day?' · '+o.day.split('-').reverse().join('/'):'')+(o.quantity!=null?' · QTD '+o.quantity:'')+(o.status==='pendente'?' · pendente':'')).join('<br>')}</span>${p.lat!=null?`<br><a href="https://www.google.com/maps?q=${p.lat.toFixed(7)},${p.lon.toFixed(7)}" target="_blank" rel="noopener">Abrir no Google Maps</a>`:''}`;
@@ -168,7 +178,7 @@
   list.sort((a,b)=>a.mo-b.mo);
   const cap=map.getZoom()>=14?20000:9000,shown=list.slice(-cap);
   for(const p of shown){
-   L.circleMarker([p.lat,p.lon],{renderer,radius:radius(p.mo),color:'#3b1d00',weight:1.2,fillColor:'#ff8c1a',fillOpacity:.82})
+   potTree([p.lat,p.lon],{renderer,radius:radius(p.mo),grouped:p.mo>=3,color:'#3b1d00',weight:1,fillColor:'#ff8c1a',fillOpacity:.9})
     .on('click',event=>{if(drawing)return;L.DomEvent.stopPropagation(event.originalEvent||event);L.popup({maxWidth:320}).setLatLng([p.lat,p.lon]).setContent(popup(p)).openOn(map);})
     .addTo(layer);
   }
