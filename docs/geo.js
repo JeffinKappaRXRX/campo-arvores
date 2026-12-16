@@ -355,9 +355,12 @@ function selectNetworkAt(position){
  if(!span)return false;
  // O vão da rota só responde ao toque em cima da linha (até 16 px); fora disso o toque segue o uso normal do mapa.
  if(fieldMap&&Array.isArray(span.line)&&span.line.length>1&&typeof fieldMapPixelDistance==='function'&&fieldMapPixelDistance([lat,lng],span.line)>16)return false;
+ showRouteSpanFeature(span);
+ return true;
+}
+function showRouteSpanFeature(span){
  showFeature({routeSpan:span,type:'Feature',id:span.id,geometry:{type:'LineString',coordinates:span.line},
   properties:{_class:'MT',_layer:'Rota de inspeção',ID:span.id,Alimentador:span.feeder,Chave:span.block,Trecho:span.section}});
- return true;
 }
 function fieldSwitchCode(f){
  if(featureClass(f)!=='EQUIPAMENTO')return '';

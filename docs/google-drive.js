@@ -21,7 +21,7 @@ function driveFiles(r){const files=photoFileEntries(r),encode=new TextEncoder();
 }
 function toBase64(bytes){let binary='';for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(binary);}
 async function uploadDriveRecord(record,onProgress=()=>{}){if(typeof completionProblems==='function'&&completionProblems(record).length)throw Object.assign(Error(explainMissing(record)),{code:'INCOMPLETE'});record.syncStatus='sending';record.syncError=null;record.syncAttemptAt=new Date().toISOString();await saveSyncSnapshot(record);if(typeof renderReliability==='function')renderReliability(record);const files=driveFiles(record);if(files.some(f=>f.size>20*1024*1024))throw Error('Há arquivo acima de 20 MB. Reduza a foto, edite e salve a inspeção.');let progress=record.googleProgress;if(progress?.version!==record.updatedAt)progress={version:record.updatedAt,files:{}};record.googleProgress=progress;let done=0,folder;
- for(const file of files){let receipt=progress.files[file.name];if(!receipt){receipt=await driveFileWithRetry({recordId:record.id,version:record.updatedAt,name:file.name,base64:file.base64()});const bytes=file.bytes();if(receipt.size!==bytes.length||!receipt.id)throw Error('Tamanho não confirmado: '+file.name);const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');if(receipt.sha256!==hash)throw Error('Conteúdo não confirmado: '+file.name);progress.files[file.name]=receipt;await saveSyncSnapshot(record);}folder=receipt;onProgress(++done,files.length,file.name);}
+ for(const file of files){let receipt=progress.files[file.name];if(!receipt){onProgress(done,files.length,file.name,true);receipt=await driveFileWithRetry({recordId:record.id,version:record.updatedAt,name:file.name,base64:file.base64()});const bytes=file.bytes();if(receipt.size!==bytes.length||!receipt.id)throw Error('Tamanho não confirmado: '+file.name);const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');if(receipt.sha256!==hash)throw Error('Conteúdo não confirmado: '+file.name);progress.files[file.name]=receipt;await saveSyncSnapshot(record);}folder=receipt;onProgress(++done,files.length,file.name);}
  record.syncStatus='synced';record.syncError=null;record.syncFinishedAt=new Date().toISOString();record.googleReceipt={version:record.updatedAt,confirmedAt:new Date().toISOString(),folderId:folder.folderId,folderUrl:folder.folderUrl,files:progress.files};record.googleProgress=null;return saveSyncSnapshot(record);
 }
 async function syncGooglePending(onlyId=null){if(navigator.locks)return navigator.locks.request('campo-drive-sync',{ifAvailable:true},lock=>{if(!lock){driveFeedback('Sincronização em andamento em outra aba. Aguarde.');return;}return syncGooglePendingLocked(onlyId);});return syncGooglePendingLocked(onlyId);}
@@ -35,18 +35,21 @@ async function syncGooglePendingLocked(onlyId=null){
   const blocked=typeof completionProblems==='function'?records.filter(r=>!driveRecordInactive(r)&&completionProblems(r).length&&(!onlyId||r.id===onlyId)):[];const list=records.filter(r=>(!driveRecordInactive(r)&&(!receiptValid(r)||(driveConsolidation&&!consolidatedValid(r))))&&(!onlyId||r.id===onlyId)&&(typeof completionProblems!=='function'||!completionProblems(r).length)).map(r=>structuredClone(r));
   const uploadTotal=list.filter(r=>!receiptValid(r)).length,confirmed=new Set(list.filter(receiptValid).map(r=>r.id));
   // Confirm every inspection's files before processing the administrative spreadsheet.
-  for(const summary of list){
-   if(receiptValid(summary))continue;
+  // Dois cadastros sobem ao mesmo tempo (cada um com seus arquivos em ordem): aproveita melhor a conexão sem sobrecarregar o receptor.
+  const queue=list.filter(r=>!receiptValid(r)),active=new Map();let next=0,stopAll=false;
+  const paint=()=>{const parts=[...active.values()].map(a=>a.total?`cadastro ${a.n}: ${a.label} ${a.done+(a.sending?1:0)} de ${a.total}`:`cadastro ${a.n}: preparando`);const frac=[...active.values()].reduce((s,a)=>s+(a.total?a.done/a.total:0),0);$('driveProgress').max=Math.max(1,uploadTotal);$('driveProgress').value=Math.min(uploadTotal,sent+failures+frac);driveFeedback(`${sent} de ${uploadTotal} cadastro(s) enviados`+(failures?` · ${failures} com falha`:'')+(parts.length?' · enviando '+parts.join(' · '):''));};
+  async function one(summary,n){
    const record=await readLocalSnapshot(summary);
-   if(!record){failures++;firstFailure=firstFailure||'Cadastro alterado antes do envio; a nova versão continua pendente.';continue;}
+   if(!record){failures++;firstFailure=firstFailure||'Cadastro alterado antes do envio; a nova versão continua pendente.';return;}
+   const slot={n,done:0,total:0,label:'arquivo',sending:false};active.set(n,slot);paint();
    try{
-    const stored=await uploadDriveRecord(record,(done,total)=>{
-     $('driveProgress').max=total;$('driveProgress').value=done;
-     driveFeedback('Enviando cadastro '+(sent+failures+1)+' de '+uploadTotal+' · '+Math.round(done/total*100)+'%');
-    });
+    const stored=await uploadDriveRecord(record,(done,total,name,starting)=>{slot.done=done;slot.total=total;slot.sending=Boolean(starting);slot.label=/_original\./.test(name||'')?'foto':/_georreferenciada/.test(name||'')?'foto com dados':'arquivo';paint();});
     if(stored){sent++;confirmed.add(record.id);Object.assign(summary,localRecordSummary(record));}else{failures++;firstFailure=firstFailure||'Cadastro editado durante o envio; a nova versão continua pendente.';}
-   }catch(e){record.deletedRemote=e.code==='DELETED';record.syncStatus=record.deletedRemote?'deleted':'failed';record.syncError=e.name==='AbortError'?'Tempo de envio excedido. Tente novamente.':e.message;driveConnected=false;record.syncFinishedAt=new Date().toISOString();await saveSyncSnapshot(record);if(record.deletedRemote&&typeof applyRepositoryDeletions==='function')await applyRepositoryDeletions([record.id]);failures++;firstFailure=firstFailure||(e.name==='AbortError'?'Tempo de envio excedido. Tente novamente.':e.message);if(!navigator.onLine)break;}
+   }catch(e){record.deletedRemote=e.code==='DELETED';record.syncStatus=record.deletedRemote?'deleted':'failed';record.syncError=e.name==='AbortError'?'Tempo de envio excedido. Tente novamente.':e.message;driveConnected=false;record.syncFinishedAt=new Date().toISOString();await saveSyncSnapshot(record);if(record.deletedRemote&&typeof applyRepositoryDeletions==='function')await applyRepositoryDeletions([record.id]);failures++;firstFailure=firstFailure||(e.name==='AbortError'?'Tempo de envio excedido. Tente novamente.':e.message);if(!navigator.onLine)stopAll=true;}
+   finally{active.delete(n);paint();}
   }
+  async function worker(){while(!stopAll&&next<queue.length){const index=next++;await one(queue[index],index+1);}}
+  await Promise.all([worker(),worker()]);
   if(driveConsolidation){
    for(const record of list){
     if(!confirmed.has(record.id)||consolidatedValid(record))continue;

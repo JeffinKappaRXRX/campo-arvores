@@ -657,6 +657,7 @@
   current:()=>route()||null,
   routes:()=>state?.routes||[],
   span:routeSpanAt,
+  toolActive:()=>Boolean(anchorMode||selection?.onField),
   consume(point){
    if(anchorMode){void chooseAnchor(point);return true;}
    if(selection?.onField){selectRoutePoint(point);return true;}

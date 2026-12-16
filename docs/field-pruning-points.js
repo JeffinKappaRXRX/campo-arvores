@@ -62,17 +62,6 @@
    // A camada fica visível por cima, mas NÃO recebe toques: assim o toque na árvore, na rede ou no vão continua funcionando normal.
    const pane=fieldMap.createPane('pruningPane');pane.style.zIndex='645';pane.style.pointerEvents='none';
    renderer=L.canvas({pane:'pruningPane',padding:.2});layer=L.layerGroup().addTo(fieldMap);fieldMap.on('moveend',schedule);
-   // Toque em cima de um ponto laranja (até 22 px) abre o cartão; toque numa árvore cadastrada continua abrindo a árvore.
-   fieldMap.getContainer().addEventListener('click',event=>{
-    if(event.target.closest?.('.leaflet-marker-icon,.leaflet-control,button,a,input,select,dialog'))return;
-    if(fieldMap.getZoom()<MIN_ZOOM)return;
-    const rect=fieldMap.getContainer().getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;
-    let best=null,bestD=22;
-    for(const point of routePoints()){const q=fieldMap.latLngToContainerPoint([point.lat,point.lon]),d=Math.hypot(q.x-x,q.y-y);if(d<=bestD){best=point;bestD=d;}}
-    if(!best)return;
-    if(typeof fieldTreeNear==='function'&&fieldTreeNear(fieldMap.containerPointToLatLng([x,y]),Math.max(8,bestD-4)))return;
-    event.stopImmediatePropagation();event.preventDefault();openSheet(best);
-   },true);
   }
   layer.clearLayers();
   const list=routePoints(),answered=list.filter(point=>!pending(point)).length;
@@ -249,5 +238,5 @@
  const wait=setInterval(()=>{if(typeof fieldMap!=='undefined'&&fieldMap){clearInterval(wait);paint();void load();void flush();}},1000);
  setInterval(()=>{if(!document.hidden)void load();},5*60*1000);
  let lastRoute=null;setInterval(()=>{const id=activeRoute()?.id||null;if(id!==lastRoute){lastRoute=id;target=null;paint();}},2000);
- window.CampoPruningPoints={reload:load,points:()=>data.points,outbox:()=>outbox};
+ window.CampoPruningPoints={reload:load,points:()=>data.points,outbox:()=>outbox,visible:()=>typeof fieldMap!=='undefined'&&fieldMap&&fieldMap.getZoom()>=MIN_ZOOM?routePoints():[],open:openSheet,answered:point=>!pending(point)};
 })();
