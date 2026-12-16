@@ -83,8 +83,13 @@
   if(!point||!here||typeof fieldMap==='undefined')return;
   guide=L.polyline([[here.lat,here.lon],[point.lat,point.lon]],{color:'#1565c0',weight:3,dashArray:'6 6',interactive:false}).addTo(fieldMap);
   const d=metres([here.lat,here.lon],[point.lat,point.lon]);
-  $('pruningNext').textContent=`➜ ${d<1000?Math.round(d)+' m':(d/1000).toFixed(1).replace('.',',')+' km'} ${bearing([here.lat,here.lon],[point.lat,point.lon])} · próximo`;
-  if(d<=ARRIVE&&!arrived.has(point.post)&&pending(point)){arrived.add(point.post);openSheet(point);}
+  const busyHere=d<=ARRIVE&&pending(point)&&(formBusy()||Boolean($('sharedTreeCard')&&!$('sharedTreeCard').hidden));
+  $('pruningNext').textContent=busyHere?`📍 Você está no poste ${point.post} · toque na árvore laranja`:`➜ ${d<1000?Math.round(d)+' m':(d/1000).toFixed(1).replace('.',',')+' km'} ${bearing([here.lat,here.lon],[point.lat,point.lon])} · próximo`;
+  if(d<=ARRIVE&&!arrived.has(point.post)&&pending(point)){
+   arrived.add(point.post);
+   // Não interrompe quem está atualizando/cadastrando uma árvore: só avisa na barra.
+   if(!busyHere)openSheet(point);
+  }
  }
  setInterval(()=>{if(target&&!document.hidden)paintGuide();},2500);
  function nextPoint(){
@@ -100,10 +105,23 @@
  }
  $('pruningNext').onclick=nextPoint;
  // ---------- cartão de resposta ----------
+ function formBusy(){try{return (typeof editing!=='undefined'&&Boolean(editing))||(typeof fieldHasChanges==='function'&&fieldHasChanges());}catch{return false;}}
+ const postKey=value=>String(value??'').trim().replace(/^226\s*-\s*/,'').replace(/\.0+$/,'').replace(/^0+/,'');
+ // Árvores já cadastradas (equipe ou base VERA) no mesmo poste ou a até 30 m dele.
+ function existingTrees(point){
+  let list=[];try{list=typeof visibleSharedTrees==='function'?visibleSharedTrees():[];}catch{}
+  const out=[];
+  for(const t of list){
+   const lat=Number(t.lat),lon=Number(t.lon);if(!Number.isFinite(lat)||!Number.isFinite(lon))continue;
+   const m=Math.round(metres([point.lat,point.lon],[lat,lon])),same=postKey(t.pole)===point.post;
+   if(same&&m<=80||m<=30)out.push({id:t.id,species:t.species||t.suggestedSpecies||'',pole:t.pole||'',veraBase:Boolean(t.veraBase),m,same});
+  }
+  return out.sort((a,b)=>b.same-a.same||a.m-b.m).slice(0,6);
+ }
  function day(value){return value?String(value).split('-').reverse().join('/'):'—';}
  function openSheet(point){
   const a=answerOf(point),here=gps(),d=here?Math.round(metres([here.lat,here.lon],[point.lat,point.lon])):null;
-  const start=Math.max(1,Number(a?.trees)||Number(point.mo)||1);
+  const start=Math.max(1,Number(a?.trees)||Number(point.mo)||1),near=existingTrees(point);
   sheet.innerHTML=`<form method="dialog">
    <h3>Tem árvore neste poste?</h3>
    <p class="small">Poste <b>${esc(point.post)}</b> · a última poda teve <b>${esc(point.mo)}</b> árvore(s)${d!=null?` · você está a <b>${d} m</b>`:''}</p>
@@ -117,7 +135,8 @@
    <div class="pruning-actions" data-step="yes" hidden>
     <b>Quantas árvores tem de verdade?</b>
     <div class="pruning-count"><button type="button" data-step-n="-1">−</button><output id="pruningTrees">${start}</output><button type="button" data-step-n="1">+</button></div>
-    <button type="button" class="pruning-yes" data-answer="existe">Confirmar e cadastrar</button>
+    ${near.length?`<b>Já cadastradas neste poste — toque para atualizar:</b>${near.map(t=>`<button type="button" class="pruning-yes" data-update="${esc(t.id)}">↻ Atualizar ${esc(t.species||'árvore')}${t.pole?' · poste '+esc(t.pole):''} · ${esc(t.m)} m${t.veraBase?' (base VERA)':''}</button>`).join('')}<b>Ou, se for outra árvore:</b>`:''}
+    <button type="button" class="${near.length?'secondary':'pruning-yes'}" data-answer="existe">＋ Cadastrar árvore nova</button>
     <button type="button" class="secondary" data-go="main">Voltar</button>
    </div>
    <div class="pruning-actions" data-step="no" hidden>
@@ -130,10 +149,11 @@
   sheet.querySelectorAll('[data-go]').forEach(button=>button.onclick=()=>{steps.forEach(x=>x.hidden=x.dataset.step!==button.dataset.go);$('pruningMsg').textContent='';});
   sheet.querySelectorAll('[data-step-n]').forEach(button=>button.onclick=()=>{const o=$('pruningTrees');o.value=o.textContent=String(Math.max(1,Math.min(200,(Number(o.textContent)||1)+Number(button.dataset.stepN))));});
   sheet.querySelectorAll('[data-answer]').forEach(button=>button.onclick=()=>answer(point,button.dataset.answer,button.dataset.reason||''));
+  sheet.querySelectorAll('[data-update]').forEach(button=>button.onclick=()=>answer(point,'existe','',button.dataset.update));
   if(!sheet.open)sheet.showModal?.();
  }
  function uuid(){return (crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2)).replace(/[^A-Za-z0-9_-]/g,'');}
- async function answer(point,kind,reason=''){
+ async function answer(point,kind,reason='',updateId=''){
   const here=gps(),msg=$('pruningMsg');
   const item={id:uuid(),post:point.post,routeId:activeRoute()?.id||point.routes?.[0]||null,answer:kind,trees:kind==='existe'?Math.max(1,Math.round(Number($('pruningTrees').textContent)||1)):0,
    reason:kind==='nao_verificado'?reason:'',lat:here?.lat??null,lon:here?.lon??null,accuracy:here?.accuracy??null,createdAt:new Date().toISOString()};
@@ -143,7 +163,16 @@
   }
   outbox=outbox.filter(x=>x.post!==point.post).concat(item);write(OUTBOX,outbox);
   void flush();
-  if(kind==='existe'){
+  if(kind==='existe'&&updateId){
+   // Atualizar a árvore que já existe no poste: abre o cadastro dela no formulário (fluxo normal de "Atualizar árvore").
+   sheet.close();
+   try{if(typeof editSharedTree==='function')await editSharedTree(updateId);}catch{}
+   toast(`Ponto ${point.post} confirmado com árvore. Atualize os dados da árvore aberta e salve.`);
+  }else if(kind==='existe'&&formBusy()){
+   // Já existe um cadastro aberto/alterado no formulário: não mexe nele.
+   sheet.close();
+   toast(`Ponto ${point.post} confirmado com ${item.trees} árvore(s). Termine e salve a árvore que está aberta; depois cadastre a nova neste poste.`);
+  }else if(kind==='existe'){
    sheet.close();
    try{
     if($('pole')){$('pole').value=point.post;$('pole').dispatchEvent(new Event('input',{bubbles:true}));$('pole').dispatchEvent(new Event('change',{bubbles:true}));}
