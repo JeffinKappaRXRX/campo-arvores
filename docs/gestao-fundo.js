@@ -2,7 +2,8 @@
 (function(root){
  const sources={
   hybrid:['https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',19,'© Google'],
-  satellite:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',18,'Imagens © Esri e parceiros'],
+  // Esri acima do 17 mostra "Map data not yet available" em boa parte do Acre: amplia o 17 em vez de pedir o 18.
+  satellite:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',17,'Imagens © Esri e parceiros'],
   streets:['https://tile.openstreetmap.org/{z}/{x}/{y}.png',19,'© OpenStreetMap contributors']
  };
  function controller(map,{layer,choice,online,status}){
@@ -36,7 +37,7 @@
     status(front?'O provedor está indisponível nesta área. Mantendo o último fundo disponível.':'Fundo online indisponível. Rede e pontos continuam visíveis.');
    }
    candidate.on('loading',()=>{ok=failed=0;});
-   candidate.on('tileload',()=>{if(!watching())return;ok++;});
+   candidate.on('tileload',()=>{if(!watching())return;ok++;if(ok===1&&pending===candidate&&ok>=failed)setTimeout(()=>{if(pending===candidate&&ok>=failed)accepted();},400);});
    candidate.on('tileerror',()=>{if(watching())failed++;});
    candidate.on('load',()=>{
     if(!watching())return;
@@ -44,7 +45,9 @@
     // Leaflet still accesses the candidate map after emitting load.
     else if(failed)queueMicrotask(unavailable);
    });
-   deadline=setTimeout(()=>{if(ok)accepted();else unavailable();},8500);
+   // Mapa ainda escondido (antes do login/aba fechada) não pede imagens: isso não é falha do provedor, então espera mais.
+   let waits=0;const check=()=>{if(!watching())return;if(ok)accepted();else if(!failed&&waits++<6)deadline=setTimeout(check,8500);else unavailable();};
+   deadline=setTimeout(check,8500);
    candidate.addTo(map);
   }
   function select(force=false){
