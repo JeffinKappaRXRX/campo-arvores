@@ -64,7 +64,7 @@ const ASSETS={};
   return out;
  }
  function unknownSpecies(r){return !text(r.species)||/^(árvore|arvore|não identificad[ao]|nao identificad[ao]|desconhecid[ao])$/i.test(text(r.species));}
- function identificationPending(r){return !r.deletedRemote&&(unknownSpecies(r)||['queued','error','suggested'].includes(r.plantIdentification?.status));}
+ function identificationPending(r){return !r.deletedRemote&&(unknownSpecies(r)||['queued','error','suggested'].includes(r.plantIdentification?.status)&&!(r.managementEdit?.fields||[]).includes('species'));}
  const savedMissing=r=>r.formValidation===1?formMissing(r):missing(r);
  root.CampoInspectionRules={missing,formMissing,savedMissing,poleAudit,preferredSpanNetwork,unknownSpecies,identificationPending};
  if(typeof module!=='undefined')module.exports=root.CampoInspectionRules;
@@ -2557,6 +2557,7 @@ async function controlEditAPI(request,env,db,prepared=null){
  };
  const checked=sharedData({id:body.id,...coordinates,...body.values},actor);
  for(const k of fields)data[k]=checked[k];
+ if(fields.includes('species')&&!CampoInspectionRules.unknownSpecies(data)&&['queued','error','suggested'].includes(data.plantIdentification?.status))data.plantIdentification={...data.plantIdentification,status:'manual_by_admin',manualSpecies:data.species,reviewedAt:stamp,reviewedBy:actor};
  if(moves)data.managementPosition=true;
  if(body.id.startsWith('vera-')&&(data.baseline||data.veraPositionOnly)&&fields.every(key=>key==='lat'||key==='lon')){
   data.veraPositionOnly=true;

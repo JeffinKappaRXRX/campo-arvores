@@ -32,6 +32,7 @@ async function controlEditAPI(request,env,db,prepared=null){
  };
  const checked=sharedData({id:body.id,...coordinates,...body.values},actor);
  for(const k of fields)data[k]=checked[k];
+ if(fields.includes('species')&&!CampoInspectionRules.unknownSpecies(data)&&['queued','error','suggested'].includes(data.plantIdentification?.status))data.plantIdentification={...data.plantIdentification,status:'manual_by_admin',manualSpecies:data.species,reviewedAt:stamp,reviewedBy:actor};
  if(moves)data.managementPosition=true;
  if(body.id.startsWith('vera-')&&(data.baseline||data.veraPositionOnly)&&fields.every(key=>key==='lat'||key==='lon')){
   data.veraPositionOnly=true;

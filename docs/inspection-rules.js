@@ -63,7 +63,7 @@
   return out;
  }
  function unknownSpecies(r){return !text(r.species)||/^(árvore|arvore|não identificad[ao]|nao identificad[ao]|desconhecid[ao])$/i.test(text(r.species));}
- function identificationPending(r){return !r.deletedRemote&&(unknownSpecies(r)||['queued','error','suggested'].includes(r.plantIdentification?.status));}
+ function identificationPending(r){return !r.deletedRemote&&(unknownSpecies(r)||['queued','error','suggested'].includes(r.plantIdentification?.status)&&!(r.managementEdit?.fields||[]).includes('species'));}
  const savedMissing=r=>r.formValidation===1?formMissing(r):missing(r);
  root.CampoInspectionRules={missing,formMissing,savedMissing,poleAudit,preferredSpanNetwork,unknownSpecies,identificationPending};
  if(typeof module!=='undefined')module.exports=root.CampoInspectionRules;
