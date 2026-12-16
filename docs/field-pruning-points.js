@@ -58,7 +58,22 @@
  }
  function paint(){
   if(typeof fieldMap==='undefined'||!fieldMap)return;
-  if(!layer){fieldMap.createPane('pruningPane').style.zIndex='645';renderer=L.canvas({pane:'pruningPane',padding:.2});layer=L.layerGroup().addTo(fieldMap);fieldMap.on('moveend',schedule);}
+  if(!layer){
+   // A camada fica visível por cima, mas NÃO recebe toques: assim o toque na árvore, na rede ou no vão continua funcionando normal.
+   const pane=fieldMap.createPane('pruningPane');pane.style.zIndex='645';pane.style.pointerEvents='none';
+   renderer=L.canvas({pane:'pruningPane',padding:.2});layer=L.layerGroup().addTo(fieldMap);fieldMap.on('moveend',schedule);
+   // Toque em cima de um ponto laranja (até 22 px) abre o cartão; toque numa árvore cadastrada continua abrindo a árvore.
+   fieldMap.getContainer().addEventListener('click',event=>{
+    if(event.target.closest?.('.leaflet-marker-icon,.leaflet-control,button,a,input,select,dialog'))return;
+    if(fieldMap.getZoom()<MIN_ZOOM)return;
+    const rect=fieldMap.getContainer().getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;
+    let best=null,bestD=22;
+    for(const point of routePoints()){const q=fieldMap.latLngToContainerPoint([point.lat,point.lon]),d=Math.hypot(q.x-x,q.y-y);if(d<=bestD){best=point;bestD=d;}}
+    if(!best)return;
+    if(typeof fieldTreeNear==='function'&&fieldTreeNear(fieldMap.containerPointToLatLng([x,y]),Math.max(8,bestD-4)))return;
+    event.stopImmediatePropagation();event.preventDefault();openSheet(best);
+   },true);
+  }
   layer.clearLayers();
   const list=routePoints(),answered=list.filter(point=>!pending(point)).length;
   bar.hidden=!list.length;
@@ -68,8 +83,8 @@
   for(const point of list){
    if(!bounds.contains([point.lat,point.lon]))continue;
    const a=answerOf(point),done=a&&a.answer!=='nao_verificado';
-   marker([point.lat,point.lon],{renderer,radius:Math.max(8,Math.min(14,6+Math.sqrt(point.mo)*1.5)),grouped:point.mo>=3,done,unchecked:a?.answer==='nao_verificado',target:target===point.post,stroke:false,fillOpacity:0})
-    .on('click',event=>{L.DomEvent.stopPropagation(event.originalEvent||event);openSheet(point);}).addTo(layer);
+   marker([point.lat,point.lon],{renderer,radius:Math.max(8,Math.min(14,6+Math.sqrt(point.mo)*1.5)),grouped:point.mo>=3,done,unchecked:a?.answer==='nao_verificado',target:target===point.post,stroke:false,fillOpacity:0,interactive:false})
+    .addTo(layer);
   }
   paintGuide();
  }
@@ -98,6 +113,8 @@
   const here=gps(),from=here?[here.lat,here.lon]:typeof fieldMap!=='undefined'&&fieldMap?[fieldMap.getCenter().lat,fieldMap.getCenter().lng]:[list[0].lat,list[0].lon];
   const skip=target;
   const sorted=list.map(p=>({p,d:metres(from,[p.lat,p.lon])})).sort((a,b)=>a.d-b.d);
+  // Já está no ponto (até 20 m): o botão abre o cartão dele, mesmo se a árvore cadastrada estiver por cima no mapa.
+  if(here&&sorted[0].d<=ARRIVE){target=sorted[0].p.post;paint();openSheet(sorted[0].p);return;}
   const choice=(sorted.find(x=>x.p.post!==skip)||sorted[0]).p;
   target=choice.post;
   if(typeof fieldMap!=='undefined'&&fieldMap)fieldMap.setView([choice.lat,choice.lon],Math.max(fieldMap.getZoom(),19),{animate:false});

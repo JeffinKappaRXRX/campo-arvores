@@ -330,16 +330,31 @@ function selectPoleAt(position){
  if(!hit)return false;
  showFeature(hit);return true;
 }
+function fieldMapPixelDistance(latlng,line){
+ const p=fieldMap.latLngToContainerPoint(latlng);let best=Infinity,prev=null;
+ for(const [x,y] of line){const q=fieldMap.latLngToContainerPoint([y,x]);if(prev){const dx=q.x-prev.x,dy=q.y-prev.y,den=dx*dx+dy*dy,t=den?Math.max(0,Math.min(1,((p.x-prev.x)*dx+(p.y-prev.y)*dy)/den)):0;best=Math.min(best,Math.hypot(p.x-prev.x-t*dx,p.y-prev.y-t*dy));}prev=q;}
+ return best;
+}
+function fieldTreeNear(latlng,radius){
+ if(typeof inspectionPinEntries==='undefined')return null;
+ const p=fieldMap.latLngToContainerPoint(latlng);let best=null,bestD=radius;
+ for(const entry of inspectionPinEntries.values()){const r=entry.record,q=fieldMap.latLngToContainerPoint([Number(r.lat),Number(r.lon)]),d=Math.hypot(p.x-q.x,p.y-q.y);if(d<=bestD){best=r;bestD=d;}}
+ return best;
+}
 function selectNetworkAt(position){
  if(!position||typeof CampoNetworkHit==='undefined')return false;
  const lat=typeof position.lat==='function'?position.lat():position.lat,lng=typeof position.lng==='function'?position.lng():position.lng;
  if(![lat,lng].every(Number.isFinite))return false;
+ // Toque perto de uma árvore cadastrada abre a árvore (antes da rede e do vão da rota).
+ if(fieldMap&&typeof fieldTreeNear==='function'){const tree=fieldTreeNear([lat,lng],14);if(tree){if(tree._cluster)fieldMap.fitBounds(tree._cluster.bounds,{padding:[35,35],maxZoom:Math.min(22,fieldMap.getZoom()+3)});else if(typeof sharedPin==='function')sharedPin(tree);return true;}}
  const point=[lng,lat],zoom=fieldZoom(),project=coordinate=>CampoNetworkHit.project(coordinate,zoom);
  const visible=cappedFieldFeatures(visibleMapFeatures());
  const hit=closestFieldPole(visible,point,project)||CampoNetworkHit.closest(visible,point,project);
  if(hit){showFeature(hit);return true;}
  const span=window.CampoFieldRouteMap?.span(point);
  if(!span)return false;
+ // O vão da rota só responde ao toque em cima da linha (até 16 px); fora disso o toque segue o uso normal do mapa.
+ if(fieldMap&&Array.isArray(span.line)&&span.line.length>1&&typeof fieldMapPixelDistance==='function'&&fieldMapPixelDistance([lat,lng],span.line)>16)return false;
  showFeature({routeSpan:span,type:'Feature',id:span.id,geometry:{type:'LineString',coordinates:span.line},
   properties:{_class:'MT',_layer:'Rota de inspeção',ID:span.id,Alimentador:span.feeder,Chave:span.block,Trecho:span.section}});
  return true;
