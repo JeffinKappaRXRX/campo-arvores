@@ -186,7 +186,23 @@
   }
   $('potStatus').textContent=`${num(shown.length)} postes potenciais desenhados nesta vista`+(shown.length<list.length?` (os ${num(cap)} de maior MO; aproxime para ver todos)`:'')+'.';
  }
- function applyTreeFilter(){window.CampoParque?.setExtraFilter?.(treeFilter());}
+ // Aviso no painel de risco/parque quando os filtros do mapa estão recortando o parque VERA (senão os números parecem errados).
+ function describeFilter(){
+  const f=current(),parts=[];
+  const list=(label,id)=>{const v=picked(id);if(v.length)parts.push(label+': '+(v.length>3?v.slice(0,3).join(', ')+' +'+(v.length-3):v.join(', ')));};
+  list('Polo','potPole');list('Cidade','potTown');list('Trecho','potSection');list('Zona','potZone');list('Alimentador','potFeeder');list('Chave','potBlock');
+  if(f.posts.size)parts.push(f.posts.size+' poste(s) por ID');
+  return parts.join(' · ');
+ }
+ function paintNotice(on){
+  const host=$('riscoCards');if(!host)return;
+  let box=$('potVeraNotice');
+  if(!on){box?.remove();return;}
+  if(!box){box=document.createElement('p');box.id='potVeraNotice';box.style.cssText='margin:0 0 10px;padding:8px 12px;border-radius:8px;background:#fff3cd;color:#5d3200;font-size:13px';host.before(box);}
+  box.innerHTML='⚠ <b>Os números abaixo estão recortados pelo filtro do mapa</b> ('+describeFilter().replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))+'). <button type="button" id="potVeraOff" class="secondary">Ver o parque inteiro</button>';
+  $('potVeraOff').onclick=()=>{$('potVera').checked=false;refresh();};
+ }
+ function applyTreeFilter(){const fn=treeFilter();window.CampoParque?.setExtraFilter?.(fn);paintNotice(Boolean(fn));}
  function refresh(){if(!allowed())return;build()&&options();applyTreeFilter();paintHeader();paintLayer();persist();}
  function attach(leaflet){
   if(map===leaflet)return;
@@ -290,7 +306,7 @@
  };
  window.addEventListener('gestao-vera-data',()=>{clearTimeout(timer);timer=setTimeout(refresh,150);});
  window.addEventListener('campo-unified-data',()=>{clearTimeout(timer);timer=setTimeout(refresh,150);});
- window.addEventListener('campo-control-logout',()=>{points=[];signature='';requested=false;selection=null;layer?.clearLayers();polygon?.remove();header.innerHTML='';window.CampoParque?.setExtraFilter?.(null);});
+ window.addEventListener('campo-control-logout',()=>{points=[];signature='';requested=false;selection=null;layer?.clearLayers();polygon?.remove();header.innerHTML='';window.CampoParque?.setExtraFilter?.(null);paintNotice(false);});
  const wait=setInterval(()=>{if(!window.CampoControlMap)return;window.CampoControlMap.onAvailable(leaflet=>{clearInterval(wait);attach(leaflet);});},800);
  window.CampoPotencialMapa={refresh,selection:()=>selection};
 })();

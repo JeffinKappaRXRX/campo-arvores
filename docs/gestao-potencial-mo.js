@@ -73,9 +73,10 @@
  function loadLive(force=false){
   if(liveRequest||live&&!force||!window.CampoControl?.authorized())return liveRequest;
   liveError='';
-  liveRequest=window.CampoControl.api('/api/vera/live').then(result=>{live=result.records||[];}).catch(error=>{liveError=error.message;}).finally(()=>{liveRequest=null;render();});
+  liveRequest=window.CampoControl.api('/api/vera/live').then(result=>{live=result.records||[];}).catch(error=>{liveError=error.message;}).finally(()=>{liveRequest=null;render();window.dispatchEvent(new Event('gestao-live-data'));});
   return liveRequest;
  }
+ window.GestaoPotencialLive={get records(){return live;},get error(){return liveError;},load:force=>loadLive(force)};
  function ensure(force=false){
   const b=bridge();if(!b||!window.CampoControl?.authorized())return;
   b.loadPruning(force);void loadLive(force);
