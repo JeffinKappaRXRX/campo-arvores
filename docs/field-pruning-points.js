@@ -36,7 +36,7 @@
  .pruning-sheet .pruning-actions button{padding:12px;font-size:15px}
  .pruning-sheet .pruning-yes{background:#1f7a4d;color:#fff}.pruning-sheet .pruning-no{background:#8a2f2f;color:#fff}
  .pruning-sheet .pruning-msg{min-height:1.2em;font-size:13px;margin-top:8px}
- .pruning-sheet select,.pruning-sheet input{width:100%;margin-top:4px}`;
+ .pruning-count{display:flex;align-items:center;justify-content:center;gap:18px}.pruning-sheet .pruning-count button{width:72px;height:60px;font-size:34px;font-weight:700;padding:0;line-height:1}.pruning-count output{font-size:32px;font-weight:700;min-width:56px;text-align:center}`;
  document.head.append(style);
  const treeSvg=(fill,stroke,dash)=>`<svg viewBox="0 0 24 24" width="12" height="12"><path d="${typeof CampoTreeMapIcon!=='undefined'?CampoTreeMapIcon.path(false):'M12 2L5 11h3l-4 6h6v5h4v-5h6l-4-6h3Z'}" fill="${fill}" stroke="${stroke}" stroke-width="1.6" ${dash?'stroke-dasharray="2.2 1.6"':''} stroke-linejoin="round"/></svg>`;
  // ---------- desenho ----------
@@ -103,30 +103,43 @@
  function day(value){return value?String(value).split('-').reverse().join('/'):'—';}
  function openSheet(point){
   const a=answerOf(point),here=gps(),d=here?Math.round(metres([here.lat,here.lon],[point.lat,point.lon])):null;
+  const start=Math.max(1,Number(a?.trees)||Number(point.mo)||1);
   sheet.innerHTML=`<form method="dialog">
-   <h3>Ponto de poda · poste ${esc(point.post)}</h3>
-   <p class="small">Esperado pela última poda: <b>${esc(point.mo)} árvore(s)</b> · última OS ${esc(day(point.lastDay))} · ${esc(point.feeder)} / ${esc(point.block||'sem chave')}${d!=null?` · você está a <b>${d} m</b>`:''}</p>
-   ${a?`<p class="small">Resposta atual: <b>${esc({existe:'tem árvore',nao_existe:'não existe mais',nao_verificado:'não consegui verificar'}[a.answer]||a.answer)}</b>${a.trees?` (${esc(a.trees)})`:''}${a.pendingSync?' · aguardando internet':''}</p>`:''}
-   <div class="pruning-actions">
-    <label>Quantas árvores existem de fato neste ponto?<input id="pruningTrees" type="number" min="1" max="200" step="1" value="${esc(Math.max(1,Number(a?.trees)||Number(point.mo)||1))}"></label>
-    <button type="button" class="pruning-yes" data-answer="existe">🌳 Tem árvore → cadastrar</button>
-    <button type="button" class="pruning-no" data-answer="nao_existe">✕ Não existe mais</button>
-    <label>Motivo, se não conseguiu verificar<select id="pruningReason"><option>Portão ou acesso fechado</option><option>Cachorro ou risco no local</option><option>Chuva ou alagamento</option><option>Ponto não encontrado</option><option>Outro</option></select></label>
-    <button type="button" class="secondary" data-answer="nao_verificado">? Não consegui verificar</button>
+   <h3>Tem árvore neste poste?</h3>
+   <p class="small">Poste <b>${esc(point.post)}</b> · a última poda teve <b>${esc(point.mo)}</b> árvore(s)${d!=null?` · você está a <b>${d} m</b>`:''}</p>
+   ${a?`<p class="small">Já respondido: <b>${esc({existe:'tem árvore',nao_existe:'não existe mais',nao_verificado:'não consegui verificar'}[a.answer]||a.answer)}</b>${a.trees?` (${esc(a.trees)})`:''}${a.pendingSync?' · vai subir quando tiver internet':''}</p>`:''}
+   <div class="pruning-actions" data-step="main">
+    <button type="button" class="pruning-yes" data-go="yes">🌳 SIM, tem árvore</button>
+    <button type="button" class="pruning-no" data-answer="nao_existe">✕ NÃO, não existe mais</button>
+    <button type="button" class="secondary" data-go="no">? Não consegui ver</button>
     <button type="submit" class="secondary">Fechar</button>
    </div>
+   <div class="pruning-actions" data-step="yes" hidden>
+    <b>Quantas árvores tem de verdade?</b>
+    <div class="pruning-count"><button type="button" data-step-n="-1">−</button><output id="pruningTrees">${start}</output><button type="button" data-step-n="1">+</button></div>
+    <button type="button" class="pruning-yes" data-answer="existe">Confirmar e cadastrar</button>
+    <button type="button" class="secondary" data-go="main">Voltar</button>
+   </div>
+   <div class="pruning-actions" data-step="no" hidden>
+    <b>Por que não conseguiu ver?</b>
+    ${['Portão fechado','Cachorro ou perigo','Chuva ou alagado','Não achei o poste','Outro motivo'].map(r=>`<button type="button" class="secondary" data-answer="nao_verificado" data-reason="${r}">${r}</button>`).join('')}
+    <button type="button" class="secondary" data-go="main">Voltar</button>
+   </div>
    <p id="pruningMsg" class="pruning-msg" role="status"></p></form>`;
-  sheet.querySelectorAll('[data-answer]').forEach(button=>button.onclick=()=>answer(point,button.dataset.answer));
+  const steps=[...sheet.querySelectorAll('[data-step]')];
+  sheet.querySelectorAll('[data-go]').forEach(button=>button.onclick=()=>{steps.forEach(x=>x.hidden=x.dataset.step!==button.dataset.go);$('pruningMsg').textContent='';});
+  sheet.querySelectorAll('[data-step-n]').forEach(button=>button.onclick=()=>{const o=$('pruningTrees');o.value=o.textContent=String(Math.max(1,Math.min(200,(Number(o.textContent)||1)+Number(button.dataset.stepN))));});
+  sheet.querySelectorAll('[data-answer]').forEach(button=>button.onclick=()=>answer(point,button.dataset.answer,button.dataset.reason||''));
   if(!sheet.open)sheet.showModal?.();
  }
  function uuid(){return (crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2)).replace(/[^A-Za-z0-9_-]/g,'');}
- async function answer(point,kind){
+ async function answer(point,kind,reason=''){
   const here=gps(),msg=$('pruningMsg');
-  const item={id:uuid(),post:point.post,routeId:activeRoute()?.id||point.routes?.[0]||null,answer:kind,trees:kind==='existe'?Math.max(1,Math.round(Number($('pruningTrees').value)||1)):0,
-   reason:kind==='nao_verificado'?$('pruningReason').value:'',lat:here?.lat??null,lon:here?.lon??null,accuracy:here?.accuracy??null,createdAt:new Date().toISOString()};
+  const item={id:uuid(),post:point.post,routeId:activeRoute()?.id||point.routes?.[0]||null,answer:kind,trees:kind==='existe'?Math.max(1,Math.round(Number($('pruningTrees').textContent)||1)):0,
+   reason:kind==='nao_verificado'?reason:'',lat:here?.lat??null,lon:here?.lon??null,accuracy:here?.accuracy??null,createdAt:new Date().toISOString()};
   if(kind==='nao_existe'){
    const d=here?metres([here.lat,here.lon],[point.lat,point.lon]):Infinity;
-   if(!here||d>40||!(here.accuracy<=30)){msg.textContent=`Para confirmar que não existe, chegue a até 40 m do ponto com o GPS preciso (agora: ${here?Math.round(d)+' m, precisão '+Math.round(here.accuracy)+' m':'sem GPS'}). Ligue "Acompanhar GPS".`;return;}
+   if(!here||d>40||!(here.accuracy<=30)){msg.textContent=here?`Chegue mais perto do poste (está a ${Math.round(d)} m; precisa até 40 m)${here.accuracy>30?' e espere o GPS firmar':''}.`:'Ligue o GPS (botão Centralizar) e espere ele achar você.';return;}
   }
   outbox=outbox.filter(x=>x.post!==point.post).concat(item);write(OUTBOX,outbox);
   void flush();
