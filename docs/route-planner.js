@@ -647,6 +647,21 @@
   if(id)showPublished(M.campaignParts(snapshot.routes.filter(route=>route.assignee===id&&!route.returned&&!isTest(route))));
  };
  for(const id of ['routeKpiStart','routeKpiEnd','routeKpiOperator'])$(id).addEventListener('input',paintKpis);
+ // Leitura para outros painéis: rede vistoriada e trajeto GPS por inspetor e por dia (inclui rotas já devolvidas, sem as de teste).
+ window.CampoRouteKpi={
+  ready:()=>Boolean(lastRouteLoad),
+  byAssignee(){
+   const rows=new Map();
+   for(const parts of M.campaignParts(snapshot.routes.filter(route=>!isTest(route)))){
+    const route=parts[0],spans=parts.flatMap(part=>part.spans),ids=new Set(parts.map(part=>part.id));
+    const visits=snapshot.visits.filter(visit=>ids.has(visit.routeId));
+    if(!rows.has(route.assignee))rows.set(route.assignee,{id:route.assignee,name:route.operator||'',days:new Map()});
+    const row=rows.get(route.assignee);
+    for(const entry of M.dailyCoverage(spans,visits)){const d=row.days.get(entry.day)||{metres:0,track:0};d.metres+=entry.metres+entry.sharedMetres;d.track+=entry.track||0;row.days.set(entry.day,d);}
+   }
+   return [...rows.values()];
+  }
+ };
  let refreshPromise=null,lastRouteLoad=0,lastRosterLoad=0;
  async function readRoutes(){
   if(!window.CampoControl?.authorized())return;
@@ -655,10 +670,12 @@
   snapshot=state;
   lastRouteLoad=Date.now();
   window.CampoVeraDashboard?.updateRoutes(state);
+  window.CampoRouteSnapshot=state;window.dispatchEvent(new Event('gestao-routes-data'));
   if(Date.now()-lastRosterLoad>=300000)await refreshRoster();
   if(!window.CampoControl?.authorized())return;
   paint();
   redrawPublished();
+  window.dispatchEvent(new Event('gestao-routes-data'));
  }
  async function refreshRoster(){
   const [accounts,teams]=await Promise.all([api('/api/admin/users').catch(()=>null),api('/api/admin/gerencial/equipes').catch(()=>null)]);

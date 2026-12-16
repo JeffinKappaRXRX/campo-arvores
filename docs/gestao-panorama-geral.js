@@ -11,7 +11,9 @@
  const CAMPO='Campo (prévia)';
  const box=document.createElement('div');box.id='panoramaGeral';
  box.innerHTML=`<div class="intro" style="margin-bottom:10px;align-items:flex-end"><div><span class="eyebrow">PAINEL GERAL · VERA × POTENCIAL MO PODA</span></div>
-  <div style="display:flex;gap:10px;align-items:flex-end"><label style="min-width:200px">Recorte pronto<select id="pgPreset" multiple></select></label><label style="min-width:170px">Trecho<select id="pgSection" multiple></select></label><label style="min-width:170px">Perímetro<select id="pgZone" multiple></select></label><span id="pgUpdated" class="muted"></span></div></div><div id="pgCards" class="cards"></div>`;
+  <div style="display:flex;gap:10px;align-items:flex-end"><label style="min-width:200px">Recorte pronto<select id="pgPreset" multiple></select></label><label style="min-width:170px">Trecho<select id="pgSection" multiple></select></label><label style="min-width:170px">Perímetro<select id="pgZone" multiple></select></label><span id="pgUpdated" class="muted"></span></div></div><div id="pgCards" class="cards"></div>
+ <div class="intro" style="margin:4px 0 10px"><div><span class="eyebrow">VALOR E QUILOMETRAGEM · MOTOQUEIROS</span></div><span id="pgMoneyNote" class="muted"></span></div>
+ <div id="pgMoney" class="cards"></div><div id="pgPeople" class="table-wrap" style="margin-bottom:23px"></div>`;
  $('filters').before(box);
  // Pré-filtro: T1 + T2 (pontos pactuados). Perímetro livre. A escolha fica salva neste navegador.
  const KEY='arbora.gestao.panorama.geral';
@@ -80,8 +82,61 @@
   cards.push(card('Existe de fato — SIM',`${num(yes.length)} <span style="font-size:15px">(${pct(yes.length,resolved)})</span>`,`${num(treesField)} árvores · ${num(yes.length-yesField)} com árvore cadastrada no poste${overlap?` (${num(overlap)} deles também confirmados no campo)`:''} + ${num(yesField)} só confirmados no campo · cada poste conta 1 vez`));
   cards.push(card('Não existe mais — NÃO',`${num(no.length)} <span style="font-size:15px">(${pct(no.length,resolved)})</span>`,'confirmados com GPS no local do poste'));
   $('pgCards').innerHTML=cards.join('');
+  try{paintMoney(all,P,S,Z,recorte);}catch(error){$('pgMoneyNote').textContent='Não foi possível calcular valor e km: '+error.message;}
   $('pgUpdated').textContent=A?.at?'confirmações lidas às '+A.at.toLocaleTimeString('pt-BR',{timeZone:'America/Rio_Branco'})+' · atualiza sozinho':'';
  }
+ // ---------- valor por poste (R$ e US) e km percorrido ----------
+ const K=window.CampoControleMotoqueiros,R=typeof CampoRoutes!=='undefined'?CampoRoutes:null;
+ const brl=v=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0}).format(v||0);
+ const brl2=v=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',minimumFractionDigits:2}).format(v||0);
+ const km=m=>num((m||0)/1000,1)+' km';
+ const localDay=v=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco'}).format(v?new Date(v):new Date());
+ const MONTH=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+ function ctlSaved(){try{return JSON.parse(localStorage.getItem('arbora.gestao.controle.motoqueiros')||'{}');}catch{return {};}}
+ function routeKm(actor){
+  const snap=window.CampoRouteSnapshot;if(!snap||!R)return null;
+  const mine=(snap.routes||[]).filter(r=>!r.deletedAt&&!r.homologation&&!/teste/i.test(r.name||'')&&K.sameActor(r.operator||'',actor));
+  const byDay=new Map();
+  for(const parts of R.campaignParts(mine)){
+   const ids=new Set(parts.map(p=>p.id)),spans=parts.flatMap(p=>p.spans),visits=(snap.visits||[]).filter(v=>ids.has(v.routeId));
+   for(const e of R.dailyCoverage(spans,visits))byDay.set(e.day,(byDay.get(e.day)||0)+(e.metres||0)+(e.sharedMetres||0));
+  }
+  return byDay;
+ }
+ function paintMoney(points,P,S,Z,recorte){
+  if(!K){$('pgMoney').innerHTML='';return;}
+  const saved=ctlSaved(),cfg={...K.DEFAULTS,...(saved.config||{})},perPost=cfg.usPerPost*cfg.usValue,today=localDay(),month=today.slice(0,7);
+  const L=window.GestaoPotencialLive,A=window.GestaoPruningAnswers;
+  if(L&&!L.records&&!L.error)L.load();
+  const records=L?.records||[];
+  let actors=(saved.people||[]).filter(Boolean);
+  if(!actors.length)actors=[...new Set(records.map(r=>String(r.actor||'').trim()).filter(a=>/LUCIVALDO|HERLEN/i.test(a)))];
+  const measured=records.length?K.measure({records,answers:[...(A?.answers?.values?.()||[])],points,actors,start:'2000-01-01',end:today,dayOf:localDay,postId:C.postId,onlyPruning:saved.scope==='poda'}):[];
+  const monthN=measured.filter(m=>m.month===month).length,totalN=measured.length;
+  const plan=K.plan(cfg),contractPosts=plan.months.reduce((s,m)=>s+m.meta,0),contractValue=cfg.monthly*plan.months.length;
+  // rede do recorte: histórico VERA + SGM + rotas (tudo o que já foi inspecionado) × rede total
+  const cov=(window.GestaoVeraBridge?.coverage||[]).filter(g=>P.length?P.some(k=>({t12:['1','2'].includes(String(g.section)),t3u:String(g.section)==='3'&&/URBAN/i.test(String(g.zone||''))})[k]):(!S.size||S.has(String(g.section)))&&(!Z.size||Z.has(String(g.zone||'').trim())));
+  const covDone=cov.reduce((s,g)=>s+(g.done||0),0),covTotal=cov.reduce((s,g)=>s+(g.total||0),0);
+  const people=actors.map(a=>{const mine=measured.filter(m=>m.actor===a),byDay=routeKm(a);
+   const kmAll=byDay?[...byDay.values()].reduce((s,v)=>s+v,0):null,kmMonth=byDay?[...byDay].filter(([d])=>d.startsWith(month)).reduce((s,[,v])=>s+v,0):null;
+   return {name:a,month:mine.filter(m=>m.month===month).length,total:mine.length,kmAll,kmMonth,days:byDay?[...byDay.values()].filter(v=>v>0).length:0};});
+  const kmTeam=people.reduce((s,p)=>s+(p.kmAll||0),0),kmTeamMonth=people.reduce((s,p)=>s+(p.kmMonth||0),0),label=MONTH[Number(month.slice(5))-1]+'/'+month.slice(2,4);
+  const money=n=>`${brl(n*perPost)} · ${num(n*cfg.usPerPost,1)} US`;
+  $('pgMoney').innerHTML=[
+   card('Valor por poste',brl2(perPost),`${num(cfg.usPerPost,2)} US × ${brl2(cfg.usValue)} por US · cada poste levantado conta 1 vez`),
+   card('Mês atual ('+label+')',num(monthN)+' postes',money(monthN)),
+   card('Acumulado',num(totalN)+' postes',`${money(totalN)} · ${pct(totalN,contractPosts)} do contrato`),
+   card('Total do contrato',brl(contractValue),`${num(contractPosts)} postes · ${num(contractPosts*cfg.usPerPost,1)} US · ${plan.months.length} meses × ${brl(cfg.monthly)}`),
+   card('Rede inspecionada · '+recorte,covTotal?pct(covDone,covTotal):'…',covTotal?`${km(covDone)} de ${km(covTotal)} (todo o histórico: VERA, SGM e rotas)`:'carregando cobertura da rede…'),
+   card('Percorrido pelos motoqueiros',window.CampoRouteSnapshot?km(kmTeam):'…',window.CampoRouteSnapshot?`${km(kmTeamMonth)} em ${label}${covTotal?' · '+pct(kmTeam,covTotal)+' da rede do recorte':''}`:'carregando rotas…')
+  ].join('');
+  $('pgPeople').innerHTML=people.length?'<table><thead><tr><th>Motoqueiro</th><th>Postes '+esc(label)+'</th><th>R$ '+esc(label)+'</th><th>US '+esc(label)+'</th><th>Postes acumulado</th><th>R$ acumulado</th><th>US acumulado</th><th>Km '+esc(label)+'</th><th>Km acumulado</th><th>Dias com km</th><th>Km por dia</th></tr></thead><tbody>'+
+   people.map(p=>`<tr><td>${esc(p.name)}</td><td>${num(p.month)}</td><td>${brl(p.month*perPost)}</td><td>${num(p.month*cfg.usPerPost,1)}</td><td>${num(p.total)}</td><td>${brl(p.total*perPost)}</td><td>${num(p.total*cfg.usPerPost,1)}</td><td>${p.kmMonth==null?'…':km(p.kmMonth)}</td><td>${p.kmAll==null?'…':km(p.kmAll)}</td><td>${num(p.days)}</td><td>${p.days?km(p.kmAll/p.days):'—'}</td></tr>`).join('')+
+   `<tr><td><b>Total</b></td><td><b>${num(monthN)}</b></td><td><b>${brl(monthN*perPost)}</b></td><td>${num(monthN*cfg.usPerPost,1)}</td><td><b>${num(totalN)}</b></td><td><b>${brl(totalN*perPost)}</b></td><td>${num(totalN*cfg.usPerPost,1)}</td><td>${km(kmTeamMonth)}</td><td>${km(kmTeam)}</td><td></td><td></td></tr></tbody></table>`:
+   '<p class="small">Carregando os cadastros dos motoqueiros…</p>';
+  $('pgMoneyNote').textContent=`poste levantado = primeira árvore cadastrada no poste pelo motoqueiro ou "não existe mais" confirmado no local · motoqueiros: ${actors.join(', ')||'—'} (mude no Controle mensal)`;
+ }
+ window.addEventListener('gestao-routes-data',()=>{clearTimeout(t);t=setTimeout(render,200);});
  let t=0;const later=()=>{clearTimeout(t);t=setTimeout(render,200);};
  for(const ev of ['gestao-vera-data','gestao-live-data'])window.addEventListener(ev,later);
  window.addEventListener('campo-control-logout',()=>{asked=false;$('pgCards').innerHTML='';box.hidden=true;});

@@ -19,7 +19,10 @@
  function text(row,value){const cell=row.insertCell();cell.textContent=value;return cell;}
  function picked(id){return [...$(id).selectedOptions].map(option=>option.value);}
  function filters(){
-  const p=new URLSearchParams({page:String(page),status:$('suggestFilter').value});
+  // "Sem identificação" = qualquer cadastro com a pendência Espécie (sem nome / não identificada), para corrigir em massa.
+  const noname=$('suggestFilter').value==='noname';
+  const p=new URLSearchParams({page:String(page),status:noname?'any':$('suggestFilter').value});
+  if(noname&&!picked('suggestIssues').includes('species'))p.append('issue','species');
   for(const [id,key] of [['suggestFrom','from'],['suggestTo','to'],['suggestSource','source'],['suggestQuery','q']]){
    const v=$(id).value.trim();if(v)p.set(key,v);
   }
