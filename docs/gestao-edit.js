@@ -120,7 +120,7 @@ window.CampoManagementEdit=(()=>{
    retry={id:snapshot.record.id,version:snapshot.version,baselineToken:snapshot.baselineToken,operationId:crypto.randomUUID(),values,uploads};
   }
   busy=true;disabled(true);$('managementEditStatus').textContent='Salvando e preservando o histórico…';
-  try{const result=await api('/api/control/edit',retry);if(token!==serial)return;retry=null;busy=false;dialog.close();void window.CampoControl.load();void window.CampoQualityAdmin?.refresh();void window.CampoParque?.refresh?.();if(result.tree.id.startsWith('vera-'))void window.CampoTreeHistory?.open(result.tree.id);else void window.CampoControl.openRecord(result.tree.id);
+  try{const result=await api('/api/control/edit',retry);if(token!==serial)return;retry=null;busy=false;dialog.close();void window.CampoControl.load();void window.CampoQualityAdmin?.refresh();void window.CampoParque?.refresh?.();window.dispatchEvent(new CustomEvent('campo-record-edited',{detail:{id:result.tree.id}}));if(result.tree.id.startsWith('vera-'))void window.CampoTreeHistory?.open(result.tree.id);else void window.CampoControl.openRecord(result.tree.id);
   }catch(e){if(token!==serial)return;$('managementEditStatus').textContent=e.message+(e.status>=400&&e.status<500?' Os campos e anexos foram mantidos.':' Não foi possível confirmar. Clique em Tentar novamente para conferir o mesmo envio, sem duplicar.');if(e.status>=400&&e.status<500)retry=null;
   }finally{busy=false;if(token===serial){disabled(Boolean(retry));$('managementEditClose').disabled=false;$('managementEditSave').disabled=false;$('managementEditSave').textContent=retry?'Tentar novamente':'Salvar alterações';}}
  };

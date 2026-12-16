@@ -338,6 +338,13 @@
  function reveal(){if(location.hash==='#suggestions'&&active())panel.open=true;}
  window.addEventListener('hashchange',reveal);
  new MutationObserver(reveal).observe($('workspace'),{attributes:true,attributeFilter:['hidden']});
+ // Depois de salvar uma edição manual (ex.: nome da árvore), a lista é refeita para o cadastro sair das pendências já resolvidas.
+ window.addEventListener('campo-record-edited',event=>{
+  const id=event.detail?.id;if(!id)return;
+  const wasSelected=selection.has(id);selection.delete(id);analysis.delete(id);approved.delete(id);errors.delete(id);
+  if(!active()||!panel.open){selectUI();return;}
+  void refresh().then(()=>{const item=data?.items.find(entry=>entry.id===id);if(wasSelected&&item){selection.set(id,item);selectUI();}});
+ });
  panel.addEventListener('toggle',()=>{if(panel.open)void refresh();else query?.abort();});
  window.addEventListener('campo-control-logout',()=>{
   query?.abort();if(job){job.stop=true;job.controller.abort();job=null;}
