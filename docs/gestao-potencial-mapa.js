@@ -22,6 +22,7 @@
  const menu=document.createElement('section');menu.id='potMenu';menu.className='map-popover pot-menu';menu.hidden=true;
  menu.innerHTML=`<h4>Árvores potenciais e filtros do parque</h4>
  <label class="map-check"><input id="potShow" type="checkbox"> Mostrar árvores potenciais (MO PODA ainda sem cadastro)</label>
+ <label class="map-check"><input id="potConf" type="checkbox" checked> Mostrar confirmações de campo (✓ tem árvore · ✕ não existe · ? não conseguiu ver)</label>
  <label class="map-check"><input id="potVera" type="checkbox" checked> Aplicar os filtros abaixo também ao parque VERA (mapa, contagem e lista)</label>
  <div class="pot-filters">
   <label>Polo<select id="potPole"></select></label>
@@ -59,13 +60,13 @@
   block:GestaoMulti.mount($('potBlock'),'Chave','Todas as chaves')
  };
  const picked=id=>[...$(id).selectedOptions].map(option=>option.value).filter(Boolean);
- $('potShow').checked=Boolean(saved.show);
+ $('potShow').checked=Boolean(saved.show);$('potConf').checked=saved.conf!==false;
  if(saved.vera===false)$('potVera').checked=false;
  $('potPosts').value=saved.posts||'';
  let restore={pole:saved.pole||[],town:saved.town||[],section:saved.section||[],zone:saved.zone||[],feeder:saved.feeder||[],block:saved.block||[]};
 
  // ---------- dados ----------
- let map=null,pane=null,renderer=null,layer=null,points=[],signature='',towns=new Map(),selection=null,polygon=null,drawing=null,requested=false,timer=0;
+ let confLayer=null,map=null,pane=null,renderer=null,layer=null,points=[],signature='',towns=new Map(),selection=null,polygon=null,drawing=null,requested=false,timer=0;
  const bridge=()=>window.GestaoVeraBridge;
  function unifiedTrees(){return window.CampoParque?.unifiedSnapshot?.()?.trees||[];}
  function treePostCounts(){const out=new Map();for(const t of unifiedTrees()){const post=C.postId(t.poste);if(post)out.set(post,(out.get(post)||0)+Math.max(1,Number(t.qtd)||1));}return out;}
@@ -129,7 +130,7 @@
   const f=current();if(!active(f))return null;
   return t=>matchTerr(f,treeTerritory(t));
  }
- function persist(){try{localStorage.setItem(KEY,JSON.stringify({show:$('potShow').checked,vera:$('potVera').checked,posts:$('potPosts').value,pole:picked('potPole'),town:picked('potTown'),section:picked('potSection'),zone:picked('potZone'),feeder:picked('potFeeder'),block:picked('potBlock')}));}catch{}}
+ function persist(){try{localStorage.setItem(KEY,JSON.stringify({show:$('potShow').checked,conf:$('potConf').checked,vera:$('potVera').checked,posts:$('potPosts').value,pole:picked('potPole'),town:picked('potTown'),section:picked('potSection'),zone:picked('potZone'),feeder:picked('potFeeder'),block:picked('potBlock')}));}catch{}}
 
  // ---------- números do cabeçalho ----------
  // Km da rede já inspecionada (rotas e vistorias, mesma conta da projeção de cobertura) x rede total do recorte.
@@ -150,11 +151,18 @@
   const mapped=treeList.reduce((s,t)=>s+Math.max(1,Number(t.qtd)||1),0),vera=treeList.filter(t=>t.origem!=='Campo (prévia)').length;
   const pts=on?points.filter(p=>matchTerr(f,pointTerr(p))):points,todo=pts.filter(p=>p.state==='a_mapear');
   const mo=todo.reduce((s,p)=>s+p.mo,0),pct=mapped+mo?100*mapped/(mapped+mo):0,km=kmOf(f);
-  header.innerHTML=`<span>${on?'Filtro':'Geral'} · Parque mapeado <b>${num(mapped)}</b> árvores <span class="small">(${num(vera)} registros VERA + ${num(treeList.length-vera)} do campo)</span></span>
+  const answered=pts.filter(p=>p.answer),today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco'}).format(new Date());
+  const yes=answered.filter(p=>p.answer.answer==='existe'),no=answered.filter(p=>p.answer.answer==='nao_existe'),unk=answered.filter(p=>p.answer.answer==='nao_verificado');
+  const confTrees=yes.reduce((s,p)=>s+(Number(p.answer.trees)||0),0),todayN=answered.filter(p=>p.answer.createdAt&&new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco'}).format(new Date(p.answer.createdAt))===today).length;
+  const filterLine=on?`<span class="pot-filter-on" style="flex-basis:100%;background:#fff3cd;color:#5d3200;border-radius:8px;padding:4px 10px">⚠ Filtro ativo: ${escHtml(describeFilter()||'recorte')} <button type="button" class="secondary" id="potHeaderClear">Limpar filtros</button></span>`:'';
+  header.innerHTML=filterLine+`<span>${on?'Filtro':'Geral'} · Parque mapeado <b>${num(mapped)}</b> árvores <span class="small">(${num(vera)} registros VERA + ${num(treeList.length-vera)} do campo)</span></span>
   <span>Parque potencial <b>${num(mo)}</b> MO em ${num(todo.length)} postes</span>
   <span>Avanço VERA <b class="pot-pct">${num(pct,1)}%</b> <span class="small">mapeado ÷ (mapeado + potencial)</span></span>
-  <span>Rede inspecionada ${km.ready?(km.withDone?`<b>${num(km.done,1)} km</b> de ${num(km.total,1)} km <b class="pot-pct">${num(km.total?100*km.done/km.total:0,1)}%</b>`:`<span class="small">calculando · rede ${num(km.total,1)} km</span>`):'<span class="small">aguardando cadastro de vãos</span>'}</span>`;
+  <span>Rede inspecionada ${km.ready?(km.withDone?`<b>${num(km.done,1)} km</b> de ${num(km.total,1)} km <b class="pot-pct">${num(km.total?100*km.done/km.total:0,1)}%</b>`:`<span class="small">calculando · rede ${num(km.total,1)} km</span>`):'<span class="small">aguardando cadastro de vãos</span>'}</span>
+  <span>Confirmações de campo <b>${num(answered.length)}</b> pontos <span class="small">(✓ ${num(yes.length)} com ${num(confTrees)} árvores · ✕ ${num(no.length)} não existe · ? ${num(unk.length)} a voltar)</span> · hoje <b>${num(todayN)}</b></span>`;
+  $('potHeaderClear')?.addEventListener('click',()=>$('potClear')?.click());
  }
+ function escHtml(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 
  // ---------- camada no mapa ----------
  function radius(mo){return Math.max(6,Math.min(14,5+Math.sqrt(mo)*1.7));}
@@ -171,7 +179,29 @@
   const local=treePostCounts().get(p.post)||0,os=[...p.orders.values()].sort((a,b)=>String(b.day).localeCompare(String(a.day))).slice(0,6);
   return `<strong>Poste ${esc(p.id)}</strong><br>Potencial: <b>${num(p.mo)} MO</b> · árvores já cadastradas no poste: ${num(Math.max(local,p.mapped||0))}<br>${esc(p.pole||'Sem polo')} · ${esc(p.municipality||'—')} · ${esc(p.zone||'')} · T${esc(p.section)}<br>${esc(p.feeder)} / ${esc(p.block||'sem chave')}<br><span class="small">${os.map(o=>esc(o.order)+(o.day?' · '+o.day.split('-').reverse().join('/'):'')+(o.quantity!=null?' · QTD '+o.quantity:'')+(o.status==='pendente'?' · pendente':'')).join('<br>')}</span>${p.lat!=null?`<br><a href="https://www.google.com/maps?q=${p.lat.toFixed(7)},${p.lon.toFixed(7)}" target="_blank" rel="noopener">Abrir no Google Maps</a>`:''}`;
  }
+ const CONF={existe:['#1b8a3a','✓'],nao_existe:['#6b6b6b','✕'],nao_verificado:['#1565c0','?']};
+ function confPopup(p){const a=p.answer,when=a.createdAt?new Date(a.createdAt).toLocaleString('pt-BR',{timeZone:'America/Rio_Branco'}):'';
+  return `<b>Poste ${escHtml(p.post)}</b><br>${a.answer==='existe'?`✓ Tem árvore: <b>${escHtml(a.trees)}</b>`:a.answer==='nao_existe'?'✕ Não existe mais':'? Não conseguiu ver: '+escHtml(a.reason||'')}<br>${escHtml(a.actorName||'')} · ${escHtml(when)}${a.distance!=null?' · GPS a '+escHtml(a.distance)+' m':''}<br><span class="small">${escHtml(p.municipality||'')} · ${escHtml(p.feeder)} / ${escHtml(p.block||'')} · MO ${escHtml(p.mo)}</span>`;}
+ function paintConf(){
+  if(!map||!confLayer)return;
+  confLayer.clearLayers();
+  if(!$('potConf').checked||!build())return;
+  const f=current(),bounds=map.getBounds().pad(.25);
+  for(const p of points){
+   if(!p.answer||p.lat==null||!bounds.contains([p.lat,p.lon])||!matchTerr(f,pointTerr(p)))continue;
+   const [color,mark]=CONF[p.answer.answer]||['#999','•'];
+   L.marker([p.lat,p.lon],{pane:'potConfPane',icon:L.divIcon({className:'',iconSize:[22,22],iconAnchor:[11,11],html:`<div style="width:22px;height:22px;border-radius:50%;background:${color};color:#fff;border:2px solid #fff;box-shadow:0 1px 3px #0007;font:700 13px/18px sans-serif;text-align:center">${mark}</div>`}),title:'Poste '+p.post})
+    .on('click',event=>{if(drawing)return;L.DomEvent.stopPropagation(event.originalEvent||event);L.popup({maxWidth:320}).setLatLng([p.lat,p.lon]).setContent(confPopup(p)).openOn(map);}).addTo(confLayer);
+  }
+ }
+ window.addEventListener('pot-focus',event=>{
+  const p=points.find(x=>x.post===event.detail?.post);if(!map||!p||p.lat==null)return;
+  if(!$('potConf').checked){$('potConf').checked=true;persist();}
+  $('mapFrame')?.scrollIntoView({block:'center'});map.setView([p.lat,p.lon],Math.max(map.getZoom(),18));paintConf();
+  if(p.answer)L.popup({maxWidth:320}).setLatLng([p.lat,p.lon]).setContent(confPopup(p)).openOn(map);
+ });
  function paintLayer(){
+  paintConf();
   if(!map||!layer)return;
   layer.clearLayers();
   if(!$('potShow').checked||!build())return;
@@ -207,6 +237,7 @@
  function attach(leaflet){
   if(map===leaflet)return;
   map=leaflet;pane=map.createPane('potencialPane');pane.style.zIndex='630';renderer=L.canvas({pane:'potencialPane',padding:.3});layer=L.layerGroup().addTo(map);
+  map.createPane('potConfPane').style.zIndex='660';confLayer=L.layerGroup().addTo(map);
   map.on('moveend',()=>{clearTimeout(timer);timer=setTimeout(paintLayer,120);});
   ensure();refresh();
  }

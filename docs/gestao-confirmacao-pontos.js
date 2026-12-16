@@ -14,13 +14,16 @@
  ];
  const LABEL=Object.fromEntries(STATES.map(([k,l])=>[k,l]));
  // ---------- dados das respostas (compartilhados com o mapa e o potencial) ----------
- const store={answers:new Map(),routes:[],routePosts:new Map(),loaded:false,error:'',history:0};
+ const store={answers:new Map(),routes:[],routePosts:new Map(),loaded:false,error:'',history:0,fresh:new Map(),at:null};
  window.GestaoPruningAnswers=store;
  let request=null;
  async function loadAnswers(force=false){
   if(request||store.loaded&&!force||!window.CampoControl?.authorized?.())return request;
   request=window.CampoControl.api('/api/vera/pruning-answers').then(r=>{
-   store.answers=new Map((r.answers||[]).map(a=>[String(a.post),a]));store.routes=r.routes||[];store.routePosts=new Map(r.routePosts||[]);store.history=r.history||0;store.loaded=true;store.error='';
+   const before=new Set([...store.answers.values()].map(a=>a.id));
+   store.answers=new Map((r.answers||[]).map(a=>[String(a.post),a]));
+   if(store.loaded)for(const a of store.answers.values())if(!before.has(a.id))store.fresh.set(a.id,Date.now());
+   store.at=new Date();store.routes=r.routes||[];store.routePosts=new Map(r.routePosts||[]);store.history=r.history||0;store.loaded=true;store.error='';
   }).catch(error=>{store.error=/desconhecida|404|não encontrad/i.test(error.message)?'A API de confirmação ainda não foi publicada.':error.message;store.loaded=true;})
    .finally(()=>{request=null;window.dispatchEvent(new Event('gestao-vera-data'));});
   return request;
@@ -30,6 +33,9 @@
  const panel=document.createElement('article');panel.id='confirmacaoPontos';panel.className='panel coverage-projection';
  panel.innerHTML=`<div class="panel-head"><div><span class="eyebrow">CONFIRMAÇÃO DOS PONTOS DE PODA · POR PONTO</span><h3>O ponto existe? Quantas árvores de fato?</h3></div><span id="cpUpdated" class="small"></span></div>
  <p class="small">Cada ponto (poste das OS de poda) conta uma vez, independente do MO aplicado. O avanço sobe quando o campo confirma o ponto: árvore cadastrada no poste, "existe" ou "não existe mais". "Passou sem resposta" = ponto de uma rota já encerrada sem cadastro nem resposta.</p>
+ <h4>Em tempo real <span id="cpLive" class="small"></span></h4>
+ <div id="cpToday" class="coverage-summary"></div>
+ <div id="cpFeed" class="table-wrap" style="max-height:340px;overflow:auto"></div>
  <div class="coverage-filters"><label>Polo<select id="cpPole"></select></label><label>Cidade<select id="cpTown"></select></label><label>Trecho<select id="cpSection"></select></label><label>Situação<select id="cpState"></select></label><label>Motoqueiro<select id="cpPerson"></select></label></div>
  <div id="cpSummary" class="coverage-summary"></div>
  <h4>Por motoqueiro</h4><div id="cpPeople" class="table-wrap"></div>
@@ -95,7 +101,7 @@
   $('cpPeople').innerHTML=people.size?'<table><thead><tr><th>Motoqueiro</th><th>Pontos na rota</th><th>Com árvore</th><th>Árvores de fato</th><th>Não existe mais</th><th>Não verificado</th><th>Passou sem resposta</th><th>Taxa sem resposta</th></tr></thead><tbody>'+
    [...people].sort((a,b)=>b[1].length-a[1].length).map(([name,ps])=>{const k=counts(ps);return `<tr><td>${esc(name)}</td><td>${num(k.total)}</td><td>${num(k.com_arvore+k.existe)}</td><td>${num(k.trees)}</td><td>${num(k.sem_arvore)}</td><td>${num(k.nao_verificado)}</td><td>${num(k.passou)}</td><td>${pct(k.passou,k.total)}</td></tr>`;}).join('')+'</tbody></table>':
    `<p class="small">${store.error||'Sem pontos de poda em rotas dos motoqueiros neste recorte.'}</p>`;
-  view=list;paintTree();
+  view=list;paintTree();paintFeed(list);
   const b=window.GestaoVeraBridge;
   $('cpUpdated').textContent=store.loaded?`${num(store.history)} respostas registradas`:'';
   $('cpNote').textContent=store.error||'';
@@ -105,6 +111,26 @@
   return `<tr class="pmo-n${level}" data-open="${open.has(path)?1:0}" data-path="${esc(path)}"><td>${esc(name)}</td><td>${num(k.total)}</td><td>${pct(k.confirmed,k.total)}</td><td>${num(k.com_arvore+k.existe)}</td><td>${num(k.trees)}</td><td>${num(k.sem_arvore)}</td><td>${num(k.passou)}</td><td>${num(k.nao_verificado)}</td><td>${num(k.na_rota+k.fora)}</td></tr>`;
  }
  function group(list,key){const m=new Map();for(const p of list){const k=key(p)||'—';if(!m.has(k))m.set(k,[]);m.get(k).push(p);}return [...m].sort((a,b)=>b[1].length-a[1].length);}
+ // Feed das confirmações (as mais recentes primeiro), respeitando os filtros do painel.
+ function paintFeed(list){
+  const tz={timeZone:'America/Rio_Branco'},today=new Intl.DateTimeFormat('sv-SE',tz).format(new Date());
+  const ans=list.filter(p=>p.answer).sort((a,b)=>String(b.answer.createdAt).localeCompare(String(a.answer.createdAt)));
+  const day=ans.filter(p=>p.answer.createdAt&&new Intl.DateTimeFormat('sv-SE',tz).format(new Date(p.answer.createdAt))===today);
+  const k=xs=>({yes:xs.filter(p=>p.answer.answer==='existe'),no:xs.filter(p=>p.answer.answer==='nao_existe'),unk:xs.filter(p=>p.answer.answer==='nao_verificado')});
+  const t=k(day),all=k(ans),trees=xs=>xs.reduce((s,p)=>s+(Number(p.answer.trees)||0),0);
+  $('cpToday').innerHTML=[
+   tile('Confirmados hoje',num(day.length)+' pontos',`✓ ${num(t.yes.length)} com ${num(trees(t.yes))} árvores · ✕ ${num(t.no.length)} não existe · ? ${num(t.unk.length)}`,true),
+   tile('Total confirmado',num(ans.length)+' pontos',`✓ ${num(all.yes.length)} com ${num(trees(all.yes))} árvores · ✕ ${num(all.no.length)} · ? ${num(all.unk.length)}`),
+   tile('Último registro',ans[0]?new Date(ans[0].answer.createdAt).toLocaleTimeString('pt-BR',{...tz,hour:'2-digit',minute:'2-digit'}):'—',ans[0]?esc(ans[0].answer.actorName||''):'nenhuma confirmação ainda')
+  ].join('');
+  const now=Date.now();
+  $('cpFeed').innerHTML=ans.length?'<table><thead><tr><th>Quando</th><th>Motoqueiro</th><th>Poste</th><th>Resultado</th><th>Local</th><th>GPS</th><th></th></tr></thead><tbody>'+
+   ans.slice(0,60).map(p=>{const a=p.answer,isNew=now-(store.fresh.get(a.id)||0)<180000;
+    const res=a.answer==='existe'?`✓ <b>${num(a.trees)}</b> árvore(s)`:a.answer==='nao_existe'?'✕ não existe mais':`? não conseguiu ver${a.reason?' · '+esc(a.reason):''}`;
+    return `<tr${isNew?' style="background:#e7f7ea"':''}><td>${isNew?'🆕 ':''}${esc(new Date(a.createdAt).toLocaleString('pt-BR',{...tz,day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}))}</td><td>${esc(a.actorName||'—')}</td><td>${esc(p.id)}</td><td>${res}</td><td>${esc(p.municipality||'')} · ${esc(p.feeder)} / ${esc(p.block||'')}</td><td>${a.distance!=null?esc(a.distance)+' m':'—'}</td><td><button type="button" class="secondary" data-focus="${esc(p.post)}">Ver no mapa</button></td></tr>`;}).join('')+'</tbody></table>':
+   `<p class="small">${store.error||'Nenhuma confirmação de campo registrada ainda nos pontos deste recorte.'}</p>`;
+  $('cpLive').textContent=store.at?`· atualiza sozinho a cada 45 s · última leitura ${store.at.toLocaleTimeString('pt-BR',{timeZone:'America/Rio_Branco'})}`:'';
+ }
  function paintTree(){
   if(!view)return;const html=[];
   for(const [pole,a] of group(view,p=>p.pole||'Sem polo')){
@@ -119,6 +145,7 @@
   }
   $('cpTree').innerHTML=html.length?'<table><thead><tr><th>Polo / cidade / chave / poste</th><th>Pontos</th><th>Avanço</th><th>Com árvore</th><th>Árvores de fato</th><th>Não existe</th><th>Passou sem resposta</th><th>Não verificado</th><th>Pendentes</th></tr></thead><tbody>'+html.join('')+'</tbody></table>':'<p class="small">Nenhum ponto no recorte.</p>';
  }
+ $('cpFeed').addEventListener('click',e=>{const b=e.target.closest('[data-focus]');if(b)window.dispatchEvent(new CustomEvent('pot-focus',{detail:{post:b.dataset.focus}}));});
  $('cpTree').addEventListener('click',e=>{const tr=e.target.closest('tr[data-path]');if(!tr)return;const p=tr.dataset.path;open.has(p)?open.delete(p):open.add(p);paintTree();});
  panel.addEventListener('change',()=>render());
  $('cpReload').onclick=()=>{sig='';void loadAnswers(true);window.GestaoVeraBridge?.loadPruning?.(true);};
@@ -139,4 +166,7 @@
  window.addEventListener('campo-control-logout',()=>{store.answers=new Map();store.routes=[];store.routePosts=new Map();store.loaded=false;sig='';points=[];view=null;$('cpTree').innerHTML='';$('cpSummary').innerHTML='';});
  new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting))render();},{rootMargin:'300px'}).observe(panel);
  setTimeout(()=>{if(window.CampoControl?.authorized?.())void loadAnswers();},4000);
+ // Tempo real: relê as respostas do campo a cada 45 s com a página aberta (e ao voltar para a aba).
+ setInterval(()=>{if(!document.hidden&&window.CampoControl?.authorized?.())void loadAnswers(true);},45000);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&window.CampoControl?.authorized?.()&&(!store.at||Date.now()-store.at>30000))void loadAnswers(true);});
 })();
