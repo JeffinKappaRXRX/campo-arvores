@@ -654,6 +654,8 @@
  }
  window.CampoFieldRouteMap={
   refresh:refreshFieldOverlay,
+  current:()=>route()||null,
+  routes:()=>state?.routes||[],
   span:routeSpanAt,
   consume(point){
    if(anchorMode){void chooseAnchor(point);return true;}

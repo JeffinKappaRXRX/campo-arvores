@@ -40,7 +40,8 @@
   return out;
  }
  // rows: [sourceId, alimentador, chave, trecho, zona, situação, quantidade, dia, lat, lon, OS]
- function points(rows=[],trees=null,complete=false,municipalities=new Map()){
+ // answers (opcional): Map poste → última resposta do campo {answer:'existe'|'nao_existe'|'nao_verificado',trees}.
+ function points(rows=[],trees=null,complete=false,municipalities=new Map(),answers=null){
   const groups=new Map();
   for(const row of rows){
    const [sourceId,feeder,block,section,zone,status,quantity,day,lat,lon,order]=row;
@@ -59,9 +60,11 @@
   const out=[];
   for(const point of groups.values()){
    const mapped=point.post&&trees?trees.get(point.post)||0:null;
-   const state=!point.post?'sem_id':mapped>0?'mapeado':mapped===0&&complete?'a_mapear':'verificar';
+   const answer=point.post&&answers?answers.get(point.post)||null:null;
+   // Mapeado = tem árvore cadastrada no poste, ou o campo confirmou que existe (aguardando cadastro), ou confirmou que não existe mais.
+   const state=!point.post?'sem_id':mapped>0||answer?.answer==='existe'||answer?.answer==='nao_existe'?'mapeado':mapped===0&&complete?'a_mapear':'verificar';
    const municipality=municipalities.get(point.feeder+'\n'+point.block)||municipalities.get(point.feeder+'\n*')||'';
-   out.push({...point,mapped,state,municipality,pole:municipality&&Coverage?Coverage.poleFor(municipality):'',mo:point.expected??1});
+   out.push({...point,mapped,state,answer,municipality,pole:municipality&&Coverage?Coverage.poleFor(municipality):'',mo:point.expected??1});
   }
   return out;
  }

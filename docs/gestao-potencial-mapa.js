@@ -76,13 +76,14 @@
  function build(){
   const b=bridge();if(!b?.pruning||!b?.mapped)return false;
   const local=treePostCounts();
-  const sig=[b.pruning.rows?.length,b.mapped.trees?.size,b.mapped.complete,b.park?.totals?.length,local.size,unifiedTrees().length].join('|');
+  const answers=window.GestaoPruningAnswers?.answers||null;
+  const sig=[b.pruning.rows?.length,b.mapped.trees?.size,b.mapped.complete,b.park?.totals?.length,local.size,unifiedTrees().length,answers?.size||0].join('|');
   if(sig===signature)return true;
   signature=sig;
   towns=C.blockMunicipalities(b.park?.totals||[]);
   // Mapeado = conferência do servidor OU árvore do parque/campo no mesmo poste (cai na hora em que alguém cadastra).
   const merged=new Map(b.mapped.trees||[]);for(const [post,count] of local)merged.set(post,Math.max(merged.get(post)||0,count));
-  points=C.points(b.pruning.rows||[],merged,b.mapped.complete,towns);
+  points=C.points(b.pruning.rows||[],merged,b.mapped.complete,towns,answers);
   return true;
  }
  const sectionOf=value=>String(value??'').replace(/^T/i,'').trim();

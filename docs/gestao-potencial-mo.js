@@ -84,8 +84,9 @@
   const b=bridge();if(!b)return null;
   const pruning=b.pruning,mapped=b.mapped,park=b.park;
   if(!pruning||!mapped)return null;
-  const sig=[pruning.rows?.length,mapped.trees?.size,mapped.complete,park?.totals?.length].join('|');
-  if(sig!==signature){signature=sig;allPoints=C.points(pruning.rows||[],mapped.trees,mapped.complete,C.blockMunicipalities(park?.totals||[]));}
+  const answers=window.GestaoPruningAnswers?.answers||null;
+  const sig=[pruning.rows?.length,mapped.trees?.size,mapped.complete,park?.totals?.length,answers?.size||0].join('|');
+  if(sig!==signature){signature=sig;allPoints=C.points(pruning.rows||[],mapped.trees,mapped.complete,C.blockMunicipalities(park?.totals||[]),answers);}
   return allPoints;
  }
  function options(list){

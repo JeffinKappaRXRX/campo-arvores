@@ -1,0 +1,194 @@
+'use strict';
+// Pontos de poda esperados na rota do inspetor (app de campo).
+// Mostra, de perto, os postes com MO PODA da rota atribuída que ainda precisam de resposta, leva o inspetor
+// até o ponto (Próximo ponto, linha guia, distância) e registra: tem árvore (cadastra pelo formulário normal),
+// não existe mais (com GPS no local) ou não consegui verificar. Respostas sem internet ficam na fila e sobem depois.
+(()=>{
+ const $=id=>document.getElementById(id);
+ if(typeof L==='undefined'||!$('map'))return;
+ const CACHE='arbora.pruning.points.v1',OUTBOX='arbora.pruning.outbox.v1',MIN_ZOOM=16,ARRIVE=20;
+ const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const read=key=>{try{return JSON.parse(localStorage.getItem(key)||'null');}catch{return null;}};
+ const write=(key,value)=>{try{localStorage.setItem(key,JSON.stringify(value));}catch{}};
+ let data=read(CACHE)||{points:[],at:null},outbox=read(OUTBOX)||[],layer=null,renderer=null,guide=null,target=null,arrived=new Set(),timer=0,loading=false,available=true;
+ const localAnswers=()=>new Map(outbox.map(item=>[item.post,{...item,pendingSync:true}]));
+ function answerOf(point){return localAnswers().get(point.post)||point.answer||null;}
+ function activeRoute(){return window.CampoFieldRouteMap?.current?.()||null;}
+ function routePoints(){
+  const route=activeRoute();
+  return (data.points||[]).filter(point=>point.lat!=null&&(!route||point.routes?.includes(route.id)));
+ }
+ function pending(point){const a=answerOf(point);return !a||a.answer==='nao_verificado';}
+ // ---------- interface ----------
+ const bar=document.createElement('div');bar.id='pruningBar';bar.className='pruning-bar';bar.hidden=true;
+ bar.innerHTML='<span id="pruningBarText"></span><button type="button" id="pruningNext" class="secondary">➜ Próximo ponto</button>';
+ document.querySelector('.map-canvas')?.append(bar);
+ if(bar.isConnected){L.DomEvent.disableClickPropagation(bar);L.DomEvent.disableScrollPropagation(bar);}
+ const sheet=document.createElement('dialog');sheet.id='pruningSheet';sheet.className='pruning-sheet';document.body.append(sheet);
+ const style=document.createElement('style');style.textContent=`
+ .pruning-bar{position:absolute;left:8px;right:8px;top:58px;z-index:820;display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 10px;border-radius:10px;background:rgba(12,32,24,.88);color:#eef6f0;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+ .pruning-bar button{padding:6px 10px;font-size:12px;white-space:nowrap}
+ .pruning-legend{display:inline-flex;gap:8px;align-items:center;margin-left:6px;opacity:.9}
+ .pruning-legend i{display:inline-block;width:12px;height:12px;vertical-align:-2px}
+ .pruning-sheet{max-width:440px;width:calc(100% - 24px);border:0;border-radius:14px;padding:16px}
+ .pruning-sheet::backdrop{background:rgba(0,0,0,.45)}
+ .pruning-sheet h3{margin:0 0 6px}.pruning-sheet .pruning-actions{display:grid;gap:8px;margin-top:12px}
+ .pruning-sheet .pruning-actions button{padding:12px;font-size:15px}
+ .pruning-sheet .pruning-yes{background:#1f7a4d;color:#fff}.pruning-sheet .pruning-no{background:#8a2f2f;color:#fff}
+ .pruning-sheet .pruning-msg{min-height:1.2em;font-size:13px;margin-top:8px}
+ .pruning-sheet select,.pruning-sheet input{width:100%;margin-top:4px}`;
+ document.head.append(style);
+ const treeSvg=(fill,stroke,dash)=>`<svg viewBox="0 0 24 24" width="12" height="12"><path d="${typeof CampoTreeMapIcon!=='undefined'?CampoTreeMapIcon.path(false):'M12 2L5 11h3l-4 6h6v5h4v-5h6l-4-6h3Z'}" fill="${fill}" stroke="${stroke}" stroke-width="1.6" ${dash?'stroke-dasharray="2.2 1.6"':''} stroke-linejoin="round"/></svg>`;
+ // ---------- desenho ----------
+ let PotTree=null;const paths={};
+ function marker(ll,options){
+  if(!PotTree)PotTree=L.CircleMarker.extend({_updatePath(){
+   const r=this._renderer;if(!r._drawing||this._empty())return;
+   const c=r._ctx,p=this._point,s=this._radius/12*1.15,o=this.options;
+   const shape=paths[o.grouped?'g':'s']||=new Path2D(typeof CampoTreeMapIcon!=='undefined'?CampoTreeMapIcon.path(Boolean(o.grouped)):'M12 2L5 11h3l-4 6h6v5h4v-5h6l-4-6h3Z');
+   c.save();
+   if(o.target){c.beginPath();c.arc(p.x,p.y,this._radius*1.9,0,Math.PI*2);c.strokeStyle='#1565c0';c.lineWidth=3;c.stroke();}
+   c.translate(p.x-12*s,p.y-12*s);c.scale(s,s);c.lineJoin='round';
+   c.lineWidth=3.2;c.strokeStyle='rgba(255,255,255,.9)';c.stroke(shape);
+   c.fillStyle=o.done?'rgba(150,150,150,.75)':'rgba(255,236,204,.95)';c.fill(shape);
+   c.setLineDash(o.done?[]:[2.2,1.6]);c.lineWidth=1.8;c.strokeStyle=o.done?'#555':o.unchecked?'#1565c0':'#d35400';c.stroke(shape);
+   c.restore();
+  }});
+  return new PotTree(ll,options);
+ }
+ function paint(){
+  if(typeof fieldMap==='undefined'||!fieldMap)return;
+  if(!layer){fieldMap.createPane('pruningPane').style.zIndex='645';renderer=L.canvas({pane:'pruningPane',padding:.2});layer=L.layerGroup().addTo(fieldMap);fieldMap.on('moveend',schedule);}
+  layer.clearLayers();
+  const list=routePoints(),answered=list.filter(point=>!pending(point)).length;
+  bar.hidden=!list.length;
+  if(list.length)$('pruningBarText').innerHTML=`Pontos de poda ${activeRoute()?'da rota':'das suas rotas'}: <b>${answered} de ${list.length}</b> respondidos <span class="pruning-legend"><i>${treeSvg('#2e7d32','#fff',false)}</i>mapeado <i>${treeSvg('#ffeccc','#d35400',true)}</i>potencial</span>`;
+  if(!list.length||fieldMap.getZoom()<MIN_ZOOM){guide?.remove();guide=null;return;}
+  const bounds=fieldMap.getBounds().pad(.3);
+  for(const point of list){
+   if(!bounds.contains([point.lat,point.lon]))continue;
+   const a=answerOf(point),done=a&&a.answer!=='nao_verificado';
+   marker([point.lat,point.lon],{renderer,radius:Math.max(8,Math.min(14,6+Math.sqrt(point.mo)*1.5)),grouped:point.mo>=3,done,unchecked:a?.answer==='nao_verificado',target:target===point.post,stroke:false,fillOpacity:0})
+    .on('click',event=>{L.DomEvent.stopPropagation(event.originalEvent||event);openSheet(point);}).addTo(layer);
+  }
+  paintGuide();
+ }
+ function schedule(){clearTimeout(timer);timer=setTimeout(paint,120);}
+ function gps(){return typeof deviceGPSPosition!=='undefined'&&deviceGPSPosition&&Date.now()-Date.parse(deviceGPSPosition.timestamp)<30000?deviceGPSPosition:null;}
+ function metres(a,b){const k=Math.cos(a[0]*Math.PI/180)*111320;return Math.hypot((b[1]-a[1])*k,(b[0]-a[0])*110540);}
+ function bearing(a,b){const deg=(Math.atan2((b[1]-a[1])*Math.cos(a[0]*Math.PI/180),b[0]-a[0])*180/Math.PI+360)%360;return ['↑','↗','→','↘','↓','↙','←','↖'][Math.round(deg/45)%8];}
+ function paintGuide(){
+  guide?.remove();guide=null;
+  const point=(data.points||[]).find(p=>p.post===target),here=gps();
+  if(!point||!here||typeof fieldMap==='undefined')return;
+  guide=L.polyline([[here.lat,here.lon],[point.lat,point.lon]],{color:'#1565c0',weight:3,dashArray:'6 6',interactive:false}).addTo(fieldMap);
+  const d=metres([here.lat,here.lon],[point.lat,point.lon]);
+  $('pruningNext').textContent=`➜ ${d<1000?Math.round(d)+' m':(d/1000).toFixed(1).replace('.',',')+' km'} ${bearing([here.lat,here.lon],[point.lat,point.lon])} · próximo`;
+  if(d<=ARRIVE&&!arrived.has(point.post)&&pending(point)){arrived.add(point.post);openSheet(point);}
+ }
+ setInterval(()=>{if(target&&!document.hidden)paintGuide();},2500);
+ function nextPoint(){
+  const list=routePoints().filter(pending);
+  if(!list.length){$('pruningNext').textContent='✓ Todos respondidos';target=null;paint();return;}
+  const here=gps(),from=here?[here.lat,here.lon]:typeof fieldMap!=='undefined'&&fieldMap?[fieldMap.getCenter().lat,fieldMap.getCenter().lng]:[list[0].lat,list[0].lon];
+  const skip=target;
+  const sorted=list.map(p=>({p,d:metres(from,[p.lat,p.lon])})).sort((a,b)=>a.d-b.d);
+  const choice=(sorted.find(x=>x.p.post!==skip)||sorted[0]).p;
+  target=choice.post;
+  if(typeof fieldMap!=='undefined'&&fieldMap)fieldMap.setView([choice.lat,choice.lon],Math.max(fieldMap.getZoom(),19),{animate:false});
+  paint();
+ }
+ $('pruningNext').onclick=nextPoint;
+ // ---------- cartão de resposta ----------
+ function day(value){return value?String(value).split('-').reverse().join('/'):'—';}
+ function openSheet(point){
+  const a=answerOf(point),here=gps(),d=here?Math.round(metres([here.lat,here.lon],[point.lat,point.lon])):null;
+  sheet.innerHTML=`<form method="dialog">
+   <h3>Ponto de poda · poste ${esc(point.post)}</h3>
+   <p class="small">Esperado pela última poda: <b>${esc(point.mo)} árvore(s)</b> · última OS ${esc(day(point.lastDay))} · ${esc(point.feeder)} / ${esc(point.block||'sem chave')}${d!=null?` · você está a <b>${d} m</b>`:''}</p>
+   ${a?`<p class="small">Resposta atual: <b>${esc({existe:'tem árvore',nao_existe:'não existe mais',nao_verificado:'não consegui verificar'}[a.answer]||a.answer)}</b>${a.trees?` (${esc(a.trees)})`:''}${a.pendingSync?' · aguardando internet':''}</p>`:''}
+   <div class="pruning-actions">
+    <label>Quantas árvores existem de fato neste ponto?<input id="pruningTrees" type="number" min="1" max="200" step="1" value="${esc(Math.max(1,Number(a?.trees)||Number(point.mo)||1))}"></label>
+    <button type="button" class="pruning-yes" data-answer="existe">🌳 Tem árvore → cadastrar</button>
+    <button type="button" class="pruning-no" data-answer="nao_existe">✕ Não existe mais</button>
+    <label>Motivo, se não conseguiu verificar<select id="pruningReason"><option>Portão ou acesso fechado</option><option>Cachorro ou risco no local</option><option>Chuva ou alagamento</option><option>Ponto não encontrado</option><option>Outro</option></select></label>
+    <button type="button" class="secondary" data-answer="nao_verificado">? Não consegui verificar</button>
+    <button type="submit" class="secondary">Fechar</button>
+   </div>
+   <p id="pruningMsg" class="pruning-msg" role="status"></p></form>`;
+  sheet.querySelectorAll('[data-answer]').forEach(button=>button.onclick=()=>answer(point,button.dataset.answer));
+  if(!sheet.open)sheet.showModal?.();
+ }
+ function uuid(){return (crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2)).replace(/[^A-Za-z0-9_-]/g,'');}
+ async function answer(point,kind){
+  const here=gps(),msg=$('pruningMsg');
+  const item={id:uuid(),post:point.post,routeId:activeRoute()?.id||point.routes?.[0]||null,answer:kind,trees:kind==='existe'?Math.max(1,Math.round(Number($('pruningTrees').value)||1)):0,
+   reason:kind==='nao_verificado'?$('pruningReason').value:'',lat:here?.lat??null,lon:here?.lon??null,accuracy:here?.accuracy??null,createdAt:new Date().toISOString()};
+  if(kind==='nao_existe'){
+   const d=here?metres([here.lat,here.lon],[point.lat,point.lon]):Infinity;
+   if(!here||d>40||!(here.accuracy<=30)){msg.textContent=`Para confirmar que não existe, chegue a até 40 m do ponto com o GPS preciso (agora: ${here?Math.round(d)+' m, precisão '+Math.round(here.accuracy)+' m':'sem GPS'}). Ligue "Acompanhar GPS".`;return;}
+  }
+  outbox=outbox.filter(x=>x.post!==point.post).concat(item);write(OUTBOX,outbox);
+  void flush();
+  if(kind==='existe'){
+   sheet.close();
+   try{
+    if($('pole')){$('pole').value=point.post;$('pole').dispatchEvent(new Event('input',{bubbles:true}));$('pole').dispatchEvent(new Event('change',{bubbles:true}));}
+    if(typeof setTreeLocation==='function')setTreeLocation(point.lat,point.lon);
+    $('pole')?.scrollIntoView({block:'center',behavior:'smooth'});
+   }catch{}
+   toast(`Ponto ${point.post}: cadastre as ${item.trees} árvore(s). Posição e poste já preenchidos; ajuste o alfinete na árvore.`);
+  }else{sheet.close();toast(kind==='nao_existe'?`Ponto ${point.post} confirmado sem árvore.`:`Ponto ${point.post} marcado para voltar depois.`);}
+  if(target===point.post&&kind!=='nao_verificado')target=null;
+  paint();
+ }
+ function toast(text){const status=$('mapstatus');if(status)status.textContent=text;}
+ // ---------- sincronização ----------
+ async function flush(){
+  if(!outbox.length||!navigator.onLine)return;
+  for(const item of [...outbox]){
+   try{
+    const response=await fetch('/api/field/pruning-answer',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(item)});
+    const body=await response.json().catch(()=>null);
+    const missingApi=response.status===404&&!/pontos de poda/i.test(body?.error||'');
+    if(missingApi){available=false;break;}
+    if(response.ok||response.status===400||response.status===404||response.status===422){
+     outbox=outbox.filter(x=>x.id!==item.id);write(OUTBOX,outbox);
+     if(response.ok&&body?.answer){const p=(data.points||[]).find(x=>x.post===item.post);if(p){p.answer=body.answer;write(CACHE,data);}}
+     else if(!response.ok)toast(`Ponto ${item.post}: ${body?.error||'resposta recusada pelo servidor.'}`);
+    }
+   }catch{break;}
+  }
+  paint();
+ }
+ async function load(){
+  if(loading||!navigator.onLine||!available)return;
+  loading=true;
+  try{
+   const response=await fetch('/api/field/pruning-points',{cache:'no-store'});
+   if(response.status===404||response.status===405){available=false;return;}
+   const body=await response.json().catch(()=>null);
+   if(response.ok&&Array.isArray(body?.points)){data={points:body.points,at:new Date().toISOString()};write(CACHE,data);}
+  }catch{}finally{loading=false;}
+  paint();
+ }
+ // Aviso ao encerrar a rota com pontos sem resposta (não bloqueia o encerramento).
+ document.addEventListener('click',event=>{
+  if(!event.target.closest?.('#fieldRouteClose'))return;
+  setTimeout(()=>{
+   const route=activeRoute(),form=$('fieldRouteCloseForm');if(!route||!form)return;
+   const left=(data.points||[]).filter(p=>p.routes?.includes(route.id)&&pending(p));
+   form.querySelector('.pruning-warn')?.remove();
+   if(!left.length)return;
+   const box=document.createElement('p');box.className='pruning-warn small';box.style.cssText='background:#fff3e0;color:#5d3200;padding:8px;border-radius:8px';
+   box.innerHTML=`⚠ <b>${left.length} ponto(s) de poda desta rota sem resposta.</b> Se encerrar assim, eles vão para a gestão como "passou sem resposta". Toque em "Voltar" e use "Próximo ponto" para respondê-los.`;
+   form.querySelector('.sectionhead')?.after(box);
+  },60);
+ },true);
+ window.addEventListener('online',()=>{void flush();void load();});
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden){void flush();void load();}});
+ const wait=setInterval(()=>{if(typeof fieldMap!=='undefined'&&fieldMap){clearInterval(wait);paint();void load();void flush();}},1000);
+ setInterval(()=>{if(!document.hidden)void load();},5*60*1000);
+ let lastRoute=null;setInterval(()=>{const id=activeRoute()?.id||null;if(id!==lastRoute){lastRoute=id;target=null;paint();}},2000);
+ window.CampoPruningPoints={reload:load,points:()=>data.points,outbox:()=>outbox};
+})();
