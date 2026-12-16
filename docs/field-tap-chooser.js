@@ -32,8 +32,19 @@
    if(typeof CampoNetworkHit!=='undefined'&&typeof visibleMapFeatures==='function'){
     const zoom=fieldZoom(),project=c=>CampoNetworkHit.project(c,zoom),visible=cappedFieldFeatures(visibleMapFeatures()),point=[lng,lat];
     const hit=(zoom>=FIELD_POLE_ZOOM?closestFieldPole(visible,point,project):null)||CampoNetworkHit.closest(visible,point,project);
-    if(hit){const cls=typeof featureClass==='function'?featureClass(hit):'',name=(typeof featureLabel==='function'?featureLabel(hit):'')||hit.properties?.ID||'';
-     out.push({d:RADIUS,kind:'rede',label:`⚡ ${cls==='POSTE'?'Poste':cls==='EQUIPAMENTO'?'Equipamento':'Rede'}${name?' '+name:''}`,run:()=>showFeature(hit)});}
+    const add=f=>{
+     const cls=typeof featureClass==='function'?featureClass(f):'',code=typeof fieldSwitchCode==='function'?fieldSwitchCode(f):'';
+     if(code){const ready=window.CampoFieldRouteMap?.keyReady?.(code);out.push({d:RADIUS,kind:'chave',label:`🔶 Chave ${code}${ready?' · confirmar inspeção':''}`,run:()=>{if(ready){if(typeof setMapFullscreen==='function')setMapFullscreen(true);window.CampoFieldRouteMap.openKey(code);}else showFeature(f);}});return;}
+     const name=(typeof featureValue==='function'?featureValue(f,'pole'):'')||(typeof featureLabel==='function'?featureLabel(f):'')||'';
+     out.push({d:RADIUS,kind:'rede',label:`⚡ ${cls==='POSTE'?'Poste':cls==='EQUIPAMENTO'?'Equipamento':'Rede'}${name?' '+name:''}`,run:()=>showFeature(f)});
+    };
+    if(hit){
+     add(hit);
+     // Chave em cima do poste (ou poste debaixo da chave): oferece os dois.
+     const cls=typeof featureClass==='function'?featureClass(hit):'';
+     const pair=typeof adjacentFieldPoint==='function'?(cls==='POSTE'?adjacentFieldPoint(hit,'EQUIPAMENTO'):cls==='EQUIPAMENTO'?adjacentFieldPoint(hit,'POSTE'):null):null;
+     if(pair)add(pair);
+    }
    }
   }catch{}
   // Vão da rota (só em cima da linha)
@@ -58,14 +69,14 @@
   const rect=fieldMap.getContainer().getBoundingClientRect(),x=event.clientX-rect.left,y=event.clientY-rect.top;
   const found=candidates(x,y),items=found.list.filter(c=>c.kind!=='grupo'||found.list.length===1);
   const onIcon=Boolean(event.target.closest?.('.leaflet-marker-icon'));
-  const points=items.filter(c=>c.kind==='arvore'&&c.d<=14||c.kind==='poda'),near=points.filter(c=>c.d<=14),others=items.filter(c=>c.kind==='rede'||c.kind==='vao');
+  const points=items.filter(c=>c.kind==='arvore'&&c.d<=14||c.kind==='poda'),near=points.filter(c=>c.d<=14),others=items.filter(c=>c.kind==='rede'||c.kind==='chave'||c.kind==='vao');
   const stop=()=>{event.stopImmediatePropagation();event.preventDefault();};
   if(onIcon){
    // Tocou em cima do ícone de uma árvore: abre a árvore, a menos que outro ponto (árvore/poda) esteja colado nela.
    if(near.length>1){stop();choose({...found,list:[...near,...others]});}
    return;
   }
-  if(points.length&&(points.length>1||others.length)){stop();choose({...found,list:[...points,...others]});return;}
+  if(points.length&&(points.length>1||others.length)||others.some(c=>c.kind==='chave')&&others.length>1){stop();choose({...found,list:[...points,...others]});return;}
   // Uma coisa só: ponto de poda abre direto; árvore abre a árvore; rede, vão ou área vazia seguem o fluxo normal do mapa.
   if(points.length===1){stop();points[0].run();}
  }
