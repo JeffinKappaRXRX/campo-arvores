@@ -2262,13 +2262,32 @@ async function controlInventory(env,force=false){
 }
 function controlDay(v){if(/^\d{4}-\d{2}-\d{2}$/.test(v))return v;const date=Date.parse(v);return Number.isFinite(date)?new Date(date-5*3600000).toISOString().slice(0,10):'';}
 function controlFilters(params){
- const f=Object.fromEntries(['month','day','q'].map(k=>[k,(params.get(k)||'').trim()]));for(const k of ['inspector','feeder','classification','state'])f[k]=[...new Set(params.getAll(k).map(v=>v.trim()).filter(Boolean))];
+ const f=Object.fromEntries(['month','day','q'].map(k=>[k,(params.get(k)||'').trim()]));for(const k of ['inspector','feeder','classification','state','abertura'])f[k]=[...new Set(params.getAll(k).map(v=>v.trim()).filter(Boolean))];
  if(f.month&&!/^\d{4}-\d{2}$/.test(f.month)||f.day&&!/^\d{4}-\d{2}-\d{2}$/.test(f.day)||Object.values(f).flat().some(v=>v.length>200)||[f.inspector,f.feeder].some(l=>l.length>200)||f.classification.some(v=>!['producao','homologacao','unknown'].includes(v))||f.state.some(v=>!['missing','identification','poda','request'].includes(v)))throw sharedError('Filtro inválido.');return f;
 }
 function controlPhotos(r){return Array.isArray(r.photos)?r.photos.filter(p=>p&&typeof p==='object'):[];}
 function controlInspector(r){return String(r.collectionInspector||r.inspector||'').trim();}
 function controlProblems(r){return CampoInspectionRules.missing({...r,photos:controlPhotos(r).map(p=>({...p,original:p.original||p.assetId||p.id||'referencia'}))});}
-function controlMatches(r,f){const day=controlDay(r.createdAt),name=controlInspector(r);return !r.archiveCleanupPending&&(!f.month||day.startsWith(f.month))&&(!f.day||day===f.day)&&(!f.inspector.length||f.inspector.some(i=>name.toLocaleLowerCase('pt-BR')===i.toLocaleLowerCase('pt-BR')))&&(!f.feeder.length||f.feeder.includes(r.feeder))&&(!f.classification.length||f.classification.some(c=>c==='unknown'?!r.adminClassification:r.adminClassification===c))&&(!f.q||[r.id,r.pole,r.span,r.species,name,r.feeder,r.address,r.os,r.lat,r.lon].some(v=>String(v||'').toLocaleLowerCase('pt-BR').includes(f.q.toLocaleLowerCase('pt-BR'))))&&(!f.state.length||f.state.some(s=>s==='missing'?controlProblems(r).length:s==='identification'?CampoInspectionRules.identificationPending(r):s==='poda'?r.poda==='sim':r.deletionRequest));}
+// Poda para abrir OS (filtro "abertura"): cada árvore cai numa classe só, nesta ordem de prioridade.
+// fato = poste com OS de poda pendente no SGM (histórico MO PODA) ou OS SGM informada que está pendente;
+// mt0 = declarada, 0 m da rede MT; sim = declarada, inspetor marcou poda "Sim"; possivel = o restante (possibilidade).
+const CONTROL_ABERTURA=['fato','mt0','sim','possivel'];
+let controlPodaPendente={at:0,posts:null,orders:null};
+async function controlPodaPend(env){
+ if(controlPodaPendente.posts&&Date.now()-controlPodaPendente.at<300000)return controlPodaPendente;
+ const posts=new Set(),orders=new Set();
+ try{const stored=await env.LOGIN_GUARD.get(VERA_PROGRESS_PRUNING,'json');for(const row of stored?.rows||[])if(row?.[5]==='pendente'){const p=CampoVeraProgress.pruningPostId(row[0]);if(p)posts.add(p);if(row[10])orders.add(controlOSChave(row[10]));}}catch{}
+ controlPodaPendente={at:Date.now(),posts,orders};return controlPodaPendente;
+}
+function controlOSChave(v){return String(v??'').toUpperCase().split(' ').filter(Boolean).join(' ');}
+function controlAbertura(r){
+ const pend=controlPodaPendente,post=r.pole?CampoVeraProgress.pruningPostId(r.pole):'';
+ if(post&&pend.posts?.has(post)||r.os&&pend.orders?.has(controlOSChave(r.os)))return 'fato';
+ const d=String(r.mtDistance??'').trim();if(r.mt!=='nao'&&d!==''&&Number(d)===0)return 'mt0';
+ return String(r.poda||'').toLowerCase()==='sim'?'sim':'possivel';
+}
+function controlOrdena(rows,f){if(!f.abertura?.length)return rows;const o=r=>CONTROL_ABERTURA.indexOf(controlAbertura(r));return rows.map((r,i)=>[o(r),i,r]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]).map(x=>x[2]);}
+function controlMatches(r,f){if(f.abertura?.length&&(f.abertura.some(v=>!CONTROL_ABERTURA.includes(v))||!f.abertura.includes(controlAbertura(r))))return false;const day=controlDay(r.createdAt),name=controlInspector(r);return !r.archiveCleanupPending&&(!f.month||day.startsWith(f.month))&&(!f.day||day===f.day)&&(!f.inspector.length||f.inspector.some(i=>name.toLocaleLowerCase('pt-BR')===i.toLocaleLowerCase('pt-BR')))&&(!f.feeder.length||f.feeder.includes(r.feeder))&&(!f.classification.length||f.classification.some(c=>c==='unknown'?!r.adminClassification:r.adminClassification===c))&&(!f.q||[r.id,r.pole,r.span,r.species,name,r.feeder,r.address,r.os,r.lat,r.lon].some(v=>String(v||'').toLocaleLowerCase('pt-BR').includes(f.q.toLocaleLowerCase('pt-BR'))))&&(!f.state.length||f.state.some(s=>s==='missing'?controlProblems(r).length:s==='identification'?CampoInspectionRules.identificationPending(r):s==='poda'?r.poda==='sim':r.deletionRequest));}
 function controlSummary(rows){
  const times=rows.map(r=>r.inspectionTiming?.collectionSeconds).filter(n=>Number.isFinite(n)&&n>0).sort((a,b)=>a-b),sum=times.reduce((a,b)=>a+b,0),count=rows.length;
  return {count,individual:rows.filter(r=>r.grouped!=='sim').length,grouped:rows.filter(r=>r.grouped==='sim').length,measured:times.length,unknown:count-times.length,mean:times.length?sum/times.length:null,median:times.length?(times[Math.floor((times.length-1)/2)]+times[Math.floor(times.length/2)])/2:null,hours:sum/3600,poda:rows.filter(r=>r.poda==='sim').length,identification:rows.filter(r=>CampoInspectionRules.identificationPending(r)).length,missing:rows.filter(r=>controlProblems(r).length).length,requests:rows.filter(r=>r.deletionRequest).length,photos:rows.reduce((n,r)=>n+controlPhotos(r).length,0)};
@@ -2281,7 +2300,7 @@ function controlMap(rows,params){
  let size=64,groups;do{groups=new Map();for(const r of points){const lat=Number(r.lat),lon=Number(r.lon),s=Math.sin(Math.max(-85,Math.min(85,lat))*Math.PI/180),scale=256*2**zoom,x=(lon+180)/360*scale,y=(.5-Math.log((1+s)/(1-s))/(4*Math.PI))*scale,key=Math.floor(x/size)+':'+Math.floor(y/size);let g=groups.get(key);if(!g){g={id:'group:'+key,count:0,lat:0,lon:0,bounds:[lon,lat,lon,lat]};groups.set(key,g);}g.count++;g.lat+=lat;g.lon+=lon;g.bounds=[Math.min(g.bounds[0],lon),Math.min(g.bounds[1],lat),Math.max(g.bounds[2],lon),Math.max(g.bounds[3],lat)];}if(groups.size>600)size*=2;}while(groups.size>600);
  return {count:points.length,grouped:true,points:[...groups.values()].map(g=>({...g,lat:g.lat/g.count,lon:g.lon/g.count}))};
 }
-function controlRecord(r){return {...r,photos:controlPhotos(r).map(p=>({id:p.id,assetId:p.assetId,name:p.name,receivedAt:p.receivedAt})),missingFields:controlProblems(r).map(p=>p.label)};}
+function controlRecord(r){return {...r,abertura:controlAbertura(r),photos:controlPhotos(r).map(p=>({id:p.id,assetId:p.assetId,name:p.name,receivedAt:p.receivedAt})),missingFields:controlProblems(r).map(p=>p.label)};}
 async function controlUniverse(env,force=false,includeArchive=false){const archive=await controlInventory(env,force),inventory=archive.inventory||{archive:[],deleted:new Set(),revision:null,pending:[]};const data=await universalAdminRecords(env,{...inventory,deleted:new Set(inventory.deleted)});return {...data,...(includeArchive&&{archiveRecords:inventory.archive}),archive:{available:Boolean(archive.inventory),at:archive.at?new Date(archive.at).toISOString():null,error:archive.error||null}};}
 async function controlLiveUniverse(env){const inventory=controlArchiveState?.endpoint===env.GOOGLE_SCRIPT_URL&&controlArchiveState.inventory||{archive:[],deleted:new Set(),revision:null,pending:[]};return universalAdminRecords(env,{...inventory,deleted:new Set(inventory.deleted)});}
 function controlBounds(rows){let bounds=null;for(const r of rows){if(!sharedCoordinate(r.lat,90)||!sharedCoordinate(r.lon,180))continue;const lon=Number(r.lon),lat=Number(r.lat);bounds=bounds?[Math.min(bounds[0],lon),Math.min(bounds[1],lat),Math.max(bounds[2],lon),Math.max(bounds[3],lat)]:[lon,lat,lon,lat];}return bounds;}
@@ -2376,6 +2395,7 @@ const CONTROL_EXPORT_COLUMNS=[
  ['treeId','ID DA ARVORE',r=>String(r.treeId??r.id)],
  ['inspector','INSPETOR',controlInspector],
  ['poda','NECESSITA DE PODA?',r=>controlExportAnswer(r.poda)],
+ ['abertura','PODA PARA ABRIR OS',r=>({fato:'1 - OS pendente no SGM (poda de fato)',mt0:'2 - Declarada: 0 m da MT',sim:'3 - Declarada: poda Sim',possivel:'4 - Possibilidade'})[controlAbertura(r)]],
  ['position','POSICAO EM RELACAO A REDE',r=>r.position],
  ['projection','ARVORE EM PROJECAO?',r=>controlExportAnswer(r.projection)],
  ['grouped','PODA AGRUPADA?',r=>controlExportAnswer(r.grouped)],
@@ -2436,7 +2456,7 @@ async function controlExport(env,params){
   return (!from&&!to)||Boolean(day&&(!from||day>=from)&&(!to||day<=to));
  }).sort((a,b)=>String(a.externalId||a.id).localeCompare(String(b.externalId||b.id),'pt-BR',{numeric:true}));
  const archive=new Map(data.archiveRecords.map(record=>[record.id,record]));
- const {headers,all,counts}=controlExportTable(rows,{columns,idMode,unit,archive,manifest});
+ const {headers,all,counts}=controlExportTable(park?rows:controlOrdena(rows,filters),{columns,idMode,unit,archive,manifest});
  if(manifest)return json({headers,rows:all,unit,counts,driveAvailable:data.archive.available});
  const csv='\uFEFF'+[headers,...all].map(row=>row.map(controlCsvCell).join(';')).join('\r\n')+'\r\n';
  return new Response(csv,{headers:{
@@ -2478,7 +2498,7 @@ async function controlExportPhotos(request,env){
  ]);
  return json({photos:[...rows.results,...thumbs.results]});
 }
-async function controlAPI(request,env){try{
+async function controlAPI(request,env){try{if(isAdministrator(request,env))await controlPodaPend(env);
  if(!isAdministrator(request,env))throw sharedError('Painel restrito ao administrador.',403);
  if(new URL(request.url).pathname==='/api/control/export/photos')return await controlExportPhotos(request,env);
  if(new URL(request.url).pathname==='/api/control/edit')return await controlEditAPI(request,env,await adminDb(env));
@@ -2514,7 +2534,7 @@ async function controlAPI(request,env){try{
  let data=p==='/api/control/tree'?await controlLiveUniverse(env):await controlUniverse(env,u.searchParams.get('refresh')==='1');
  if(p==='/api/control/tree'&&!data.records.some(r=>r.id===u.searchParams.get('id')))data=await controlUniverse(env);
  if(p==='/api/control/tree'){const id=u.searchParams.get('id');if(!sharedId(id))throw sharedError('ID inválido.');const record=data.records.find(r=>r.id===id&&!r.archiveCleanupPending);if(!record)throw sharedError('Cadastro não está mais na base ativa.',404);return json({record:controlRecord(record)});}
- const filters=controlFilters(u.searchParams),rows=data.records.filter(r=>controlMatches(r,filters)),page=Number(u.searchParams.get('page')||0);if(!Number.isSafeInteger(page)||page<0)throw sharedError('Página inválida.');
+ const filters=controlFilters(u.searchParams),rows=controlOrdena(data.records.filter(r=>controlMatches(r,filters)),filters),page=Number(u.searchParams.get('page')||0);if(!Number.isSafeInteger(page)||page<0)throw sharedError('Página inválida.');
  const last=Math.max(0,Math.ceil(rows.length/50)-1),current=Math.min(page,last),all=data.records.filter(r=>!r.archiveCleanupPending),options={inspectors:[...new Set(all.map(r=>controlInspector(r)).filter(Boolean))].sort(),feeders:[...new Set(all.map(r=>r.feeder).filter(Boolean))].sort()};
  const coords=rows.filter(r=>sharedCoordinate(r.lat,90)&&sharedCoordinate(r.lon,180));let bounds=null;for(const r of coords){const lon=Number(r.lon),lat=Number(r.lat);bounds=bounds?[Math.min(bounds[0],lon),Math.min(bounds[1],lat),Math.max(bounds[2],lon),Math.max(bounds[3],lat)]:[lon,lat,lon,lat];}
  return json({summary:controlSummary(rows),daily:controlGroup(rows,r=>controlDay(r.createdAt)).sort((a,b)=>b.name.localeCompare(a.name)).slice(0,31),inspectors:controlGroup(rows,r=>r.collectionInspector||r.inspector).slice(0,100),feeders:controlGroup(rows,r=>r.feeder).slice(0,30),positions:controlGroup(rows,r=>r.position),records:rows.slice(current*50,(current+1)*50).map(controlRecord),page:current,pages:last+1,total:rows.length,options,map:controlMap(rows,u.searchParams),bounds,archive:data.archive,sources:data.sources,scope:data.scope,generatedAt:data.generatedAt});
