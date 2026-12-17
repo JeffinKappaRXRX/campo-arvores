@@ -31,7 +31,7 @@ const k=c=>r.chaves.find(x=>x.c===c);
 assert.equal(k('K1').sitInsp,'Inspecionada');assert.equal(k('K2').sitInsp,'OS de inspeção aberta');assert.equal(k('K3').sitInsp,'Criar OS');
 assert.equal(k('K1').podaExec,7);assert.equal(k('K1').podaPend,10);assert.equal(k('K1').podaBacklog,10,'pendente criada antes do ciclo é herdada');
 assert.equal(k('K1').polo,'RBR','nome do polo vira código');assert.equal(k('K1').conj,k('K2').conj,'conjunto com e sem acento é um só');assert.equal(k('K3').conj,k('K1').conj,'sem conjunto herda do alimentador');
-assert.deepEqual(r.chaves.sort((a,b)=>a.ordem-b.ordem).map(x=>x.c),['K2','K1','K3'],'T1/T2 antes da T3, na ordem da planilha');
+assert.deepEqual(r.chaves.sort((a,b)=>a.ordem-b.ordem).map(x=>x.c),['K1','K2','K3'],'T1 na frente, depois T2, depois T3');
 const pend=r.podas.filter(o=>o.st==='P').sort((a,b)=>a.ordem-b.ordem);assert.equal(pend[0].prazo,'Fora do Prazo');assert.equal(pend[1].prazo,'Dentro do Prazo');
 assert.ok(k('K2').alertas.some(a=>a.startsWith('OS de inspeção aberta há')));
 console.log('plano-poda-mt ok');

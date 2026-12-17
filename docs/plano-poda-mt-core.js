@@ -144,8 +144,9 @@
  // Ordem de ataque da poda pendente: prazo, trecho, prioridade da OS, clientes da chave, idade.
  const PESO_PRAZO={'Fora do Prazo':0,'Urgente (< 30 dias)':1,'Dentro do Prazo':2,'':3},PESO_PRI={URGENTE:0,EMERGENCIAL:0,ALTA:1,MEDIA:2,'MÉDIA':2,BAIXA:3};
  function ordemPoda(a,b){return (PESO_PRAZO[a.prazo]??3)-(PESO_PRAZO[b.prazo]??3)||String(a.t||'9').localeCompare(String(b.t||'9'))||(PESO_PRI[sem(a.pri)]??4)-(PESO_PRI[sem(b.pri)]??4)||(b.cli||0)-(a.cli||0)||String(a.cr).localeCompare(String(b.cr));}
- // Ordem de inspeção: T1/T2 primeiro (na ordem de prioridade da planilha de abertura), depois T3. Sem nota: clientes e postes.
- function ordemInspecao(a,b){const ta=a.t==='1'||a.t==='2'?0:1,tb=b.t==='1'||b.t==='2'?0:1;return ta-tb||(a.rank??1e9)-(b.rank??1e9)||(b.cliJus||b.cli||0)-(a.cliJus||a.cli||0)||(b.postes||0)-(a.postes||0)||String(a.c).localeCompare(String(b.c));}
+ // Ordem de inspeção: T1 com poda pendente, depois as demais T1, depois T2 e só então T3; dentro de cada grupo, a nota da planilha de abertura. Sem nota: clientes e postes.
+ const grupoInsp=k=>k.t==='1'?(k.podaPend>0?0:1):k.t==='2'?2:3;
+ function ordemInspecao(a,b){return grupoInsp(a)-grupoInsp(b)||(a.rank??1e9)-(b.rank??1e9)||(b.cliJus||b.cli||0)-(a.cliJus||a.cli||0)||(b.postes||0)-(a.postes||0)||String(a.c).localeCompare(String(b.c));}
  function calcula(dados,{ciclo,incluirMC=false,hoje=dados.hoje,diasAlertaOS=30}={}){
   const cic=ciclo||CICLOS_PADRAO[CICLOS_PADRAO.length-1];
   const POLO={'RIO BRANCO':'RBR','BRASILEIA':'BRA','CRUZEIRO DO SUL':'CZS'},polo=v=>POLO[sem(v)]||v;

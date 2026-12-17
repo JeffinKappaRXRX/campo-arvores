@@ -189,7 +189,7 @@
    <li><b>Só poda MT</b>: esquemas de poda de árvore MT (sem BT, sem limpeza de faixa). Executada conta no ciclo pela data de término.</li>
    <li><b>Inspeção</b>: OS de inspeção da área MT executada a partir do marco do ciclo (ou data da planilha de última inspeção manual, se for depois do marco). Sem isso: OS de inspeção aberta, ou <b>Criar OS</b>.</li>
    <li><b>Avanços em paralelo</b>: inspeção (chaves e postes), execução das OS e poda (árvores) são mostrados lado a lado; um não multiplica o outro. Chave inspecionada sem poda conta como poda concluída.</li>
-   <li><b>Ordem de inspeção</b>: todas as T1/T2 primeiro, na ordem de prioridade da planilha "Abrir OS Inspeção 2027" (nota com IPD, DEC projetado, clientes, reincidência); as T1/T2 que faltavam na planilha entram depois, por clientes e postes. T3 só depois das T1/T2.</li>
+   <li><b>Ordem de inspeção</b>: primeiro as T1 com poda pendente, depois as demais T1, depois as T2 e só então as T3; dentro de cada grupo vale a nota da planilha "Abrir OS Inspeção 2027" (IPD, DEC projetado, clientes, reincidência); sem nota, clientes e postes.</li>
    <li><b>Ordem da poda pendente</b>: fora do prazo → urgente → dentro do prazo; depois T1 antes de T2; prioridade da OS (urgente, alta, média); clientes da chave; OS mais antiga.</li>
   </ul></details>`;}
  function ligaRegras(redesenha){$('ppmtSalvaRegras')?.addEventListener('click',async()=>{const m=$('ppmtRegrasMsg'),p={};document.querySelectorAll('[data-prem^="ppmt."]').forEach(i=>{p[i.dataset.prem]=i.value===''?null:i.value;});try{await C.apiPost('/api/central/premissas',{premissas:p});await C.premCarrega?.();memo=null;m.textContent='Salvo.';redesenha();}catch(e){m.textContent='Não salvou: '+e.message;}});}
