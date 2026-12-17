@@ -61,4 +61,15 @@ assert.equal((await sync({action:'commit',generation:'cen-20261107',manifest:{re
 await sync({action:'part',generation:'cen-20261107',name:'conjuntos_geo',part:0,data:'IIII'});
 assert.equal((await sync({action:'commit',generation:'cen-20261107',manifest:{resumo:{parts:1,bytes:4},conjuntos_geo:{parts:1,bytes:4}}})).status,200);
 assert.equal((await call('/api/central/data?name=conjuntos_geo&part=0&generation=cen-20261107',undefined,auth)).data.body,'IIII');
+// Plano de Poda MT: só administrador, envio em partes e troca atômica.
+{const g='ppmt-20261216120000',pp=b=>call('/api/central/plano-poda-mt',b,auth);
+ assert.ok([401,403].includes((await call('/api/central/plano-poda-mt')).status));
+ assert.equal((await call('/api/central/plano-poda-mt',undefined,auth)).data.gen,null);
+ assert.equal((await pp({action:'part',gen:g,part:0,data:'QUJD'})).status,200);
+ assert.equal((await pp({action:'commit',gen:g,parts:2})).status,409);
+ assert.equal((await pp({action:'part',gen:g,part:1,data:'REVG'})).status,200);
+ assert.equal((await pp({action:'commit',gen:g,parts:2,info:{arquivos:1}})).status,200);
+ const m=(await call('/api/central/plano-poda-mt',undefined,auth)).data;assert.equal(m.gen,g);assert.equal(m.parts,2);assert.equal(m.info.arquivos,1);
+ assert.equal((await call('/api/central/plano-poda-mt?gen='+g+'&part=1',undefined,auth)).data.body,'REVG');
+ assert.equal((await pp({action:'part',gen:'x',part:0,data:'QQ=='})).status,400);}
 console.log('central ok: authentication, atomic generations, geographic preservation and replacement');
