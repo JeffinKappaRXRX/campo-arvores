@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#173225"><title>ÁRBORA · Árvores e equipe de poda · Plano de Poda MT</title>
+<link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="gestao.css"><link rel="stylesheet" href="central.css"></head>
+<body><aside class="rail central-rail"><a href="gestao.html" class="brand"><span class="brandmark">▧</span><span>ÁRBORA<small>MAPEAMENTO VERA</small></span></a>
+<span class="rail-label">PODA + VERA</span><nav aria-label="Poda"><a href="plano-poda-mt.html" class="active">✂ <span>Árvores e equipe de poda · Plano de Poda MT</span></a><a href="gestao.html#risco">⚠ <span>Risco VERA ↗</span></a><a href="gestao.html">◫ <span>Voltar à gestão</span></a></nav></aside>
+<main><header class="topbar"><div><span class="eyebrow" id="secEyebrow">PODA MT · INSPEÇÃO E EXECUÇÃO DO CICLO</span><h1 id="secTitulo">Árvores e equipe de poda</h1></div><div class="top-actions"><span id="live" class="live" role="status">Carregando…</span><button type="button" id="theme" aria-label="Alternar tema">◐ Tema</button></div></header>
+<section id="semAcesso" class="login-panel" hidden><span class="eyebrow">ACESSO ADMINISTRATIVO</span><h2>Entre pelo painel de gestão.</h2><p>O plano usa a mesma conta de administrador da gestão.</p><a class="button-link primary" href="gestao.html">Ir para o login</a></section>
+<div id="conteudo"></div></main>
+<dialog id="detalhe"><div class="dialog-head"><div><span class="eyebrow" id="detEyebrow"></span><h2 id="detTitulo"></h2></div><button type="button" id="detFechar">Fechar</button></div><div id="detCorpo"></div></dialog>
+<div id="dica" class="dica" role="status" hidden></div>
+<script src="vendor/leaflet.js"></script><script src="central-core.js"></script><script src="plano-poda-mt-core.js"></script><script src="central-plano-poda-mt.js"></script>
+<script>
+(()=>{const C=Central,$=id=>document.getElementById(id);
+ $('detFechar').onclick=()=>$('detalhe').close();
+ try{document.documentElement.classList.toggle('dark',localStorage.getItem('campo-theme')==='dark');}catch{}
+ $('theme').onclick=()=>{const d=document.documentElement.classList.toggle('dark');try{localStorage.setItem('campo-theme',d?'dark':'light');}catch{}};
+ // Premissas compartilhadas (as mesmas da Central): ciclos e regras do plano.
+ let prem={};C.prem=k=>prem[k];C.premCarrega=async()=>{try{const r=await C.api('/api/central/premissas');prem=r.premissas||{};}catch{prem={};}};
+ (async()=>{try{const s=await C.api('/api/auth/status');if(!s.admin){$('semAcesso').hidden=false;$('live').textContent='Entre como administrador';return;}
+  await C.premCarrega();$('live').textContent='Administrador';
+  const v=C.views.poda,el=$('conteudo');v.render({},el);
+ }catch(e){if(e.status===401||e.status===403){$('semAcesso').hidden=false;$('live').textContent='Entre como administrador';return;}$('conteudo').innerHTML='<div class="alerta">'+C.esc(e.message||'Falha ao abrir.')+'</div>';}})();
+})();
+</script></body></html>
