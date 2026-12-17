@@ -172,6 +172,11 @@
    exportBusy(true,true);
    worker.onmessage=({data})=>{
     if(exportWorker!==worker||!authorized)return;
+    if(data.part){
+     downloadExport(data.part.archive,filename+'-parte-'+data.part.index+'.zip');
+     status.textContent='Parte '+data.part.index+' do ZIP baixada. Montando a próxima…';
+     return;
+    }
     if(data.progress){
      const {processed,total,saved}=data.progress;
      status.textContent='Preparando ZIP · '+fmt(processed)+' de '+fmt(total)+' cadastros · '+fmt(saved)+' fotos incluídas.';
@@ -179,9 +184,10 @@
     }
     try{
      if(data.error)throw Error(data.error);
-     downloadExport(data.archive,filename+'.zip');
+     downloadExport(data.archive,filename+(data.parts>1?'-parte-'+data.parts:'')+'.zip');
      const notes=exportNotes(data.total,unit,data.counts,data.driveAvailable);
      notes.push(fmt(data.saved)+' fotos no ZIP');
+     if(data.parts>1)notes.push('dividido em '+data.parts+' partes: extraia todas na mesma pasta (a planilha está na última)');
      if(data.remote)notes.push(fmt(data.remote)+' fotos acessíveis por link externo');
      if(data.missing)notes.push(fmt(data.missing)+' arquivos de foto indisponíveis');
      if(data.noPhotos)notes.push(fmt(data.noPhotos)+' cadastros sem fotos listadas');
