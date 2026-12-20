@@ -13,6 +13,25 @@ async function worker(keys){const events={},calls=[],cache={addAll:async request
  assert(!html.includes('config.js'));
  const pinned=html.match(/src="(app[.]js[?]v=[0-9a-f]{20})"/)[1];
  const app=await release.fetch(new Request('https://mapeamento-arvores.pages.dev/'+pinned),{});
- assert.equal(await app.text(),'two','Recovery uses release assets under new request URLs');}finally{fs.rmSync(dir,{recursive:true,force:true})}
+ assert.equal(await app.text(),'two','Recovery uses release assets under new request URLs');
+ const desktopFile=path.join(dir,'docs/gestao-cadastro.js');
+ fs.writeFileSync(desktopFile,'// Desktop controller');
+ fs.writeFileSync(path.join(dir,'docs/index.html'),'<html class="account-locked"><head></head><body><script src="app.js"></script></body></html>');
+ fs.writeFileSync(path.join(dir,'docs/gestao.html'),'<meta name="campo-management-build" content="old"><script src="gestao.js?v=12345678901234567890"></script>');
+ fs.writeFileSync(path.join(dir,'docs/app.js'),"indexedDB.open('campo-vegetacao',1);\nwindow.addEventListener('DOMContentLoaded',()=>init().catch(console.error));");
+ const version=build().replace('campo-app-','');
+ const desktopOutput=fs.readFileSync(path.join(dir,'hosting/dist/_worker.js'));
+ const desktopRelease=(await import('data:text/javascript;base64,'+desktopOutput.toString('base64'))).default;
+ const get=route=>desktopRelease.fetch(new Request('https://mapeamento-arvores.pages.dev/'+route),{});
+ const desktop=await get('gestao-cadastro.html');
+ assert.equal(desktop.status,200);
+ assert((await desktop.text()).includes('gestao-cadastro-app.js?v='+version));
+ const desktopApp=await (await get('gestao-cadastro-app.js')).text();
+ assert(desktopApp.includes("indexedDB.open('campo-gestao-cadastro',1)"));
+ assert(!desktopApp.includes('()=>init()'));
+ const management=await (await get('gestao.html')).text();
+ assert(management.includes('gestao.js?v='+version));
+ assert.equal((await (await get('gestao-release.json')).json()).build,version);
+ }finally{fs.rmSync(dir,{recursive:true,force:true})}
  console.log('PASS: cache-ready before activation, explicit activation, legacy bootstrap, unrelated caches preserved, deterministic build, changed asset generates new update.');
 })().catch(e=>{console.error(e);process.exitCode=1});

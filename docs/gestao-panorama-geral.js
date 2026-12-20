@@ -21,18 +21,29 @@
  // A lista dos filtros múltiplos fora do formulário principal precisa do mesmo visual (caixa pequena + texto ao lado).
  const css=document.createElement('style');css.textContent='#panoramaGeral .msel-lista{display:grid;gap:1px;max-height:260px;overflow:auto}#panoramaGeral .msel-lista label{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:5px;cursor:pointer;font-size:12px;font-weight:500;color:var(--ink);white-space:nowrap}#panoramaGeral .msel-lista label:hover{background:var(--soft)}#panoramaGeral .msel-lista input{width:15px;height:15px;min-height:0;margin:0;flex:none;padding:0}#panoramaGeral .msel-pop input[type=search]{margin:0 0 6px}#panoramaGeral .msel-campo{min-width:170px}';document.head.append(css);
  // Recortes prontos (nada marcado de início): somam os pontos de cada recorte marcado e, quando há algum, valem no lugar de Trecho/Perímetro.
- const PRESETS={t12:{label:'T1+T2 (total)',test:p=>p.section==='1'||p.section==='2'},t3u:{label:'T3 + Urbano',test:p=>p.section==='3'&&/URBAN/i.test(String(p.zone||''))}};
+ const sectionOf=value=>String(value??'').trim().toUpperCase().match(/^(?:T\s*)?([123])(?:\.0+)?$/)?.[1]||'';
+ const zoneOf=value=>{
+  const zone=String(value??'').trim().toUpperCase();
+  if(zone==='U'||zone.startsWith('URB'))return 'URBANO';
+  if(zone==='R'||zone.startsWith('RUR'))return 'RURAL';
+  return zone;
+ };
+ const PRESETS={t12:{label:'T1+T2 (total)',test:p=>p.section==='1'||p.section==='2'},t3u:{label:'T3 + Urbano',test:p=>p.section==='3'&&p.zone==='URBANO'}};
+ function inScope(record,P,S,Z){
+  const point={section:sectionOf(record.section),zone:zoneOf(record.zone)};
+  return P.length?P.some(id=>PRESETS[id].test(point)):(!S.size||S.has(point.section))&&(!Z.size||Z.has(point.zone));
+ }
  const multi=typeof GestaoMulti!=='undefined'?{preset:GestaoMulti.mount($('pgPreset'),'Recorte pronto','Nenhum'),section:GestaoMulti.mount($('pgSection'),'Trecho','Todos os trechos'),zone:GestaoMulti.mount($('pgZone'),'Perímetro','Todos os perímetros')}:null;
- let zonesSig='';
+ let zonesSig=null;
  const picked=id=>[...$(id).selectedOptions].map(o=>o.value).filter(Boolean);
  function setupFilters(points){
   if(!multi)return;
-  const zones=[...new Set(points.map(p=>String(p.zone||'').trim()).filter(Boolean))].sort(),sig=zones.join('|');
+  const zones=[...new Set(points.map(p=>zoneOf(p.zone)).filter(Boolean))].sort(),sig=zones.join('|');
   if(sig===zonesSig)return;
-  const first=!zonesSig;zonesSig=sig;
+  const first=zonesSig===null;zonesSig=sig;
   multi.preset.set(Object.entries(PRESETS).map(([k,v])=>[k,v.label]),first?(saved.preset||[]):picked('pgPreset'));
-  multi.section.set([['1','T1'],['2','T2'],['3','T3']],first?saved.section:picked('pgSection'));
-  multi.zone.set(zones.map(z=>[z,z]),(first?saved.zone:picked('pgZone')).filter(z=>zones.includes(z)));
+  multi.section.set([['1','T1'],['2','T2'],['3','T3']],first?(saved.section||['1','2']).map(sectionOf):picked('pgSection'));
+  multi.zone.set(zones.map(z=>[z,z]),(first?(saved.zone||[]).map(zoneOf):picked('pgZone')).filter(z=>zones.includes(z)));
  }
  box.addEventListener('change',()=>{try{localStorage.setItem(KEY,JSON.stringify({preset:picked('pgPreset'),section:picked('pgSection'),zone:picked('pgZone')}));}catch{}render();});
  // Cartões do panorama: "Necessitam poda" e "Árvores a identificar" viram atalhos de filtro da tabela de cadastros.
@@ -55,22 +66,34 @@
   box.hidden=false;
   const b=window.GestaoVeraBridge,A=window.GestaoPruningAnswers,snap=window.CampoParque?.unifiedSnapshot?.();
   if(!asked&&b){asked=true;b.loadPruning?.();b.load?.();if(A&&!A.loaded)A.load?.();}
-  const trees=snap?.trees||[],vera=trees.filter(t=>t.origem!==CAMPO).length,novas=trees.length-vera,updates=snap?.mergedIds?.length||0;
-  const cards=[];
-  cards.push(card('Parque mapeado (base VERA + campo)',trees.length?num(trees.length):'…',
-   trees.length?`base VERA ${num(vera)} + ${num(novas+updates)} cadastros do campo (${num(novas)} novos · ${num(updates)} atualizações da base)`:'carregando o parque…'));
+  const trees=snap?.trees||[],cards=[];
   if(!b?.pruning||!b?.mapped){
-   cards.push(card('Potencial total (pontos de poda)','…','carregando histórico MO PODA…'));
+   cards.push(card('Parque mapeado (base VERA + campo)','…','Carregando o recorte de comparação.'));
+   cards.push(card('Pontos pactuados','…','Carregando histórico MO PODA.'));
    $('pgCards').innerHTML=cards.join('');return;
   }
   const all=C.points(b.pruning.rows||[],b.mapped.trees,b.mapped.complete,C.blockMunicipalities(b.park?.totals||[]),A?.answers||null).filter(p=>p.post);
-  setupFilters(all);
+  setupFilters([...all,...trees.map(t=>({zone:t.zona}))]);
   const S=new Set(multi?picked('pgSection'):['1','2']),Z=new Set(multi?picked('pgZone'):[]);
   const P=multi?picked('pgPreset').filter(k=>PRESETS[k]):[];
-  const points=P.length?all.filter(p=>P.some(k=>PRESETS[k].test(p))):all.filter(p=>(!S.size||S.has(String(p.section)))&&(!Z.size||Z.has(String(p.zone||'').trim())));
+  const matches=record=>inScope(record,P,S,Z);
+  const points=all.filter(matches);
+  const pointByPost=new Map(all.map(p=>[p.post,p]));
+  const mappedPosts=new Set();
+  let vera=0,novas=0,updates=0;
+  for(const tree of trees){
+   const post=C.postId(tree.poste),point=pointByPost.get(post);
+   if(!matches({section:sectionOf(point?.section)||tree.trecho,zone:zoneOf(point?.zone)||tree.zona}))continue;
+   if(tree.origem===CAMPO)novas++;
+   else{vera++;if(tree.campoId)updates++;}
+   if(point&&matches(point))mappedPosts.add(post);
+  }
   const recorte=P.length?P.map(k=>PRESETS[k].label).join(' + '):[S.size?[...S].sort().map(v=>'T'+v).join('+'):'todos os trechos',Z.size?[...Z].join('+'):''].filter(Boolean).join(' · ');
   for(const id of ['pgSection','pgZone']){const w=$(id)?.closest('.msel-campo');if(w){w.style.opacity=P.length?.45:'';w.title=P.length?'Recorte pronto marcado: ele vale no lugar deste filtro':'';}}
   const total=points.length,moTotal=points.reduce((s,p)=>s+p.mo,0);
+  const parkReady=Boolean(snap?.catalogReady||trees.length);
+  cards.push(card(`Parque mapeado · ${recorte}`,parkReady?num(vera+novas)+' registros':'…',
+   parkReady?`VERA ${num(vera)} + ${num(novas)} novos do campo · ${num(updates)} atualizados<br>${num(mappedPosts.size)} de ${num(total)} postes pactuados com árvore cadastrada`:'Carregando o parque VERA + campo.'));
   const yes=points.filter(p=>p.mapped>0||p.answer?.answer==='existe'),no=points.filter(p=>!(p.mapped>0)&&p.answer?.answer==='nao_existe');
   const resolved=yes.length+no.length,left=points.filter(p=>!(p.mapped>0)&&p.answer?.answer!=='existe'&&p.answer?.answer!=='nao_existe');
   const moLeft=left.reduce((s,p)=>s+p.mo,0),unk=left.filter(p=>p.answer?.answer==='nao_verificado').length;
@@ -82,7 +105,7 @@
   cards.push(card('Existe de fato — SIM',`${num(yes.length)} <span style="font-size:15px">(${pct(yes.length,resolved)})</span>`,`${num(treesField)} árvores · ${num(yes.length-yesField)} com árvore cadastrada no poste${overlap?` (${num(overlap)} deles também confirmados no campo)`:''} + ${num(yesField)} só confirmados no campo · cada poste conta 1 vez`));
   cards.push(card('Não existe mais — NÃO',`${num(no.length)} <span style="font-size:15px">(${pct(no.length,resolved)})</span>`,'confirmados com GPS no local do poste'));
   $('pgCards').innerHTML=cards.join('');
-  try{paintMoney(all,P,S,Z,recorte);}catch(error){$('pgMoneyNote').textContent='Não foi possível calcular valor e km: '+error.message;}
+  try{paintMoney(all,matches,recorte);}catch(error){$('pgMoneyNote').textContent='Não foi possível calcular valor e km: '+error.message;}
   $('pgUpdated').textContent=A?.at?'confirmações lidas às '+A.at.toLocaleTimeString('pt-BR',{timeZone:'America/Rio_Branco'})+' · atualiza sozinho':'';
  }
  // ---------- valor por poste (R$ e US) e km percorrido ----------
@@ -103,7 +126,7 @@
   }
   return byDay;
  }
- function paintMoney(points,P,S,Z,recorte){
+ function paintMoney(points,matches,recorte){
   if(!K){$('pgMoney').innerHTML='';return;}
   const saved=ctlSaved(),cfg={...K.DEFAULTS,...(saved.config||{})},perPost=cfg.usPerPost*cfg.usValue,today=localDay(),month=today.slice(0,7);
   const L=window.GestaoPotencialLive,A=window.GestaoPruningAnswers;
@@ -115,7 +138,7 @@
   const monthN=measured.filter(m=>m.month===month).length,totalN=measured.length;
   const plan=K.plan(cfg),contractPosts=plan.months.reduce((s,m)=>s+m.meta,0),contractValue=cfg.monthly*plan.months.length;
   // rede do recorte: histórico VERA + SGM + rotas (tudo o que já foi inspecionado) × rede total
-  const cov=(window.GestaoVeraBridge?.coverage||[]).filter(g=>P.length?P.some(k=>({t12:['1','2'].includes(String(g.section)),t3u:String(g.section)==='3'&&/URBAN/i.test(String(g.zone||''))})[k]):(!S.size||S.has(String(g.section)))&&(!Z.size||Z.has(String(g.zone||'').trim())));
+  const cov=(window.GestaoVeraBridge?.coverage||[]).filter(matches);
   const covDone=cov.reduce((s,g)=>s+(g.done||0),0),covTotal=cov.reduce((s,g)=>s+(g.total||0),0);
   const people=actors.map(a=>{const mine=measured.filter(m=>m.actor===a),byDay=routeKm(a);
    const kmAll=byDay?[...byDay.values()].reduce((s,v)=>s+v,0):null,kmMonth=byDay?[...byDay].filter(([d])=>d.startsWith(month)).reduce((s,[,v])=>s+v,0):null;
@@ -138,7 +161,7 @@
  }
  window.addEventListener('gestao-routes-data',()=>{clearTimeout(t);t=setTimeout(render,200);});
  let t=0;const later=()=>{clearTimeout(t);t=setTimeout(render,200);};
- for(const ev of ['gestao-vera-data','gestao-live-data'])window.addEventListener(ev,later);
+ for(const ev of ['gestao-vera-data','gestao-live-data','campo-unified-data'])window.addEventListener(ev,later);
  window.addEventListener('campo-control-logout',()=>{asked=false;$('pgCards').innerHTML='';box.hidden=true;});
  setInterval(()=>{if(!document.hidden)render();},15000);
  setTimeout(render,2500);
