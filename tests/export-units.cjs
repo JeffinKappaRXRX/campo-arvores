@@ -11,6 +11,11 @@ const before=JSON.stringify(record);
 function cells(xml,row){const content=xml.match(new RegExp('<row r="'+row+'"[^>]*>([\\s\\S]*?)</row>'))[1];return [...content.matchAll(/<c\b[^>]*>([\s\S]*?)<\/c>/g)].map(m=>{const number=m[1].match(/<v>(.*?)<\/v>/);return number?Number(number[1]):(m[1].match(/<t[^>]*>([\s\S]*?)<\/t>/)?.[1]||'');});}
 function check(files){const xml=files['xl/worksheets/sheet1.xml'],headers=cells(xml,1),values=cells(xml,2),get=label=>values[headers.indexOf(label)];assert.equal(get('Distância MT (cm)'),125);assert.equal(get('Distância BT (cm)'),0);assert.equal(get('Distância AT (cm)'),'');assert.equal(get('Altura (m)'),12.5);assert.equal(get('DAP (cm)'),28);assert.equal(get('CAP (cm)'),88);assert.equal(get('Precisão GPS aparelho (m)'),4);assert.equal(get('Distância usada altura (m)'),20);assert(!xml.includes('Distância MT (m)'));assert(files['xl/worksheets/sheet3.xml'].includes('100 cm = 1 m'));}
 for(const records of [[record],[record,{...record,id:'other',mtDistance:2.5}]]){const zip=browser.CampoExports.xlsx(records),files=browser.fflate.unzipSync(zip);check(Object.fromEntries(Object.entries(files).map(([k,v])=>[k,new TextDecoder().decode(v)])));}
+const accessRecords=[{...record,access:'Sim'},{...record,id:'access-no',access:'Não'},{...record,id:'access-missing'}];
+const accessSheet=new TextDecoder().decode(browser.fflate.unzipSync(browser.CampoExports.xlsx(accessRecords))['xl/worksheets/sheet1.xml']);
+const accessColumn=cells(accessSheet,1).indexOf('Acesso');
+assert(accessColumn>=0);
+assert.deepEqual([2,3,4].map(row=>cells(accessSheet,row)[accessColumn]),['Sim','Não','']);
 const kml=browser.CampoExports.kml([record]);assert(kml.includes('<displayName>Distância MT (cm)</displayName><value>125</value>'));
 for(const file of ['google-drive-update.gs.txt','google-drive-setup.gs.txt']){
  const context=vm.createContext({Utilities:{newBlob:(text,mime,name)=>({text,name}),zip:parts=>Object.fromEntries(parts.map(p=>[p.name,p.text]))}});
