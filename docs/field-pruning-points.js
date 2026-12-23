@@ -49,12 +49,6 @@
  .pruning-tree-option small{display:block}
  .pruning-sheet .pruning-tree-option button{font-size:13px;width:auto;padding:8px}
  .pruning-sheet .pruning-summary{margin:0;font-size:14px}
- .pruning-sheet .pruning-nearby{padding:10px;border:1px solid var(--line,#526760);border-radius:8px}
- .pruning-sheet .pruning-nearby summary{cursor:pointer;font-weight:700}
- .pruning-nearby .small{margin:8px 0}
- .pruning-neighbor{padding:6px;border-bottom:1px solid var(--line,#526760)}
- .pruning-neighbor small{display:block}
- .pruning-sheet .pruning-neighbor button{margin:4px 4px 0 0;padding:7px 9px;font-size:13px}
  .pruning-sheet button:disabled{opacity:.5}`;
  document.head.append(style);
  const treeSvg=(fill,stroke,dash)=>`<svg viewBox="0 0 24 24" width="12" height="12"><path d="${typeof CampoTreeMapIcon!=='undefined'?CampoTreeMapIcon.path(false):'M12 2L5 11h3l-4 6h6v5h4v-5h6l-4-6h3Z'}" fill="${fill}" stroke="${stroke}" stroke-width="1.6" ${dash?'stroke-dasharray="2.2 1.6"':''} stroke-linejoin="round"/></svg>`;
@@ -160,7 +154,8 @@
   const draft=read(checklistKey(point)),{linked,nearby}=treeOptions(point);
   const routeByPost=new Map(routePoints().map(item=>[postKey(item.post),item]));
   let quantity=Math.max(1,Math.min(200,Math.round(Number(draft?.quantity)||Number(a?.trees)||Number(point.mo)||1)));
-  const permitted=new Set(linked.map(t=>t.id));
+  const candidates=[...linked,...nearby];
+  const permitted=new Map(candidates.map(t=>[t.id,t]));
   const selected=new Set((draft?.ids||a?.treeIds||[]).filter(id=>permitted.has(id)));
   sheet.innerHTML=`<form method="dialog">
    <h3>Tem árvore neste poste?</h3>
@@ -177,16 +172,17 @@
     <b>Quantas árvores você encontrou?</b>
     <div class="pruning-count"><button type="button" data-step-n="-1" aria-label="Diminuir quantidade">−</button><output id="pruningTrees"></output><button type="button" data-step-n="1" aria-label="Aumentar quantidade">+</button></div>
     <b>Marque as árvores que encontrou neste poste</b>
-    ${linked.length?`<div class="pruning-checklist">${linked.map(t=>`<div class="pruning-tree-option"><label><input type="checkbox" data-tree="${esc(t.id)}"${selected.has(t.id)?' checked':''}><span>${esc(t.species)}<small>${t.veraBase?'VERA · ':''}${esc(t.veraBase?t.id.replace(/^vera-/,''):t.id)}${t.distance===null?'':' · '+t.distance+' m do poste'}</small></span></label><button type="button" class="secondary" data-update="${esc(t.id)}" aria-label="Editar ${esc(t.species)}">Editar</button></div>`).join('')}</div>`:'<p class="small">Ainda não há árvores cadastradas com o ID deste poste.</p>'}
+    ${candidates.length?`<div class="pruning-checklist">${candidates.map(t=>{
+     const same=t.pole===postKey(point.post);
+     const location=same?'Neste poste':t.pole?'Poste atual '+esc(t.pole):'Sem ID de poste';
+     const distance=t.distance===null?'':' · '+t.distance+' m';
+     return `<div class="pruning-tree-option"><label><input type="checkbox" data-tree="${esc(t.id)}"${selected.has(t.id)?' checked':''}><span>${esc(t.species)}<small>${t.veraBase?'VERA · ':''}${location}${distance}</small></span></label>
+      ${same?`<button type="button" class="secondary" data-update="${esc(t.id)}" aria-label="Editar ${esc(t.species)}">Editar</button>`:
+      routeByPost.has(t.pole)?`<button type="button" class="secondary" data-neighbor="${esc(t.pole)}" aria-label="Ver ponto do poste ${esc(t.pole)}">Ver poste</button>`:''}</div>`;
+    }).join('')}</div>`:'<p class="small">Nenhuma árvore cadastrada foi encontrada neste poste ou nas proximidades.</p>'}
     <p id="pruningSummary" class="pruning-summary" role="status"></p>
-    <button type="button" class="pruning-yes" data-confirm disabled>Confirmar árvores</button>
-    ${nearby.length?`<details class="pruning-nearby"${linked.length?'':' open'}>
-     <summary>Árvores próximas com outro ID (${nearby.length})</summary>
-     <p class="small">Se o poste do cadastro estiver errado, corrija o vínculo. Se estiver certo, confira o poste vizinho.</p>
-     <div class="pruning-checklist">${nearby.map(t=>`<div class="pruning-neighbor"><strong>${esc(t.species)}</strong><small>${t.pole?'Poste '+esc(t.pole):'Sem ID de poste'} · ${t.distance} m</small>
-      <button type="button" class="secondary" data-relink="${esc(t.id)}">Corrigir vínculo</button>
-      ${routeByPost.has(t.pole)?`<button type="button" class="secondary" data-neighbor="${esc(t.pole)}">Ver ponto do poste ${esc(t.pole)}</button>`:''}
-     </div>`).join('')}</div></details>`:''}
+    <p id="pruningRelinkNotice" class="small" role="status" hidden></p>
+    <button type="button" class="pruning-yes" data-confirm disabled>Confirmar vínculo</button>
     <button type="button" class="secondary" data-register>＋ Cadastrar árvore neste poste</button>
     <button type="button" class="secondary" data-next>Seguir para o próximo ponto</button>
     <button type="button" class="secondary" data-go="main">Voltar</button>
@@ -205,7 +201,12 @@
    $('pruningSummary').textContent=`${selected.size} de ${quantity} selecionada(s). `+(difference>0
     ?`Falta marcar ou cadastrar ${difference}.`:difference<0?'Desmarque o excedente ou ajuste a quantidade.':'Pronto para confirmar.');
    confirmButton.disabled=difference!==0;
-   confirmButton.textContent=quantity===1?'Confirmar 1 árvore':`Confirmar ${quantity} árvores`;
+   confirmButton.textContent=quantity===1?'Confirmar vínculo de 1 árvore':`Confirmar vínculo de ${quantity} árvores`;
+   const moves=[...selected].filter(id=>permitted.get(id)?.pole!==postKey(point.post)).length;
+   const notice=$('pruningRelinkNotice');
+   notice.hidden=!moves;
+   notice.textContent=moves===1?`Ao confirmar, o vínculo de 1 cadastro será corrigido para o poste ${point.post}.`:
+    `Ao confirmar, o vínculo de ${moves} cadastros será corrigido para o poste ${point.post}.`;
   }
   function show(name){steps.forEach(node=>{node.hidden=node.dataset.step!==name;});msg.textContent='';}
   sheet.querySelectorAll('[data-go]').forEach(button=>button.onclick=()=>show(button.dataset.go));
@@ -213,35 +214,32 @@
   sheet.querySelectorAll('[data-tree]').forEach(input=>input.onchange=()=>{if(input.checked)selected.add(input.dataset.tree);else selected.delete(input.dataset.tree);save();refresh();});
   sheet.querySelectorAll('[data-answer]').forEach(button=>button.onclick=()=>answer(point,button.dataset.answer,button.dataset.reason||''));
   confirmButton.onclick=()=>{
-   const available=new Set(treeOptions(point).linked.map(t=>t.id));
-   for(const id of selected)if(!available.has(id))selected.delete(id);
-   save();refresh();
-   if(selected.size===quantity)answer(point,'existe','',[...selected]);
-   else msg.textContent='A lista mudou. Confira os cadastros vinculados e marque novamente.';
+   const available=treeOptions(point);
+   const byId=new Map([...available.linked,...available.nearby].map(t=>[t.id,t]));
+   const current=postKey(point.post),moves=[];
+   for(const id of selected){
+    const before=permitted.get(id),after=byId.get(id);
+    if(!after||(after.pole!==current&&after.pole!==before.pole)){
+     selected.delete(id);save();
+     openSheet(point,{step:'yes',message:'Um vínculo mudou. Confira a lista atualizada antes de confirmar.'});
+     return;
+    }
+    if(after.pole!==current)moves.push({id,from:after.pole});
+   }
+   if(selected.size===quantity)answer(point,'existe','',[...selected],moves);
   };
   function fillPole(){
    $('pole').value=point.post;
    $('pole').dispatchEvent(new Event('input',{bubbles:true}));
    $('pole').dispatchEvent(new Event('change',{bubbles:true}));
   }
-  const edit=async (id,neighbor)=>{
+  const edit=async id=>{
    save();
    if(!id&&formBusy()){msg.textContent='Salve ou encerre o cadastro aberto antes de começar outra árvore.';return;}
-   if(neighbor&&!window.confirm(`Corrigir o cadastro de ${neighbor.species} ${neighbor.pole?'do poste '+neighbor.pole:'sem ID de poste'} para o poste ${point.post}? Confira o vínculo no formulário antes de salvar.`))return;
    sheet.close();
    if(id){
     const opened=typeof editSharedTree==='function'&&await editSharedTree(id);
     if(!opened){openSheet(point,{step:'yes',message:'O cadastro não abriu. Confira o rascunho ou sincronize as fotos e tente novamente.'});return;}
-    if(neighbor){
-     const current=postKey($('pole').value);
-     if(current!==neighbor.pole&&current!==postKey(point.post)){
-      toast('O poste deste cadastro mudou na base. Confira o ID atual antes de editar.');
-      return;
-     }
-     fillPole();
-     $('pole').scrollIntoView({block:'center',behavior:'smooth'});
-     toast(`Confira o vínculo com o poste ${point.post} e use Salvar e próxima para voltar à conferência.`);
-    }
     sharedContext.pruningPost=String(point.post);
     scheduleDraft();
     return;
@@ -256,11 +254,6 @@
   };
   sheet.querySelector('[data-register]').onclick=()=>void edit('');
   sheet.querySelectorAll('[data-update]').forEach(button=>button.onclick=()=>void edit(button.dataset.update));
-  sheet.querySelectorAll('[data-relink]').forEach(button=>button.onclick=()=>{
-   const candidate=treeOptions(point).nearby.find(t=>t.id===button.dataset.relink);
-   if(candidate)void edit(candidate.id,candidate);
-   else openSheet(point,{step:'yes',message:'Os cadastros próximos mudaram. Confira a lista atualizada.'});
-  });
   sheet.querySelectorAll('[data-neighbor]').forEach(button=>button.onclick=()=>{
    const next=routeByPost.get(button.dataset.neighbor);
    if(next){save();sheet.close();focusPoint(next,true);}
@@ -277,10 +270,10 @@
   if(!sheet.open)sheet.showModal?.();
  }
  function uuid(){return (crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2)).replace(/[^A-Za-z0-9_-]/g,'');}
- async function answer(point,kind,reason='',treeIds=[]){
+ async function answer(point,kind,reason='',treeIds=[],poleChanges=[]){
   const here=gps(),msg=$('pruningMsg');
   const item={id:uuid(),operator:operator(),post:point.post,routeId:activeRoute()?.id||point.routes?.[0]||null,answer:kind,trees:treeIds.length,
-   ...(kind==='existe'&&{treeIds}),
+   ...(kind==='existe'&&{treeIds,...(poleChanges.length&&{poleChanges})}),
    reason:kind==='nao_verificado'?reason:'',lat:here?.lat??null,lon:here?.lon??null,accuracy:here?.accuracy??null,createdAt:new Date().toISOString()};
   if(kind==='nao_existe'){
    const d=here?metres([here.lat,here.lon],[point.lat,point.lon]):Infinity;
@@ -291,7 +284,7 @@
   outbox=queue;
   clearChecklist(point);
   sheet.close();
-  if(kind==='existe')toast(`Poste ${point.post}: ${item.trees} árvore(s) confirmada(s). ${navigator.onLine?'Sincronizando a resposta…':'Salvo no aparelho. Aguardando conexão.'}`);
+  if(kind==='existe')toast(`Poste ${point.post}: ${item.trees} árvore(s) selecionada(s). ${navigator.onLine?'Enviando confirmação…':'Salvo no aparelho. Aguardando conexão.'}`);
   else toast(kind==='nao_existe'?`Ponto ${point.post} confirmado sem árvore.`:`Ponto ${point.post} marcado para voltar depois.`);
   void flush();
   if(target===point.post&&kind!=='nao_verificado')target=null;
@@ -307,7 +300,7 @@
     if(!belongs(item)||!outbox.some(row=>row.id===item.id))continue;
     // Um vínculo corrigido existe primeiro no aparelho. Envie a resposta depois da edição.
     if(typeof records!=='undefined'&&item.treeIds?.some(id=>records.some(r=>r.id===id&&!r.deletedRemote&&
-      postKey(r.pole)===postKey(item.post)&&r.updatedAt!==r.sharedLocalVersion)))continue;
+      r.updatedAt!==r.sharedLocalVersion)))continue;
     const response=await fetch('/api/field/pruning-answer',{method:'POST',cache:'no-store',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json'},body:JSON.stringify(item)});
     const body=await response.json().catch(()=>null);
     const missingApi=response.status===404&&!/pontos de poda/i.test(body?.error||'');
@@ -319,7 +312,14 @@
     if(response.ok||[400,404,422].includes(response.status)){
      outbox=outbox.filter(row=>row.id!==item.id);write(OUTBOX,outbox);
      const point=(data.points||[]).find(p=>p.post===item.post);
-     if(response.ok&&body?.answer&&point){point.answer=body.answer;write(CACHE,data);}
+     if(response.ok&&body?.answer){
+      if(point){point.answer=body.answer;write(CACHE,data);}
+      if(item.poleChanges?.length){
+       if(typeof sharedCycle==='function')void sharedCycle();
+       void load();
+      }
+      if(item.answer==='existe')toast(`Poste ${item.post}: ${item.trees} árvore(s) confirmada(s) e vinculada(s).`);
+     }
      else if(!response.ok){
       if(point&&item.treeIds&&!read(checklistKey(point)))checkpoint(point,item.trees,item.treeIds);
       toast(`Ponto ${item.post}: ${body?.error||'resposta recusada pelo servidor.'}`);

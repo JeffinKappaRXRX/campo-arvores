@@ -12,6 +12,21 @@ export function replacePruningModule(source,pruning){
  return source.slice(0,start)+pruning.trimEnd()+'\n'+source.slice(end);
 }
 
+export function replacePruningRelease(source,pruning){
+ let output=replacePruningModule(source,pruning);
+ const replacements=[
+  ['if(r.veraPositionOnly)return {...b,...current,','if(r.veraPositionOnly)return {...b,...current,\n   ...(r.pruningPoleChanged?{poste:t.poste}:{}),'],
+  ['veraPositionOnly:r.veraPositionOnly===true,managementPosition:',
+   'veraPositionOnly:r.veraPositionOnly===true,pruningPoleChanged:Boolean(r.pruningPoleCorrection),managementPosition:']
+ ];
+ for(const [before,after] of replacements){
+  if(output.includes(after))continue;
+  if(output.split(before).length!==2)throw Error('A projeção do vínculo no mapa VERA da API publicada não foi encontrada.');
+  output=output.replace(before,after);
+ }
+ return output;
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const [current,output]=process.argv.slice(2);
  if(!current||!output||current===output)throw Error('Informe o arquivo da API atual e o caminho de saída.');
@@ -19,5 +34,5 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   fs.readFile(current,'utf8'),
   fs.readFile(new URL('./pruning-confirm.js',import.meta.url),'utf8')
  ]);
- await fs.writeFile(output,replacePruningModule(source,pruning));
+ await fs.writeFile(output,replacePruningRelease(source,pruning));
 }

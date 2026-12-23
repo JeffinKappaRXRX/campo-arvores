@@ -49,12 +49,17 @@ function pruningRoutePoints(routes,posts){
  }
  return out;
 }
-async function pruningCheckTreeLinks(db,ids,trees,post,postId){
+async function pruningCheckTreeLinks(db,ids,trees,point,postId,requested=[]){
  if(!Array.isArray(ids)||!ids.length||ids.length>200||ids.length!==trees||
   ids.some(id=>!sharedId(id))||new Set(ids).size!==ids.length)
   throw sharedError('A quantidade de árvores precisa ser igual à lista de cadastros selecionados.',422);
- const {results}=await db.prepare(`SELECT chosen.value AS id,s.id AS shared_id,s.deleted,m.source_id AS merged,
-   json_extract(s.data,'$.pole') AS shared_pole, json_extract(v.data,'$.poste') AS vera_pole,
+ if(!Array.isArray(requested)||requested.some(change=>!change||!ids.includes(change.id)||
+  typeof change.from!=='string'||(change.from!==''&&postId(change.from)!==change.from))||
+  new Set(requested.map(change=>change.id)).size!==requested.length)
+  throw sharedError('Confira os vínculos das árvores selecionadas.',422);
+ const moves=new Map(requested.map(change=>[change.id,change.from]));
+ const {results}=await db.prepare(`SELECT chosen.value AS id,s.id AS shared_id,s.data AS shared_data,
+   s.version,s.deleted,s.pending,m.source_id AS merged,v.data AS vera_data,v.generation,
    COALESCE(l.classification,'') AS classification
   FROM json_each(?) chosen
   LEFT JOIN shared_trees s ON s.id=chosen.value
@@ -62,11 +67,69 @@ async function pruningCheckTreeLinks(db,ids,trees,post,postId){
   LEFT JOIN campo_record_labels l ON l.tree_id=chosen.value
   LEFT JOIN vera_trees v ON substr(chosen.value,1,5)='vera-' AND v.id=substr(chosen.value,6) AND v.generation=(SELECT value FROM vera_meta WHERE key='generation')`)
   .bind(JSON.stringify(ids)).all();
- if(results.some(row=>row.deleted||row.merged||row.classification==='homologacao'||
-   ((row.shared_id||row.vera_pole!=null)&&postId(row.shared_id?row.shared_pole:row.vera_pole)!==post)))
-  throw sharedError('Uma das árvores selecionadas saiu deste poste ou da base ativa. Revise os vínculos.',422);
- if(results.some(row=>!row.shared_id&&row.vera_pole==null))throw sharedError('Aguardando sincronizar as árvores selecionadas.',409);
- return ids;
+ const movesToApply=[];
+ for(const row of results){
+  if(row.deleted||row.merged||row.pending||row.classification==='homologacao')
+   throw sharedError('Uma das árvores selecionadas não está disponível para confirmar. Revise a lista.',422);
+  if(!row.shared_data&&!row.vera_data)throw sharedError('Aguardando sincronizar as árvores selecionadas.',409);
+  const tree=JSON.parse(row.shared_data||row.vera_data),from=postId(row.shared_id?tree.pole:tree.poste);
+  if(from===point.post)continue;
+  if(moves.get(row.id)!==from)throw sharedError('O vínculo de uma árvore mudou. Atualize a lista e confira novamente.',422);
+  if(!sharedCoordinate(tree.lat,90)||!sharedCoordinate(tree.lon,180)||point.lat===null||
+   pruningMetres([Number(tree.lon),Number(tree.lat)],[point.lon,point.lat])>51)
+   throw sharedError('Uma das árvores está fora da área próxima deste poste. Confira a posição antes de vinculá-la.',422);
+  movesToApply.push({row,tree,from});
+ }
+ return {rows:results,moves:movesToApply};
+}
+const PRUNING_SNAPSHOT_GUARD=`NOT EXISTS(
+ SELECT 1 FROM json_each(?) j
+ LEFT JOIN shared_trees s ON s.id=json_extract(j.value,'$.id')
+ LEFT JOIN shared_merges m ON m.source_id=json_extract(j.value,'$.id')
+ LEFT JOIN campo_record_labels l ON l.tree_id=json_extract(j.value,'$.id')
+ WHERE m.source_id IS NOT NULL OR l.classification='homologacao'
+ OR (json_extract(j.value,'$.version') IS NULL AND
+   (s.id IS NOT NULL OR json_extract(j.value,'$.generation') IS NOT (SELECT value FROM vera_meta WHERE key='generation')))
+ OR (json_extract(j.value,'$.version') IS NOT NULL AND
+   (s.version IS NOT json_extract(j.value,'$.version') OR s.deleted<>0 OR s.pending IS NOT NULL))
+ OR EXISTS(SELECT 1 FROM campo_admin_locks k WHERE k.tree_id=json_extract(j.value,'$.id') AND k.expires_at>unixepoch()*1000)
+)`;
+async function pruningAssignedRoutes(db,actor){
+ await db.batch(ROUTE_TABLES.map(sql=>db.prepare(sql)));
+ const [{results:routeRows},{results:returnRows}]=await Promise.all([
+  db.prepare('SELECT data FROM campo_routes WHERE assignee=?').bind(actor).all(),
+  db.prepare('SELECT data FROM campo_route_returns WHERE assignee=?').bind(actor).all()
+ ]);
+ const returned=new Set(returnRows.map(row=>JSON.parse(row.data).scopeId));
+ return visibleRoutes(routeRows.map(row=>JSON.parse(row.data)).filter(route=>!route.deletedAt))
+  .filter(route=>!returned.has(route.campaign?.id||route.id)&&!routeIsTest(route));
+}
+async function pruningTreeChanges(db,moves,point,actor,actorName,id,stamp){
+ const operation='pruning-'+id;
+ const gate='EXISTS(SELECT 1 FROM campo_pruning_answers WHERE id=? AND actor=? AND created_at=?)';
+ const statements=[];
+ for(const {row,tree,from} of moves){
+  const baseline=row.shared_id?null:await historyBaseline(db,row.id);
+  const data=row.shared_id?tree:historyBaseData(tree,row.id);
+  if(!row.shared_id){
+   delete data.baseline;
+   data.veraPositionOnly=true;
+   if(baseline)data.photos=JSON.parse(baseline.data).photos||[];
+  }
+  data.pole=point.post;
+  data.updatedAt=stamp;
+  data.pruningPoleCorrection={from,at:stamp,answerId:id,by:actor};
+  data.lastEditorUserId=actor;
+  delete data.poleAudit;
+  const content=JSON.stringify(data);
+  const stmt=row.shared_id
+   ?db.prepare('UPDATE shared_trees SET data=?,version=version+1,updated_at=?,last_op=?,actor=? WHERE id=? AND version=? AND '+gate)
+    .bind(content,stamp,operation,actorName,row.id,row.version,id,actor,stamp)
+   :db.prepare('INSERT OR IGNORE INTO shared_trees(id,data,version,updated_at,last_op,actor) SELECT ?,?,1,?,?,? WHERE '+gate)
+    .bind(row.id,content,stamp,operation,actorName,id,actor,stamp);
+  statements.push(stmt,...historyBaselineStatements(db,baseline,operation,row.id));
+ }
+ return statements;
 }
 const pruningAnswerView=row=>({id:row.id,post:row.post,routeId:row.route_id,
  actor:row.actor,actorName:row.actor_name,answer:row.answer,trees:row.trees,
@@ -74,9 +137,17 @@ const pruningAnswerView=row=>({id:row.id,post:row.post,routeId:row.route_id,
  reason:row.reason,lat:row.lat,lon:row.lon,accuracy:row.accuracy,distance:row.distance,createdAt:row.created_at});
 async function pruningLatestAnswers(db,posts=null){
  await db.batch(PRUNING_ANSWER_TABLES.map(sql=>db.prepare(sql)));
- const {results}=await db.prepare('SELECT a.*,l.tree_ids FROM campo_pruning_answers a LEFT JOIN campo_pruning_answer_links l ON l.answer_id=a.id ORDER BY a.created_at,a.rowid').all();
+ const {results}=await db.prepare(`SELECT a.*,l.tree_ids,
+  EXISTS(SELECT 1 FROM json_each(l.tree_ids) selected JOIN shared_trees s ON s.id=selected.value
+   WHERE json_extract(s.data,'$.pruningPoleCorrection.at')>a.created_at
+   AND json_extract(s.data,'$.pole')<>a.post) AS moved_since
+  FROM campo_pruning_answers a LEFT JOIN campo_pruning_answer_links l ON l.answer_id=a.id ORDER BY a.created_at,a.rowid`).all();
  const latest=new Map();
- for(const row of results)if(!posts||posts.has(row.post))latest.set(row.post,pruningAnswerView(row));
+ for(const row of results)if(!posts||posts.has(row.post)){
+  const answer=pruningAnswerView(row);
+  if(row.moved_since)Object.assign(answer,{answer:'nao_verificado',trees:0,treeIds:[],reason:'Uma árvore foi vinculada a outro poste. Confira este ponto novamente.'});
+  latest.set(row.post,answer);
+ }
  return {latest,history:results.length};
 }
 async function pruningDataset(env){
@@ -91,13 +162,7 @@ async function pruningConfirmAPI(request,env){
   if(path==='/api/field/pruning-points'){
    if(request.method!=='GET')throw sharedError('Use GET.',405);
    if(!actor)throw sharedError('Entre com uma conta de inspetor.',403);
-   await db.batch(ROUTE_TABLES.map(sql=>db.prepare(sql)));
-   const [{results:routeRows},{results:returnRows}]=await Promise.all([
-    db.prepare('SELECT data FROM campo_routes WHERE assignee=?').bind(actor).all(),
-    db.prepare('SELECT data FROM campo_route_returns WHERE assignee=?').bind(actor).all()
-   ]);
-   const returned=new Set(returnRows.map(row=>JSON.parse(row.data).scopeId));
-   const routes=visibleRoutes(routeRows.map(row=>JSON.parse(row.data)).filter(route=>!route.deletedAt)).filter(route=>!returned.has(route.campaign?.id||route.id)&&!routeIsTest(route));
+   const routes=await pruningAssignedRoutes(db,actor);
    if(!routes.length)return json({points:[],routes:0,updatedAt:null});
    const data=await pruningDataset(env),posts=pruningPostsFromRows(data.rows,postId),points=pruningRoutePoints(routes,posts);
    const {latest}=await pruningLatestAnswers(db,points);
@@ -106,7 +171,7 @@ async function pruningConfirmAPI(request,env){
   if(path==='/api/field/pruning-answer'){
    if(request.method!=='POST')throw sharedError('Use POST.',405);
    if(!actor)throw sharedError('Entre com uma conta de inspetor.',403);
-   const input=await sharedBody(request,26000),post=postId(input?.post),answer=String(input?.answer||'');
+   const input=await sharedBody(request,65000),post=postId(input?.post),answer=String(input?.answer||'');
    const id=String(input?.id||''),routeId=input?.routeId?String(input.routeId):null;
    if(!/^[A-Za-z0-9_-]{8,80}$/.test(id)||!post||!PRUNING_ANSWERS.has(answer)||routeId&&!CampoRoutes.identifier(routeId))throw sharedError('Resposta do ponto inválida.');
    const reason=String(input.reason||'').trim().slice(0,240),trees=answer==='existe'?Math.max(0,Math.min(200,Math.round(Number(input.trees)||0))):0;
@@ -124,17 +189,28 @@ async function pruningConfirmAPI(request,env){
    const previous=await byId.first();
    if(previous)return json({answer:pruningAnswerView(previous)},201);
    // Respostas antigas na fila continuam válidas. O formulário atual envia sempre os IDs.
-   const ids=answer==='existe'&&input.treeIds!==undefined
-    ?await pruningCheckTreeLinks(db,input.treeIds,trees,post,postId):null;
-   const createdAt=new Date().toISOString();
-   const insert=db.prepare('INSERT OR IGNORE INTO campo_pruning_answers (id,post,route_id,actor,actor_name,answer,trees,reason,lat,lon,accuracy,distance,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
-    .bind(id,post,routeId,actor,env.CAMPO_USER?.name||'',answer,trees,reason||null,Number.isFinite(lat)?lat:null,Number.isFinite(lon)?lon:null,Number.isFinite(accuracy)?accuracy:null,distance,createdAt);
-   const statements=[insert];
+   const ids=answer==='existe'?input.treeIds:undefined;
+   const selection=ids===undefined?null:await pruningCheckTreeLinks(db,ids,trees,point,postId,input.poleChanges);
+   const moves=selection?.moves||[];
+   if(moves.length&&!admin){
+    const routes=await pruningAssignedRoutes(db,actor);
+    const assigned=pruningRoutePoints(routes,new Map([[post,point]])).get(post);
+    if(!assigned?.routes?.length||(routeId&&!assigned.routes.includes(routeId)))
+     throw sharedError('Este poste não está mais numa rota atribuída a você. Atualize suas rotas.',422);
+   }
+   const createdAt=new Date().toISOString(),actorName=env.CAMPO_USER?.name||'';
+   const snapshot=selection?.rows.map(row=>({id:row.id,version:row.version,generation:row.generation}));
+   const guard=selection?' WHERE '+PRUNING_SNAPSHOT_GUARD:'';
+   const insert=db.prepare('INSERT OR IGNORE INTO campo_pruning_answers (id,post,route_id,actor,actor_name,answer,trees,reason,lat,lon,accuracy,distance,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?'+guard)
+    .bind(id,post,routeId,actor,actorName,answer,trees,reason||null,Number.isFinite(lat)?lat:null,Number.isFinite(lon)?lon:null,Number.isFinite(accuracy)?accuracy:null,distance,createdAt,
+     ...(selection?[JSON.stringify(snapshot)]:[]));
+   const statements=[insert,...await pruningTreeChanges(db,moves,point,actor,actorName,id,createdAt)];
    if(ids)statements.push(db.prepare('INSERT OR IGNORE INTO campo_pruning_answer_links (answer_id,tree_ids) SELECT id,? FROM campo_pruning_answers WHERE id=? AND actor=?')
     .bind(JSON.stringify(ids),id,actor));
    await db.batch(statements);
    const saved=await byId.first();
-   if(!saved)throw sharedError('Esta confirmação já foi recebida com outra conta.',422);
+   if(!saved)throw sharedError('Os cadastros mudaram enquanto a confirmação era enviada. Tente novamente.',409);
+   if(moves.length)await realtimePublish(env,'pruning-pole-change');
    return json({answer:pruningAnswerView(saved)},201);
   }
   if(path==='/api/vera/pruning-answers'){
