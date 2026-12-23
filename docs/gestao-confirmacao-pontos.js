@@ -48,7 +48,7 @@
  let open=new Set(),view=null,sig='',points=[];
  function build(){
   const b=window.GestaoVeraBridge;if(!b?.pruning||!b?.mapped)return false;
-  const s=[b.pruning.rows?.length,b.mapped.trees?.size,b.park?.totals?.length,store.answers.size,store.routes.length].join('|');
+  const s=[b.pruning.rows?.length,b.mapped.trees?.size,b.park?.totals?.length,store.answers.size,store.history,store.routes.length].join('|');
   if(s===sig)return true;sig=s;
   const routes=new Map(store.routes.map(r=>[r.id,r]));
   points=C.points(b.pruning.rows||[],b.mapped.trees,b.mapped.complete,C.blockMunicipalities(b.park?.totals||[]),store.answers).filter(p=>p.post).map(p=>{
@@ -127,7 +127,7 @@
   $('cpFeed').innerHTML=ans.length?'<table><thead><tr><th>Quando</th><th>Motoqueiro</th><th>Poste</th><th>Resultado</th><th>Local</th><th>GPS</th><th></th></tr></thead><tbody>'+
    ans.slice(0,60).map(p=>{const a=p.answer,isNew=now-(store.fresh.get(a.id)||0)<180000;
     const res=a.answer==='existe'?`✓ <b>${num(a.trees)}</b> árvore(s)`:a.answer==='nao_existe'?'✕ não existe mais':`? não conseguiu ver${a.reason?' · '+esc(a.reason):''}`;
-    return `<tr${isNew?' style="background:#e7f7ea"':''}><td>${isNew?'🆕 ':''}${esc(new Date(a.createdAt).toLocaleString('pt-BR',{...tz,day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}))}</td><td>${esc(a.actorName||'—')}</td><td>${esc(p.id)}</td><td>${res}</td><td>${esc(p.municipality||'')} · ${esc(p.feeder)} / ${esc(p.block||'')}</td><td>${a.distance!=null?esc(a.distance)+' m':'—'}</td><td><button type="button" class="secondary" data-focus="${esc(p.post)}">Ver no mapa</button></td></tr>`;}).join('')+'</tbody></table>':
+    return `<tr${isNew?' style="background:#e7f7ea"':''}><td>${isNew?'🆕 ':''}${esc(new Date(a.createdAt).toLocaleString('pt-BR',{...tz,day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}))}</td><td>${esc(a.actorName||'—')}</td><td>${esc(p.id)}</td><td>${res}</td><td>${esc(p.municipality||'')} · ${esc(p.feeder)} / ${esc(p.block||'')}</td><td>${a.confirmationMode==='admin_remote'?'Administrativa':a.distance!=null?esc(a.distance)+' m':'—'}</td><td><button type="button" class="secondary" data-focus="${esc(p.post)}">Ver no mapa</button></td></tr>`;}).join('')+'</tbody></table>':
    `<p class="small">${store.error||'Nenhuma confirmação de campo registrada ainda nos pontos deste recorte.'}</p>`;
   $('cpLive').textContent=store.at?`· atualiza sozinho a cada 45 s · última leitura ${store.at.toLocaleTimeString('pt-BR',{timeZone:'America/Rio_Branco'})}`:'';
  }

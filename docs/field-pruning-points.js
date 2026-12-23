@@ -92,6 +92,13 @@
  }
  function schedule(){clearTimeout(timer);timer=setTimeout(paint,120);}
  function gps(){return typeof deviceGPSPosition!=='undefined'&&deviceGPSPosition&&Date.now()-Date.parse(deviceGPSPosition.timestamp)<30000?deviceGPSPosition:null;}
+ const canConfirmRemotely=()=>window.CampoAccount?.current()?.role==='admin';
+ function absenceEvidence(point,here){
+  const hasCoords=here&&Number.isFinite(here.lat)&&Number.isFinite(here.lon);
+  const distance=hasCoords?metres([here.lat,here.lon],[point.lat,point.lon]):null;
+  const precise=Number.isFinite(here?.accuracy)&&here.accuracy>=0&&here.accuracy<=30;
+  return {distance,precise,valid:distance!==null&&distance<=40&&precise};
+ }
  function metres(a,b){const k=Math.cos(a[0]*Math.PI/180)*111320;return Math.hypot((b[1]-a[1])*k,(b[0]-a[0])*110540);}
  function bearing(a,b){const deg=(Math.atan2((b[1]-a[1])*Math.cos(a[0]*Math.PI/180),b[0]-a[0])*180/Math.PI+360)%360;return ['↑','↗','→','↘','↓','↙','←','↖'][Math.round(deg/45)%8];}
  function paintGuide(){
@@ -160,10 +167,11 @@
   sheet.innerHTML=`<form method="dialog">
    <h3>Tem árvore neste poste?</h3>
    <p class="small">Poste <b>${esc(point.post)}</b> · a última poda teve <b>${esc(point.mo)}</b> árvore(s)${d!=null?` · você está a <b>${d} m</b>`:''}</p>
-   ${a?`<p class="small">Já respondido: <b>${esc({existe:'tem árvore',nao_existe:'não existe mais',nao_verificado:'não consegui verificar'}[a.answer]||a.answer)}</b>${a.trees?` (${esc(a.trees)})`:''}${a.pendingSync?' · aguardando sincronização':''}</p>`:''}
+   ${a?`<p class="small">Já respondido: <b>${esc({existe:'tem árvore',nao_existe:'não existe mais',nao_verificado:'não consegui verificar'}[a.answer]||a.answer)}</b>${a.trees?` (${esc(a.trees)})`:''}${a.confirmationMode==='admin_remote'?' · confirmação administrativa sem GPS':''}${a.pendingSync?' · aguardando sincronização':''}</p>`:''}
    <div class="pruning-actions" data-step="main">
     <button type="button" class="pruning-yes" data-go="yes">🌳 SIM, tem árvore</button>
     <button type="button" class="pruning-no" data-answer="nao_existe">✕ NÃO, não existe mais</button>
+    ${canConfirmRemotely()&&!absenceEvidence(point,here).valid?'<p class="small">Seu perfil pode confirmar a ausência à distância. A resposta fica identificada como administrativa.</p>':''}
     <button type="button" class="secondary" data-go="no">? Não consegui ver</button>
     <button type="button" class="secondary" data-next>Seguir para o próximo ponto</button>
     <button type="submit" class="secondary">Fechar</button>
@@ -273,19 +281,25 @@
  function uuid(){return (crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2)).replace(/[^A-Za-z0-9_-]/g,'');}
  async function answer(point,kind,reason='',treeIds=[],poleChanges=[]){
   const here=gps(),msg=$('pruningMsg');
+  const proof=absenceEvidence(point,here);
+  const remote=kind==='nao_existe'&&!proof.valid&&canConfirmRemotely();
+  if(kind==='nao_existe'&&!proof.valid&&!remote){
+   msg.textContent=proof.distance===null?'Ligue o GPS (botão Centralizar) e espere ele achar você.':
+    `Chegue a até 40 m do poste (você está a ${Math.round(proof.distance)} m)${!proof.precise?' e espere o GPS firmar':''}.`;
+   return;
+  }
+  const position=remote?null:here;
   const item={id:uuid(),operator:operator(),post:point.post,routeId:activeRoute()?.id||point.routes?.[0]||null,answer:kind,trees:treeIds.length,
    ...(kind==='existe'&&{treeIds,...(poleChanges.length&&{poleChanges})}),
-   reason:kind==='nao_verificado'?reason:'',lat:here?.lat??null,lon:here?.lon??null,accuracy:here?.accuracy??null,createdAt:new Date().toISOString()};
-  if(kind==='nao_existe'){
-   const d=here?metres([here.lat,here.lon],[point.lat,point.lon]):Infinity;
-   if(!here||d>40||!(here.accuracy<=30)){msg.textContent=here?`Chegue mais perto do poste (está a ${Math.round(d)} m; precisa até 40 m)${here.accuracy>30?' e espere o GPS firmar':''}.`:'Ligue o GPS (botão Centralizar) e espere ele achar você.';return;}
-  }
+   ...(remote&&{adminConfirmation:true,confirmationMode:'admin_remote'}),
+   reason:kind==='nao_verificado'?reason:'',lat:position?.lat??null,lon:position?.lon??null,accuracy:position?.accuracy??null,createdAt:new Date().toISOString()};
   const queue=outbox.filter(x=>!belongs(x)||x.post!==point.post).concat(item);
   if(!write(OUTBOX,queue)){msg.textContent='Não foi possível salvar a confirmação neste aparelho. Tente novamente.';return;}
   outbox=queue;
   clearChecklist(point);
   sheet.close();
   if(kind==='existe')toast(`Poste ${point.post}: ${item.trees} árvore(s) selecionada(s). ${navigator.onLine?'Enviando confirmação…':'Salvo no aparelho. Aguardando conexão.'}`);
+  else if(remote)toast(`Confirmação administrativa do poste ${point.post} salva. ${navigator.onLine?'Enviando…':'Aguardando conexão.'}`);
   else toast(kind==='nao_existe'?`Ponto ${point.post} confirmado sem árvore.`:`Ponto ${point.post} marcado para voltar depois.`);
   void flush();
   if(target===point.post&&kind!=='nao_verificado')target=null;
@@ -310,7 +324,7 @@
      toast(`Poste ${item.post}: a confirmação está salva aqui. Aguardando enviar os cadastros à base compartilhada.`);
      continue;
     }
-    if(response.ok||[400,404,422].includes(response.status)){
+    if(response.ok||[400,404,422].includes(response.status)||(item.adminConfirmation&&response.status===403)){
      outbox=outbox.filter(row=>row.id!==item.id);write(OUTBOX,outbox);
      const point=(data.points||[]).find(p=>p.post===item.post);
      if(response.ok&&body?.answer){
@@ -320,6 +334,7 @@
        void load();
       }
       if(item.answer==='existe')toast(`Poste ${item.post}: ${item.trees} árvore(s) confirmada(s) e vinculada(s).`);
+      if(body.answer.confirmationMode==='admin_remote')toast(`Poste ${item.post} confirmado sem árvore pela administração.`);
      }
      else if(!response.ok){
       if(point&&item.treeIds&&!read(checklistKey(point)))checkpoint(point,item.trees,item.treeIds);

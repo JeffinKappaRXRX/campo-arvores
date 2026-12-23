@@ -103,7 +103,9 @@
   cards.push(card('Falta detectar',num(left.length)+' postes',`${pct(left.length,total)} do potencial · ${num(moLeft)} MO${unk?` · ${num(unk)} para voltar`:''}`));
   cards.push(card('Avanço da confirmação',pct(resolved,total),`${num(resolved)} de ${num(total)} pontos resolvidos (cadastro no poste ou resposta do campo)`));
   cards.push(card('Existe de fato — SIM',`${num(yes.length)} <span style="font-size:15px">(${pct(yes.length,resolved)})</span>`,`${num(treesField)} árvores · ${num(yes.length-yesField)} com árvore cadastrada no poste${overlap?` (${num(overlap)} deles também confirmados no campo)`:''} + ${num(yesField)} só confirmados no campo · cada poste conta 1 vez`));
-  cards.push(card('Não existe mais — NÃO',`${num(no.length)} <span style="font-size:15px">(${pct(no.length,resolved)})</span>`,'confirmados com GPS no local do poste'));
+  const remoteNo=no.filter(p=>p.answer?.confirmationMode==='admin_remote').length;
+  cards.push(card('Não existe mais — NÃO',`${num(no.length)} <span style="font-size:15px">(${pct(no.length,resolved)})</span>`,
+   remoteNo?`${num(no.length-remoteNo)} com GPS no local · ${num(remoteNo)} pela administração`:'confirmados com GPS no local do poste'));
   $('pgCards').innerHTML=cards.join('');
   try{paintMoney(all,matches,recorte);}catch(error){$('pgMoneyNote').textContent='Não foi possível calcular valor e km: '+error.message;}
   $('pgUpdated').textContent=A?.at?'confirmações lidas às '+A.at.toLocaleTimeString('pt-BR',{timeZone:'America/Rio_Branco'})+' · atualiza sozinho':'';

@@ -36,7 +36,7 @@
    best.set(post,{post,day,actor,source});
   };
   for(const r of records){const actor=who(r.actor);if(actor)take(postId(r.pole),dayOf(r.createdAt),actor,'cadastro');}
-  for(const a of answers){if(a.answer!=='nao_existe')continue;const actor=who(a.actorName||a.actor);if(actor)take(postId(a.post),dayOf(a.createdAt),actor,'nao_existe');}
+  for(const a of answers){if(a.answer!=='nao_existe'||a.confirmationMode==='admin_remote')continue;const actor=who(a.actorName||a.actor);if(actor)take(postId(a.post),dayOf(a.createdAt),actor,'nao_existe');}
   const out=[];
   for(const item of best.values()){
    const p=pointBy.get(item.post),kind=!p?'outro':p.section==='1'||p.section==='2'?'t12':'t3';

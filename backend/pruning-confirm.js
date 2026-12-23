@@ -8,6 +8,7 @@ const PRUNING_ANSWER_TABLES=[
 ];
 const PRUNING_ANSWERS=new Set(['existe','nao_existe','nao_verificado']);
 const PRUNING_NEAR_METRES=35,PRUNING_PROOF_METRES=40;
+const PRUNING_ADMIN_REASON='Confirmação administrativa sem GPS';
 function pruningMetres(a,b){const r=6371008.8,rad=Math.PI/180,dLat=(b[1]-a[1])*rad,dLon=(b[0]-a[0])*rad,x=Math.sin(dLat/2)**2+Math.cos(a[1]*rad)*Math.cos(b[1]*rad)*Math.sin(dLon/2)**2;return 2*r*Math.asin(Math.min(1,Math.sqrt(x)));}
 function pruningSegmentMetres(p,a,b){
  const k=Math.cos(p[1]*Math.PI/180)*111320,m=110540,ax=(a[0]-p[0])*k,ay=(a[1]-p[1])*m,bx=(b[0]-p[0])*k,by=(b[1]-p[1])*m,dx=bx-ax,dy=by-ay,l=dx*dx+dy*dy;
@@ -134,6 +135,7 @@ async function pruningTreeChanges(db,moves,point,actor,actorName,id,stamp){
 const pruningAnswerView=row=>({id:row.id,post:row.post,routeId:row.route_id,
  actor:row.actor,actorName:row.actor_name,answer:row.answer,trees:row.trees,
  ...(row.tree_ids&&{treeIds:JSON.parse(row.tree_ids)}),
+ ...(row.answer==='nao_existe'&&row.distance===null&&row.reason===PRUNING_ADMIN_REASON&&{confirmationMode:'admin_remote'}),
  reason:row.reason,lat:row.lat,lon:row.lon,accuracy:row.accuracy,distance:row.distance,createdAt:row.created_at});
 async function pruningLatestAnswers(db,posts=null){
  await db.batch(PRUNING_ANSWER_TABLES.map(sql=>db.prepare(sql)));
@@ -174,14 +176,17 @@ async function pruningConfirmAPI(request,env){
    const input=await sharedBody(request,65000),post=postId(input?.post),answer=String(input?.answer||'');
    const id=String(input?.id||''),routeId=input?.routeId?String(input.routeId):null;
    if(!/^[A-Za-z0-9_-]{8,80}$/.test(id)||!post||!PRUNING_ANSWERS.has(answer)||routeId&&!CampoRoutes.identifier(routeId))throw sharedError('Resposta do ponto inválida.');
-   const reason=String(input.reason||'').trim().slice(0,240),trees=answer==='existe'?Math.max(0,Math.min(200,Math.round(Number(input.trees)||0))):0;
-   const lat=Number(input.lat),lon=Number(input.lon),accuracy=Number(input.accuracy);
+   const remote=answer==='nao_existe'&&input.adminConfirmation===true;
+   if(remote&&env.CAMPO_USER?.role!=='admin')throw sharedError('A confirmação sem GPS é exclusiva do administrador.',403);
+   const reason=remote?PRUNING_ADMIN_REASON:answer==='nao_verificado'?String(input.reason||'').trim().slice(0,240):'';
+   const trees=answer==='existe'?Math.max(0,Math.min(200,Math.round(Number(input.trees)||0))):0;
+   const lat=!remote&&sharedCoordinate(input.lat,90)?Number(input.lat):null;
+   const lon=!remote&&sharedCoordinate(input.lon,180)?Number(input.lon):null;
+   const accuracy=!remote&&input.accuracy!=null&&input.accuracy!==''&&Number.isFinite(Number(input.accuracy))&&Number(input.accuracy)>=0?Number(input.accuracy):null;
    const data=await pruningDataset(env),posts=pruningPostsFromRows(data.rows,postId),point=posts.get(post);
    if(!point)throw sharedError('Esse poste não está nos pontos de poda.',404);
-   let distance=null;
-   if(Number.isFinite(lat)&&Number.isFinite(lon)&&point.lat!==null)distance=Math.round(pruningMetres([lon,lat],[point.lon,point.lat]));
-   // "Não existe mais" só vale com o aparelho no local: GPS a até 40 m do ponto e precisão de até 30 m.
-   if(answer==='nao_existe'&&(distance===null||distance>PRUNING_PROOF_METRES||!Number.isFinite(accuracy)||accuracy>30))
+   const distance=lat!==null&&lon!==null&&point.lat!==null?Math.round(pruningMetres([lon,lat],[point.lon,point.lat])):null;
+   if(answer==='nao_existe'&&!remote&&(distance===null||distance>PRUNING_PROOF_METRES||accuracy===null||accuracy>30))
     throw sharedError(`Para confirmar que não existe mais, esteja a até ${PRUNING_PROOF_METRES} m do ponto com GPS preciso (até 30 m).`,422);
    if(answer==='nao_verificado'&&reason.length<3)throw sharedError('Informe o motivo de não conseguir verificar.');
    await db.batch(PRUNING_ANSWER_TABLES.map(sql=>db.prepare(sql)));
@@ -202,7 +207,7 @@ async function pruningConfirmAPI(request,env){
    const snapshot=selection?.rows.map(row=>({id:row.id,version:row.version,generation:row.generation}));
    const guard=selection?' WHERE '+PRUNING_SNAPSHOT_GUARD:'';
    const insert=db.prepare('INSERT OR IGNORE INTO campo_pruning_answers (id,post,route_id,actor,actor_name,answer,trees,reason,lat,lon,accuracy,distance,created_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?'+guard)
-    .bind(id,post,routeId,actor,actorName,answer,trees,reason||null,Number.isFinite(lat)?lat:null,Number.isFinite(lon)?lon:null,Number.isFinite(accuracy)?accuracy:null,distance,createdAt,
+    .bind(id,post,routeId,actor,actorName,answer,trees,reason||null,lat,lon,accuracy,distance,createdAt,
      ...(selection?[JSON.stringify(snapshot)]:[]));
    const statements=[insert,...await pruningTreeChanges(db,moves,point,actor,actorName,id,createdAt)];
    if(ids)statements.push(db.prepare('INSERT OR IGNORE INTO campo_pruning_answer_links (answer_id,tree_ids) SELECT id,? FROM campo_pruning_answers WHERE id=? AND actor=?')

@@ -9,7 +9,7 @@ const postId=v=>String(v??'').replace(/^226-/,'').replace(/^0+/,'');
 const dayOf=v=>String(v).slice(0,10);
 const points=[{post:'1',section:'1',feeder:'F',block:'A',municipality:'RIO BRANCO',state:'a_mapear',lat:1,lon:1},{post:'2',section:'3',feeder:'F',block:'A',municipality:'RIO BRANCO',state:'a_mapear',lat:1,lon:1}];
 const m=K.measure({records:[{actor:'LUCIVALDO SILVA',pole:'226-1',createdAt:'2027-02-03T15:00:00Z'},{actor:'LUCIVALDO SILVA',pole:'226-1',createdAt:'2027-02-02T15:00:00Z'},{actor:'OUTRO',pole:'9',createdAt:'2027-02-02'},{actor:'Herlen',pole:'77',createdAt:'2027-01-20'}],
- answers:[{post:'2',answer:'nao_existe',actorName:'Herlen Souza',createdAt:'2027-02-04T12:00:00Z'},{post:'3',answer:'existe',actorName:'Herlen',createdAt:'2027-02-04'}],
+ answers:[{post:'8',answer:'nao_existe',confirmationMode:'admin_remote',actorName:'Herlen Souza',createdAt:'2027-02-04T12:00:00Z'},{post:'2',answer:'nao_existe',actorName:'Herlen Souza',createdAt:'2027-02-04T12:00:00Z'},{post:'3',answer:'existe',actorName:'Herlen',createdAt:'2027-02-04'}],
  points,actors:['LUCIVALDO SILVA','HERLEN SOUZA'],start:'2027-02-01',end:'2027-05-31',dayOf,postId});
 assert.equal(m.length,2);assert.equal(m[0].day,'2027-02-02');assert.equal(m[0].kind,'t12');assert.equal(m[1].kind,'t3');assert.equal(m[1].actor,'HERLEN SOUZA');
 // compensação: fevereiro fechado com 1000 → falta 116 repartida em 3 meses

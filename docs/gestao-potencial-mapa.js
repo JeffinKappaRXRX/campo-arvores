@@ -181,7 +181,7 @@
  }
  const CONF={existe:['#1b8a3a','✓'],nao_existe:['#6b6b6b','✕'],nao_verificado:['#1565c0','?']};
  function confPopup(p){const a=p.answer,when=a.createdAt?new Date(a.createdAt).toLocaleString('pt-BR',{timeZone:'America/Rio_Branco'}):'';
-  return `<b>Poste ${escHtml(p.post)}</b><br>${a.answer==='existe'?`✓ Tem árvore: <b>${escHtml(a.trees)}</b>`:a.answer==='nao_existe'?'✕ Não existe mais':'? Não conseguiu ver: '+escHtml(a.reason||'')}<br>${escHtml(a.actorName||'')} · ${escHtml(when)}${a.distance!=null?' · GPS a '+escHtml(a.distance)+' m':''}<br><span class="small">${escHtml(p.municipality||'')} · ${escHtml(p.feeder)} / ${escHtml(p.block||'')} · MO ${escHtml(p.mo)}</span>`;}
+  return `<b>Poste ${escHtml(p.post)}</b><br>${a.answer==='existe'?`✓ Tem árvore: <b>${escHtml(a.trees)}</b>`:a.answer==='nao_existe'?'✕ Não existe mais':'? Não conseguiu ver: '+escHtml(a.reason||'')}<br>${escHtml(a.actorName||'')} · ${escHtml(when)}${a.confirmationMode==='admin_remote'?' · Confirmação administrativa':a.distance!=null?' · GPS a '+escHtml(a.distance)+' m':''}<br><span class="small">${escHtml(p.municipality||'')} · ${escHtml(p.feeder)} / ${escHtml(p.block||'')} · MO ${escHtml(p.mo)}</span>`;}
  function paintConf(){
   if(!map||!confLayer)return;
   confLayer.clearLayers();
