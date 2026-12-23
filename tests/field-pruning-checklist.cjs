@@ -2,11 +2,12 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const {JSDOM}=require('jsdom');
 
-const dom=new JSDOM('<div class="map-canvas"><div id="map"></div></div><input id="pole"><p id="mapstatus"></p>',{
+const dom=new JSDOM('<div class="map-canvas"><div id="map"></div></div><input id="pole"><input id="lat"><p id="mapstatus"></p>',{
  url:'https://campo.test',runScripts:'outside-only'
 });
 const w=dom.window,$=selector=>w.document.querySelector(selector);
 const point={post:'3563433',lat:-9.97,lon:-67.81,mo:3,routes:[]};
+const neighborPoint={post:'6642851',lat:-9.9699,lon:-67.81,mo:1,routes:[]};
 const rows=[
  {id:'vera-01',species:'Resedá',pole:'226-03563433',veraBase:true},
  {id:'tree-02',species:'Ipê',pole:3563433,lat:-9.97,lon:-67.81},
@@ -19,9 +20,11 @@ w.L={DomEvent:{disableClickPropagation(){},disableScrollPropagation(){}}};
 w.setInterval=()=>0;
 w.sharedContext={};
 w.view=()=>{};
+w.confirm=()=>true;
+w.scheduleDraft=()=>{};
 w.visibleSharedTrees=()=>rows;
-Object.defineProperty(w.navigator,'onLine',{value:false});
-w.localStorage.setItem('arbora.pruning.points.v1',JSON.stringify({points:[point]}));
+Object.defineProperty(w.navigator,'onLine',{value:false,configurable:true});
+w.localStorage.setItem('arbora.pruning.points.v1',JSON.stringify({points:[point,neighborPoint]}));
 w.localStorage.setItem('campo-account-profile',JSON.stringify({id:'inspector-qa'}));
 w.localStorage.setItem('arbora.pruning.outbox.v1',JSON.stringify([]));
 w.eval(fs.readFileSync(new URL('../docs/field-pruning-points.js','file://'+__filename),'utf8'));
@@ -32,6 +35,8 @@ const confirm=()=>$('[data-confirm]').click();
 api.open(point);
 $('[data-go="yes"]').click();
 assert.equal($('[data-tree="tree-elsewhere"]'),null);
+assert($('[data-relink="tree-elsewhere"]'));
+assert.match($('.pruning-neighbor').textContent,/6642851/);
 assert.equal($('[data-confirm]').disabled,true);
 select('vera-01');select('tree-02');
 assert.equal($('[data-confirm]').disabled,true);
@@ -60,7 +65,56 @@ confirm();
 assert.deepEqual(Array.from(api.outbox()[0].treeIds),['vera-01','tree-02']);
 assert.equal(api.outbox()[0].trees,2);
 assert.equal(api.outbox().length,1);
-w.localStorage.setItem('campo-account-profile',JSON.stringify({id:'other-inspector'}));
-assert.equal(api.answered(point),false,'outra conta não herda resposta pendente de envio');
-dom.window.close();
-console.log('PASS: seleção estrita por poste, novo cadastro, contagem ajustável e confirmação offline.');
+(async()=>{
+ w.localStorage.setItem('campo-account-profile',JSON.stringify({id:'other-inspector'}));
+ assert.equal(api.answered(point),false,'outra conta não herda resposta pendente de envio');
+ api.open(point);
+ $('[data-go="yes"]').click();
+ $('[data-neighbor="6642851"]').click();
+ assert.match($('#pruningSheet').textContent,/Poste 6642851/);
+ $('[data-go="yes"]').click();
+ assert($('[data-tree="tree-elsewhere"]'));
+ assert.equal(api.outbox().length,1,'ir ao ponto vizinho não responde o atual');
+ api.open(point);
+ $('[data-go="yes"]').click();
+ const before=rows.find(row=>row.id==='tree-elsewhere');
+ w.editSharedTree=async id=>{
+  assert.equal(id,before.id);
+  $('#pole').value=before.pole;
+  $('#lat').value=before.lat;
+  return true;
+ };
+ $('[data-relink="tree-elsewhere"]').click();
+ await new Promise(setImmediate);
+ assert.equal($('#pole').value,'3563433');
+ assert.equal(Number($('#lat').value),before.lat,'corrigir o poste preserva a posição da árvore');
+ assert.equal(before.pole,'6642851','a troca só vale depois de salvar o cadastro existente');
+ assert.equal(w.sharedContext.pruningPost,'3563433');
+
+ w.localStorage.setItem('campo-account-profile',JSON.stringify({id:'operator-skip'}));
+ api.open(point);
+ $('[data-next]').click();
+ assert.equal($('#pruningSheet').open,false,'é possível sair e continuar com outro ponto pendente');
+ assert.equal(api.answered(point),false,'seguir deixa o ponto atual pendente');
+
+ w.localStorage.setItem('campo-account-profile',JSON.stringify({id:'inspector-qa'}));
+ w.records=[{id:'tree-02',pole:point.post,updatedAt:'new',sharedLocalVersion:'old'}];
+ Object.defineProperty(w.navigator,'onLine',{value:true});
+ w.AbortSignal=AbortSignal;
+ let sent=0;
+ w.fetch=async (url,options)=>{
+  assert.equal(url,'/api/field/pruning-answer');
+  sent++;
+  return {ok:true,json:async()=>({answer:JSON.parse(options.body)})};
+ };
+ w.dispatchEvent(new w.Event('campo-shared-sync-finished'));
+ await new Promise(setImmediate);
+ assert.equal(sent,0,'a confirmação aguarda a edição do cadastro');
+ w.records[0].sharedLocalVersion='new';
+ w.dispatchEvent(new w.Event('campo-shared-sync-finished'));
+ await new Promise(setImmediate);
+ assert.equal(sent,1);
+ assert.equal(api.outbox().length,0);
+ dom.window.close();
+ console.log('PASS: poste exato, sugestão vizinha, correção consciente, navegação sem confirmar e fila offline.');
+})().catch(error=>{dom.window.close();console.error(error);process.exitCode=1;});
