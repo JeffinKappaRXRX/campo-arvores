@@ -176,7 +176,8 @@
      const same=t.pole===postKey(point.post);
      const location=same?'Neste poste':t.pole?'Poste atual '+esc(t.pole):'Sem ID de poste';
      const distance=t.distance===null?'':' · '+t.distance+' m';
-     return `<div class="pruning-tree-option"><label><input type="checkbox" data-tree="${esc(t.id)}"${selected.has(t.id)?' checked':''}><span>${esc(t.species)}<small>${t.veraBase?'VERA · ':''}${location}${distance}</small></span></label>
+     const reference=t.veraBase?t.id.replace(/^vera-/,''):(t.id.length>12?'…'+t.id.slice(-8):t.id);
+     return `<div class="pruning-tree-option"><label><input type="checkbox" data-tree="${esc(t.id)}"${selected.has(t.id)?' checked':''}><span>${esc(t.species)}<small>${t.veraBase?'VERA · ':''}${location}${distance} · ID ${esc(reference)}</small></span></label>
       ${same?`<button type="button" class="secondary" data-update="${esc(t.id)}" aria-label="Editar ${esc(t.species)}">Editar</button>`:
       routeByPost.has(t.pole)?`<button type="button" class="secondary" data-neighbor="${esc(t.pole)}" aria-label="Ver ponto do poste ${esc(t.pole)}">Ver poste</button>`:''}</div>`;
     }).join('')}</div>`:'<p class="small">Nenhuma árvore cadastrada foi encontrada neste poste ou nas proximidades.</p>'}
