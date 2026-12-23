@@ -11,19 +11,25 @@
  const read=key=>{try{return JSON.parse(localStorage.getItem(key)||'null');}catch{return null;}};
  const write=(key,value)=>{try{localStorage.setItem(key,JSON.stringify(value));return true;}catch{return false;}};
  let data=read(CACHE)||{points:[],at:null},outbox=read(OUTBOX)||[],layer=null,renderer=null,guide=null,target=null,arrived=new Set(),timer=0,loading=false,available=true,flushing=false;
+ const pointMarkers=new Map();let localAnswerCache=null,localAnswerOperator='';
  const operator=()=>read('campo-account-profile')?.id||'';
  const belongs=item=>!item.operator||item.operator===operator();
- const localAnswers=()=>new Map(outbox.filter(belongs).map(item=>[item.post,{...item,pendingSync:true}]));
+ function invalidateLocalAnswers(){localAnswerCache=null;}
+ function localAnswers(){
+  const current=operator();
+  if(!localAnswerCache||current!==localAnswerOperator){localAnswerOperator=current;localAnswerCache=new Map(outbox.filter(belongs).map(item=>[item.post,{...item,pendingSync:true}]));}
+  return localAnswerCache;
+ }
  const checklistKey=point=>CHECKLIST+':'+operator()+':'+point.post;
  const checkpoint=(point,quantity,ids)=>write(checklistKey(point),{quantity,ids});
  function clearChecklist(point){try{localStorage.removeItem(checklistKey(point));}catch{}}
- function answerOf(point){return localAnswers().get(point.post)||point.answer||null;}
+ function answerOf(point,answers=localAnswers()){return answers.get(point.post)||point.answer||null;}
  function activeRoute(){return window.CampoFieldRouteMap?.current?.()||null;}
  function routePoints(){
   const route=activeRoute();
   return (data.points||[]).filter(point=>point.lat!=null&&(!route||point.routes?.includes(route.id)));
  }
- function pending(point){const a=answerOf(point);return !a||a.answer==='nao_verificado';}
+ function pending(point,answers=localAnswers()){const a=answerOf(point,answers);return !a||a.answer==='nao_verificado';}
  // ---------- interface ----------
  const bar=document.createElement('div');bar.id='pruningBar';bar.className='pruning-bar';bar.hidden=true;
  bar.innerHTML='<span id="pruningBarText"></span><button type="button" id="pruningNext" class="secondary">➜ Próximo ponto</button>';
@@ -76,18 +82,31 @@
    const pane=fieldMap.createPane('pruningPane');pane.style.zIndex='645';pane.style.pointerEvents='none';
    renderer=L.canvas({pane:'pruningPane',padding:.2});layer=L.layerGroup().addTo(fieldMap);fieldMap.on('moveend',schedule);
   }
-  layer.clearLayers();
-  const list=routePoints(),answered=list.filter(point=>!pending(point)).length;
+  const list=routePoints(),answers=localAnswers(),answered=list.reduce((total,point)=>total+!pending(point,answers),0);
   bar.hidden=!list.length;
   if(list.length)$('pruningBarText').innerHTML=`Pontos de poda ${activeRoute()?'da rota':'das suas rotas'}: <b>${answered} de ${list.length}</b> respondidos <span class="pruning-legend"><i>${treeSvg('#2e7d32','#fff',false)}</i>mapeado <i>${treeSvg('#ffeccc','#d35400',true)}</i>potencial</span>`;
-  if(!list.length||fieldMap.getZoom()<MIN_ZOOM){guide?.remove();guide=null;return;}
-  const bounds=fieldMap.getBounds().pad(.3);
-  for(const point of list){
-   if(!bounds.contains([point.lat,point.lon]))continue;
-   const a=answerOf(point),done=a&&a.answer!=='nao_verificado';
-   marker([point.lat,point.lon],{renderer,radius:Math.max(8,Math.min(14,6+Math.sqrt(point.mo)*1.5)),grouped:point.mo>=3,done,unchecked:a?.answer==='nao_verificado',target:target===point.post,stroke:false,fillOpacity:0,interactive:false})
-    .addTo(layer);
+  const wanted=new Set();
+  if(list.length&&fieldMap.getZoom()>=MIN_ZOOM){
+   const bounds=fieldMap.getBounds().pad(.3);
+   for(const point of list){
+    if(!bounds.contains([point.lat,point.lon]))continue;
+    const key=String(point.post),a=answerOf(point,answers),done=Boolean(a&&a.answer!=='nao_verificado'),unchecked=a?.answer==='nao_verificado',selected=target===point.post;
+    const radius=Math.max(8,Math.min(14,6+Math.sqrt(point.mo)*1.5)),grouped=point.mo>=3,signature=[point.lat,point.lon,radius,grouped,done,unchecked,selected].join('|');
+    wanted.add(key);
+    let entry=pointMarkers.get(key);
+    if(!entry){
+     const pointMarker=marker([point.lat,point.lon],{renderer,radius,grouped,done,unchecked,target:selected,stroke:false,fillOpacity:0,interactive:false}).addTo(layer);
+     pointMarkers.set(key,{marker:pointMarker,signature});
+    }else if(entry.signature!==signature){
+     entry.marker.setLatLng?.([point.lat,point.lon]);
+     entry.marker.setRadius?.(radius);
+     Object.assign(entry.marker.options,{grouped,done,unchecked,target:selected});
+     entry.marker.redraw?.();entry.signature=signature;
+    }
+   }
   }
+  for(const [key,entry]of pointMarkers)if(!wanted.has(key)){layer.removeLayer(entry.marker);pointMarkers.delete(key);}
+  if(!list.length||fieldMap.getZoom()<MIN_ZOOM){guide?.remove();guide=null;return;}
   paintGuide();
  }
  function schedule(){clearTimeout(timer);timer=setTimeout(paint,120);}
@@ -295,7 +314,7 @@
    reason:kind==='nao_verificado'?reason:'',lat:position?.lat??null,lon:position?.lon??null,accuracy:position?.accuracy??null,createdAt:new Date().toISOString()};
   const queue=outbox.filter(x=>!belongs(x)||x.post!==point.post).concat(item);
   if(!write(OUTBOX,queue)){msg.textContent='Não foi possível salvar a confirmação neste aparelho. Tente novamente.';return;}
-  outbox=queue;
+  outbox=queue;invalidateLocalAnswers();
   clearChecklist(point);
   sheet.close();
   if(kind==='existe')toast(`Poste ${point.post}: ${item.trees} árvore(s) selecionada(s). ${navigator.onLine?'Enviando confirmação…':'Salvo no aparelho. Aguardando conexão.'}`);
@@ -325,7 +344,7 @@
      continue;
     }
     if(response.ok||[400,404,422].includes(response.status)||(item.adminConfirmation&&response.status===403)){
-     outbox=outbox.filter(row=>row.id!==item.id);write(OUTBOX,outbox);
+     outbox=outbox.filter(row=>row.id!==item.id);invalidateLocalAnswers();write(OUTBOX,outbox);
      const point=(data.points||[]).find(p=>p.post===item.post);
      if(response.ok&&body?.answer){
       if(point){point.answer=body.answer;write(CACHE,data);}
