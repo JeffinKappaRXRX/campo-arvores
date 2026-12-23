@@ -6,12 +6,17 @@
 (()=>{
  const $=id=>document.getElementById(id);
  if(typeof L==='undefined'||!$('map'))return;
- const CACHE='arbora.pruning.points.v1',OUTBOX='arbora.pruning.outbox.v1',MIN_ZOOM=16,ARRIVE=20;
+ const CACHE='arbora.pruning.points.v1',OUTBOX='arbora.pruning.outbox.v1',CHECKLIST='arbora.pruning.checklist.v1',MIN_ZOOM=16,ARRIVE=20;
  const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const read=key=>{try{return JSON.parse(localStorage.getItem(key)||'null');}catch{return null;}};
- const write=(key,value)=>{try{localStorage.setItem(key,JSON.stringify(value));}catch{}};
- let data=read(CACHE)||{points:[],at:null},outbox=read(OUTBOX)||[],layer=null,renderer=null,guide=null,target=null,arrived=new Set(),timer=0,loading=false,available=true;
- const localAnswers=()=>new Map(outbox.map(item=>[item.post,{...item,pendingSync:true}]));
+ const write=(key,value)=>{try{localStorage.setItem(key,JSON.stringify(value));return true;}catch{return false;}};
+ let data=read(CACHE)||{points:[],at:null},outbox=read(OUTBOX)||[],layer=null,renderer=null,guide=null,target=null,arrived=new Set(),timer=0,loading=false,available=true,flushing=false;
+ const operator=()=>read('campo-account-profile')?.id||'';
+ const belongs=item=>!item.operator||item.operator===operator();
+ const localAnswers=()=>new Map(outbox.filter(belongs).map(item=>[item.post,{...item,pendingSync:true}]));
+ const checklistKey=point=>CHECKLIST+':'+operator()+':'+point.post;
+ const checkpoint=(point,quantity,ids)=>write(checklistKey(point),{quantity,ids});
+ function clearChecklist(point){try{localStorage.removeItem(checklistKey(point));}catch{}}
  function answerOf(point){return localAnswers().get(point.post)||point.answer||null;}
  function activeRoute(){return window.CampoFieldRouteMap?.current?.()||null;}
  function routePoints(){
@@ -36,7 +41,15 @@
  .pruning-sheet .pruning-actions button{padding:12px;font-size:15px}
  .pruning-sheet .pruning-yes{background:#1f7a4d;color:#fff}.pruning-sheet .pruning-no{background:#8a2f2f;color:#fff}
  .pruning-sheet .pruning-msg{min-height:1.2em;font-size:13px;margin-top:8px}
- .pruning-count{display:flex;align-items:center;justify-content:center;gap:18px}.pruning-sheet .pruning-count button{width:72px;height:60px;font-size:34px;font-weight:700;padding:0;line-height:1}.pruning-count output{font-size:32px;font-weight:700;min-width:56px;text-align:center}`;
+ .pruning-count{display:flex;align-items:center;justify-content:center;gap:18px}.pruning-sheet .pruning-count button{width:72px;height:60px;font-size:34px;font-weight:700;padding:0;line-height:1}.pruning-count output{font-size:32px;font-weight:700;min-width:56px;text-align:center}
+ .pruning-checklist{display:grid;gap:5px;max-height:min(35dvh,250px);overflow:auto}
+ .pruning-tree-option{display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line,#526760);padding:5px}
+ .pruning-tree-option label{display:flex;align-items:center;flex:1;gap:8px;min-width:0;margin:0}
+ .pruning-tree-option input[type="checkbox"]{width:22px;height:22px;flex:none;margin:0}
+ .pruning-tree-option small{display:block}
+ .pruning-sheet .pruning-tree-option button{font-size:13px;width:auto;padding:8px}
+ .pruning-sheet .pruning-summary{margin:0;font-size:14px}
+ .pruning-sheet button:disabled{opacity:.5}`;
  document.head.append(style);
  const treeSvg=(fill,stroke,dash)=>`<svg viewBox="0 0 24 24" width="12" height="12"><path d="${typeof CampoTreeMapIcon!=='undefined'?CampoTreeMapIcon.path(false):'M12 2L5 11h3l-4 6h6v5h4v-5h6l-4-6h3Z'}" fill="${fill}" stroke="${stroke}" stroke-width="1.6" ${dash?'stroke-dasharray="2.2 1.6"':''} stroke-linejoin="round"/></svg>`;
  // ---------- desenho ----------
@@ -113,25 +126,28 @@
  // ---------- cartão de resposta ----------
  function formBusy(){try{return (typeof editing!=='undefined'&&Boolean(editing))||(typeof fieldHasChanges==='function'&&fieldHasChanges());}catch{return false;}}
  const postKey=value=>String(value??'').trim().replace(/^226\s*-\s*/,'').replace(/\.0+$/,'').replace(/^0+/,'');
- // Árvores já cadastradas (equipe ou base VERA) no mesmo poste ou a até 30 m dele.
+ // A confirmação lista apenas os cadastros cujo ID do poste coincide.
  function existingTrees(point){
-  let list=[];try{list=typeof visibleSharedTrees==='function'?visibleSharedTrees():[];}catch{}
-  const out=[];
-  for(const t of list){
-   const lat=Number(t.lat),lon=Number(t.lon);if(!Number.isFinite(lat)||!Number.isFinite(lon))continue;
-   const m=Math.round(metres([point.lat,point.lon],[lat,lon])),same=postKey(t.pole)===point.post;
-   if(same&&m<=80||m<=30)out.push({id:t.id,species:t.species||t.suggestedSpecies||'',pole:t.pole||'',veraBase:Boolean(t.veraBase),m,same});
+  const source=typeof visibleSharedTrees==='function'?visibleSharedTrees():[];
+  const list=new Map();
+  for(const t of source){
+   if(!t.id||postKey(t.pole)!==postKey(point.post))continue;
+   const distance=t.lat!==''&&t.lat!=null&&t.lon!==''&&t.lon!=null&&Number.isFinite(Number(t.lat))&&Number.isFinite(Number(t.lon))
+    ?Math.round(metres([point.lat,point.lon],[Number(t.lat),Number(t.lon)])):null;
+   list.set(t.id,{id:t.id,species:t.species||t.suggestedSpecies||'Árvore sem espécie identificada',veraBase:Boolean(t.veraBase),distance});
   }
-  return out.sort((a,b)=>b.same-a.same||a.m-b.m).slice(0,6);
+  return [...list.values()].sort((a,b)=>(a.distance??Infinity)-(b.distance??Infinity)||a.id.localeCompare(b.id));
  }
- function day(value){return value?String(value).split('-').reverse().join('/'):'—';}
- function openSheet(point){
+ function openSheet(point,{step='',message=''}={}){
   const a=answerOf(point),here=gps(),d=here?Math.round(metres([here.lat,here.lon],[point.lat,point.lon])):null;
-  const start=Math.max(1,Number(a?.trees)||Number(point.mo)||1),near=existingTrees(point);
+  const draft=read(checklistKey(point)),linked=existingTrees(point);
+  let quantity=Math.max(1,Math.min(200,Math.round(Number(draft?.quantity)||Number(a?.trees)||Number(point.mo)||1)));
+  const permitted=new Set(linked.map(t=>t.id));
+  const selected=new Set((draft?.ids||a?.treeIds||[]).filter(id=>permitted.has(id)));
   sheet.innerHTML=`<form method="dialog">
    <h3>Tem árvore neste poste?</h3>
    <p class="small">Poste <b>${esc(point.post)}</b> · a última poda teve <b>${esc(point.mo)}</b> árvore(s)${d!=null?` · você está a <b>${d} m</b>`:''}</p>
-   ${a?`<p class="small">Já respondido: <b>${esc({existe:'tem árvore',nao_existe:'não existe mais',nao_verificado:'não consegui verificar'}[a.answer]||a.answer)}</b>${a.trees?` (${esc(a.trees)})`:''}${a.pendingSync?' · vai subir quando tiver internet':''}</p>`:''}
+   ${a?`<p class="small">Já respondido: <b>${esc({existe:'tem árvore',nao_existe:'não existe mais',nao_verificado:'não consegui verificar'}[a.answer]||a.answer)}</b>${a.trees?` (${esc(a.trees)})`:''}${a.pendingSync?' · aguardando sincronização':''}</p>`:''}
    <div class="pruning-actions" data-step="main">
     <button type="button" class="pruning-yes" data-go="yes">🌳 SIM, tem árvore</button>
     <button type="button" class="pruning-no" data-answer="nao_existe">✕ NÃO, não existe mais</button>
@@ -139,10 +155,13 @@
     <button type="submit" class="secondary">Fechar</button>
    </div>
    <div class="pruning-actions" data-step="yes" hidden>
-    <b>Quantas árvores tem de verdade?</b>
-    <div class="pruning-count"><button type="button" data-step-n="-1">−</button><output id="pruningTrees">${start}</output><button type="button" data-step-n="1">+</button></div>
-    ${near.length?`<b>Já cadastradas neste poste — toque para atualizar:</b>${near.map(t=>`<button type="button" class="pruning-yes" data-update="${esc(t.id)}">↻ Atualizar ${esc(t.species||'árvore')}${t.pole?' · poste '+esc(t.pole):''} · ${esc(t.m)} m${t.veraBase?' (base VERA)':''}</button>`).join('')}<b>Ou, se for outra árvore:</b>`:''}
-    <button type="button" class="${near.length?'secondary':'pruning-yes'}" data-answer="existe">＋ Cadastrar árvore nova</button>
+    <b>Quantas árvores você encontrou?</b>
+    <div class="pruning-count"><button type="button" data-step-n="-1" aria-label="Diminuir quantidade">−</button><output id="pruningTrees"></output><button type="button" data-step-n="1" aria-label="Aumentar quantidade">+</button></div>
+    <b>Marque as árvores que encontrou neste poste</b>
+    ${linked.length?`<div class="pruning-checklist">${linked.map(t=>`<div class="pruning-tree-option"><label><input type="checkbox" data-tree="${esc(t.id)}"${selected.has(t.id)?' checked':''}><span>${esc(t.species)}<small>${t.veraBase?'VERA · ':''}${esc(t.veraBase?t.id.replace(/^vera-/,''):t.id)}${t.distance===null?'':' · '+t.distance+' m do poste'}</small></span></label><button type="button" class="secondary" data-update="${esc(t.id)}" aria-label="Editar ${esc(t.species)}">Editar</button></div>`).join('')}</div>`:'<p class="small">Ainda não há árvores cadastradas com o ID deste poste.</p>'}
+    <p id="pruningSummary" class="pruning-summary" role="status"></p>
+    <button type="button" class="pruning-yes" data-confirm disabled>Confirmar árvores</button>
+    <button type="button" class="secondary" data-register>＋ Cadastrar árvore neste poste</button>
     <button type="button" class="secondary" data-go="main">Voltar</button>
    </div>
    <div class="pruning-actions" data-step="no" hidden>
@@ -151,63 +170,112 @@
     <button type="button" class="secondary" data-go="main">Voltar</button>
    </div>
    <p id="pruningMsg" class="pruning-msg" role="status"></p></form>`;
-  const steps=[...sheet.querySelectorAll('[data-step]')];
-  sheet.querySelectorAll('[data-go]').forEach(button=>button.onclick=()=>{steps.forEach(x=>x.hidden=x.dataset.step!==button.dataset.go);$('pruningMsg').textContent='';});
-  sheet.querySelectorAll('[data-step-n]').forEach(button=>button.onclick=()=>{const o=$('pruningTrees');o.value=o.textContent=String(Math.max(1,Math.min(200,(Number(o.textContent)||1)+Number(button.dataset.stepN))));});
+  const steps=[...sheet.querySelectorAll('[data-step]')],msg=$('pruningMsg'),confirmButton=sheet.querySelector('[data-confirm]');
+  const save=()=>checkpoint(point,quantity,[...selected]);
+  function refresh(){
+   $('pruningTrees').value=quantity;
+   const difference=quantity-selected.size;
+   $('pruningSummary').textContent=`${selected.size} de ${quantity} selecionada(s). `+(difference>0
+    ?`Falta marcar ou cadastrar ${difference}.`:difference<0?'Desmarque o excedente ou ajuste a quantidade.':'Pronto para confirmar.');
+   confirmButton.disabled=difference!==0;
+   confirmButton.textContent=quantity===1?'Confirmar 1 árvore':`Confirmar ${quantity} árvores`;
+  }
+  function show(name){steps.forEach(node=>{node.hidden=node.dataset.step!==name;});msg.textContent='';}
+  sheet.querySelectorAll('[data-go]').forEach(button=>button.onclick=()=>show(button.dataset.go));
+  sheet.querySelectorAll('[data-step-n]').forEach(button=>button.onclick=()=>{quantity=Math.max(1,Math.min(200,quantity+Number(button.dataset.stepN)));save();refresh();});
+  sheet.querySelectorAll('[data-tree]').forEach(input=>input.onchange=()=>{if(input.checked)selected.add(input.dataset.tree);else selected.delete(input.dataset.tree);save();refresh();});
   sheet.querySelectorAll('[data-answer]').forEach(button=>button.onclick=()=>answer(point,button.dataset.answer,button.dataset.reason||''));
-  sheet.querySelectorAll('[data-update]').forEach(button=>button.onclick=()=>answer(point,'existe','',button.dataset.update));
+  confirmButton.onclick=()=>{
+   const available=new Set(existingTrees(point).map(t=>t.id));
+   for(const id of selected)if(!available.has(id))selected.delete(id);
+   save();refresh();
+   if(selected.size===quantity)answer(point,'existe','',[...selected]);
+   else msg.textContent='A lista mudou. Confira os cadastros vinculados e marque novamente.';
+  };
+  const edit=async id=>{
+   save();
+   if(!id&&formBusy()){msg.textContent='Salve ou encerre o cadastro aberto antes de começar outra árvore.';return;}
+   sheet.close();
+   if(id){
+    if(typeof editSharedTree==='function')await editSharedTree(id);
+    if(typeof editing!=='undefined'&&editing===id){sharedContext.pruningPost=String(point.post);scheduleDraft();}
+    return;
+   }
+   sharedContext.pruningPost=String(point.post);
+   if(typeof setMapFullscreen==='function')setMapFullscreen(false);
+   view('inspect');
+   $('pole').value=point.post;
+   $('pole').dispatchEvent(new Event('input',{bubbles:true}));
+   $('pole').dispatchEvent(new Event('change',{bubbles:true}));
+   if(typeof setTreeLocation==='function')setTreeLocation(point.lat,point.lon);
+   $('pole').scrollIntoView({block:'center',behavior:'smooth'});
+   toast(`Poste ${point.post} preenchido. Marque a posição da árvore e use Salvar e próxima para voltar à conferência.`);
+  };
+  sheet.querySelector('[data-register]').onclick=()=>void edit('');
+  sheet.querySelectorAll('[data-update]').forEach(button=>button.onclick=()=>void edit(button.dataset.update));
+  refresh();
+  show(step||(draft?'yes':'main'));
+  msg.textContent=message;
   if(!sheet.open)sheet.showModal?.();
  }
  function uuid(){return (crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2)).replace(/[^A-Za-z0-9_-]/g,'');}
- async function answer(point,kind,reason='',updateId=''){
+ async function answer(point,kind,reason='',treeIds=[]){
   const here=gps(),msg=$('pruningMsg');
-  const item={id:uuid(),post:point.post,routeId:activeRoute()?.id||point.routes?.[0]||null,answer:kind,trees:kind==='existe'?Math.max(1,Math.round(Number($('pruningTrees').textContent)||1)):0,
+  const item={id:uuid(),operator:operator(),post:point.post,routeId:activeRoute()?.id||point.routes?.[0]||null,answer:kind,trees:treeIds.length,
+   ...(kind==='existe'&&{treeIds}),
    reason:kind==='nao_verificado'?reason:'',lat:here?.lat??null,lon:here?.lon??null,accuracy:here?.accuracy??null,createdAt:new Date().toISOString()};
   if(kind==='nao_existe'){
    const d=here?metres([here.lat,here.lon],[point.lat,point.lon]):Infinity;
    if(!here||d>40||!(here.accuracy<=30)){msg.textContent=here?`Chegue mais perto do poste (está a ${Math.round(d)} m; precisa até 40 m)${here.accuracy>30?' e espere o GPS firmar':''}.`:'Ligue o GPS (botão Centralizar) e espere ele achar você.';return;}
   }
-  outbox=outbox.filter(x=>x.post!==point.post).concat(item);write(OUTBOX,outbox);
+  const queue=outbox.filter(x=>!belongs(x)||x.post!==point.post).concat(item);
+  if(!write(OUTBOX,queue)){msg.textContent='Não foi possível salvar a confirmação neste aparelho. Tente novamente.';return;}
+  outbox=queue;
+  clearChecklist(point);
+  sheet.close();
+  if(kind==='existe')toast(`Poste ${point.post}: ${item.trees} árvore(s) confirmada(s). ${navigator.onLine?'Sincronizando a resposta…':'Salvo no aparelho. Aguardando conexão.'}`);
+  else toast(kind==='nao_existe'?`Ponto ${point.post} confirmado sem árvore.`:`Ponto ${point.post} marcado para voltar depois.`);
   void flush();
-  if(kind==='existe'&&updateId){
-   // Atualizar a árvore que já existe no poste: abre o cadastro dela no formulário (fluxo normal de "Atualizar árvore").
-   sheet.close();
-   try{if(typeof editSharedTree==='function')await editSharedTree(updateId);}catch{}
-   toast(`Ponto ${point.post} confirmado com árvore. Atualize os dados da árvore aberta e salve.`);
-  }else if(kind==='existe'&&formBusy()){
-   // Já existe um cadastro aberto/alterado no formulário: não mexe nele.
-   sheet.close();
-   toast(`Ponto ${point.post} confirmado com ${item.trees} árvore(s). Termine e salve a árvore que está aberta; depois cadastre a nova neste poste.`);
-  }else if(kind==='existe'){
-   sheet.close();
-   try{
-    if($('pole')){$('pole').value=point.post;$('pole').dispatchEvent(new Event('input',{bubbles:true}));$('pole').dispatchEvent(new Event('change',{bubbles:true}));}
-    if(typeof setTreeLocation==='function')setTreeLocation(point.lat,point.lon);
-    $('pole')?.scrollIntoView({block:'center',behavior:'smooth'});
-   }catch{}
-   toast(`Ponto ${point.post}: cadastre as ${item.trees} árvore(s). Posição e poste já preenchidos; ajuste o alfinete na árvore.`);
-  }else{sheet.close();toast(kind==='nao_existe'?`Ponto ${point.post} confirmado sem árvore.`:`Ponto ${point.post} marcado para voltar depois.`);}
   if(target===point.post&&kind!=='nao_verificado')target=null;
   paint();
  }
  function toast(text){const status=$('mapstatus');if(status)status.textContent=text;}
  // ---------- sincronização ----------
  async function flush(){
-  if(!outbox.length||!navigator.onLine)return;
-  for(const item of [...outbox]){
-   try{
-    const response=await fetch('/api/field/pruning-answer',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(item)});
+  if(flushing||!outbox.some(belongs)||!navigator.onLine)return;
+  flushing=true;
+  try{
+   for(const item of outbox.filter(belongs)){
+    if(!belongs(item)||!outbox.some(row=>row.id===item.id))continue;
+    const response=await fetch('/api/field/pruning-answer',{method:'POST',cache:'no-store',signal:AbortSignal.timeout(15000),headers:{'Content-Type':'application/json'},body:JSON.stringify(item)});
     const body=await response.json().catch(()=>null);
     const missingApi=response.status===404&&!/pontos de poda/i.test(body?.error||'');
     if(missingApi){available=false;break;}
-    if(response.ok||response.status===400||response.status===404||response.status===422){
-     outbox=outbox.filter(x=>x.id!==item.id);write(OUTBOX,outbox);
-     if(response.ok&&body?.answer){const p=(data.points||[]).find(x=>x.post===item.post);if(p){p.answer=body.answer;write(CACHE,data);}}
-     else if(!response.ok)toast(`Ponto ${item.post}: ${body?.error||'resposta recusada pelo servidor.'}`);
+    if(response.status===409){
+     toast(`Poste ${item.post}: a confirmação está salva aqui. Aguardando enviar os cadastros à base compartilhada.`);
+     continue;
     }
-   }catch{break;}
-  }
-  paint();
+    if(response.ok||[400,404,422].includes(response.status)){
+     outbox=outbox.filter(row=>row.id!==item.id);write(OUTBOX,outbox);
+     const point=(data.points||[]).find(p=>p.post===item.post);
+     if(response.ok&&body?.answer&&point){point.answer=body.answer;write(CACHE,data);}
+     else if(!response.ok){
+      if(point&&item.treeIds&&!read(checklistKey(point)))checkpoint(point,item.trees,item.treeIds);
+      toast(`Ponto ${item.post}: ${body?.error||'resposta recusada pelo servidor.'}`);
+     }
+    }
+   }
+  }catch{}finally{flushing=false;paint();}
+ }
+ function recordSaved(record,post,reopen){
+  const point=(data.points||[]).find(item=>postKey(item.post)===postKey(post));
+  if(!point)return;
+  const draft=read(checklistKey(point));
+  const ids=new Set(draft?.ids||answerOf(point)?.treeIds||[]);
+  const linked=postKey(record.pole)===postKey(point.post);
+  if(linked)ids.add(record.id);else ids.delete(record.id);
+  checkpoint(point,draft?.quantity||Number(point.mo)||1,[...ids]);
+  if(reopen)openSheet(point,{step:'yes',message:linked?'Cadastro salvo e marcado nesta conferência.':'O cadastro foi salvo em outro poste e não entrou nesta conferência.'});
  }
  async function load(){
   if(loading||!navigator.onLine||!available)return;
@@ -234,9 +302,11 @@
   },60);
  },true);
  window.addEventListener('online',()=>{void flush();void load();});
+ window.addEventListener('campo-shared-sync-finished',()=>void flush());
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){void flush();void load();}});
  const wait=setInterval(()=>{if(typeof fieldMap!=='undefined'&&fieldMap){clearInterval(wait);paint();void load();void flush();}},1000);
  setInterval(()=>{if(!document.hidden)void load();},5*60*1000);
+ setInterval(()=>{if(!document.hidden)void flush();},15000);
  let lastRoute=null;setInterval(()=>{const id=activeRoute()?.id||null;if(id!==lastRoute){lastRoute=id;target=null;paint();}},2000);
- window.CampoPruningPoints={reload:load,points:()=>data.points,outbox:()=>outbox,visible:()=>typeof fieldMap!=='undefined'&&fieldMap&&fieldMap.getZoom()>=MIN_ZOOM?routePoints():[],open:openSheet,answered:point=>!pending(point)};
+ window.CampoPruningPoints={reload:load,recordSaved,points:()=>data.points,outbox:()=>outbox,visible:()=>typeof fieldMap!=='undefined'&&fieldMap&&fieldMap.getZoom()>=MIN_ZOOM?routePoints():[],open:openSheet,answered:point=>!pending(point)};
 })();
