@@ -1,7 +1,8 @@
 'use strict';
 (()=>{
  const $=id=>document.getElementById(id),escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- let map=null,background=null,trees=null,network=null,selection=null,locationPin=null,worker=null,config=null,ready=false,paused=false,importing=false,requestId=0,searchId=0,timer=null,lastData=null,treeSignature='',fitted=false,layerVisibility={},queryController=null,lastNetworkQuery='',lastTreeData=null,treeController=null,treeRequest=0,treeQuery='',visibleNetwork=[],routeLayer=null,routePreview=null,routePreviewFeatures=[],contextLayer=null,filterPair=null,attribute=null,restoring=false,centralWorker=null,centralLayer=null,centralSignature="",centralEpoch=0;
+ let map=null,background=null,trees=null,network=null,selection=null,locationPin=null,worker=null,config=null,ready=false,paused=false,importing=false,requestId=0,searchId=0,timer=null,lastData=null,treeSignature='',fitted=false,layerVisibility={},queryController=null,lastNetworkQuery='',lastTreeData=null,treeController=null,treeRequest=0,treeQuery='',visibleNetwork=[],routeLayer=null,routePreview=null,routePreviewFeatures=[],contextLayer=null,attribute=null,restoring=false,centralWorker=null,centralLayer=null,centralSignature="",centralEpoch=0;
+ let liveMarkers=null,networkFrame=0,contextFrame=0;
  let outletPicker=null,locationTreeLayer=null,auditLocation=null,routeDrawnFeatures=[],centralFeatures=[],treePositionPick=null,pendingLayer=null;
  let cycleActive=false,unifiedRequest=0;const unifiedPending=new Map(),centralPending=new Map(),readyWaiters=new Set();
  let routeTreeGroups=[],routeTreeKey='',routeTreeMatcher=null;
@@ -9,7 +10,7 @@
  const status=text=>$('networkStatus').textContent=text;
  const api=(path,body,signal)=>window.CampoControl.api(path,body,signal);
  const allowed=()=>window.CampoControl?.authorized();
- function start(){void window.CampoParque?.load();window.CampoRoutePlanner?.open();if(map){window.CampoCycle?.attach(map);setTimeout(()=>{map.invalidateSize();if(!$('controlBasemapStatus').textContent)setTiles();},0);if(!ready&&!importing)void reuse();return;}map=L.map('controlMap',{zoomControl:false,preferCanvas:true}).setView([-9.97,-67.81],11);for(const [name,z]of [['centralRouteContext',405],['controlNetwork',410],['controlContext',420],['controlTrees',640],['controlAudit',655],['controlLabels',430],['controlSelection',450],['controlRoute',475],['controlPhotos',665]])map.createPane(name).style.zIndex=String(z);L.control.zoom({position:'bottomright'}).addTo(map);L.control.scale({imperial:false,position:'bottomleft'}).addTo(map);trees=L.layerGroup();syncTreeVisibility();network=L.layerGroup().addTo(map);setTiles();window.CampoParque?.attach(map);window.CampoCycle?.attach(map);cycleMode(Boolean(window.CampoCycle?.active()));map.on('moveend',()=>{clearTimeout(timer);timer=setTimeout(()=>{networkView();if(allowed())void refreshTrees();},250);});setTimeout(()=>{map.invalidateSize();void refreshTrees(true);},0);map.on('click',handleNetworkClick);window.CampoGestaoFotos?.attachMap(map);window.CampoGestaoLocalizar?.attachMap(map);void reuse();}
+ function start(){if(map){void window.CampoParque?.load();window.CampoRoutePlanner?.open();window.CampoCycle?.attach(map);setTimeout(()=>{map.invalidateSize();setTiles(false);},0);if(!ready&&!importing)void reuse();return;}map=L.map('controlMap',{zoomControl:false,preferCanvas:true}).setView([-9.97,-67.81],11);for(const [name,z]of [['centralRouteContext',405],['controlNetwork',410],['controlContext',420],['controlTrees',640],['controlAudit',655],['controlLabels',430],['controlSelection',450],['controlRoute',475],['controlPhotos',665]])map.createPane(name).style.zIndex=String(z);L.control.zoom({position:'bottomright'}).addTo(map);L.control.scale({imperial:false,position:'bottomleft'}).addTo(map);trees=L.layerGroup();liveMarkers=CampoMapViewport.markers(trees,createLivePin,{batch:65,same:(a,b)=>a.signature===b.signature});syncTreeVisibility();network=L.layerGroup().addTo(map);setTiles();void window.CampoParque?.load();window.CampoRoutePlanner?.open();window.CampoParque?.attach(map);window.CampoCycle?.attach(map);cycleMode(Boolean(window.CampoCycle?.active()));map.on('moveend',()=>{clearTimeout(timer);timer=setTimeout(()=>{networkView();if(allowed())void refreshTrees();},110);});setTimeout(()=>{map.invalidateSize();void refreshTrees(true);},0);map.on('click',handleNetworkClick);window.CampoGestaoFotos?.attachMap(map);window.CampoGestaoLocalizar?.attachMap(map);void reuse();}
  function hitNetwork(features,point){
   return typeof CampoNetworkHit==='undefined'?null:CampoNetworkHit.closest(features,point,c=>map.latLngToContainerPoint([c[1],c[0]]));
  }
@@ -33,13 +34,13 @@
   if(feature)showFeature(feature,at);
   else if(selection){map.removeLayer(selection);selection=null;}
  }
- function setTiles(){
+ function setTiles(force=true){
   if(!map)return;
   if(!background)background=CampoGestaoFundo.controller(map,{
    layer:(url,options)=>L.tileLayer(url,options),choice:()=>$('basemap').value,online:()=>navigator.onLine,
    status:message=>{$('controlBasemapStatus').textContent=message;}
   });
-  background.select(true);
+  background.select(force!==false);
  }
  window.addEventListener('online',()=>{if(allowed())setTiles();});
  window.addEventListener('offline',()=>{if(allowed())setTiles();});
@@ -59,35 +60,40 @@
   routeTreeKey=next;
   routeTreeMatcher=next?CampoRoutes.routeTreeMatcher(routeTreeGroups):null;
   treeController?.abort();treeRequest++;treeQuery='';treeSignature='';lastTreeData=null;
-  trees?.clearLayers();
+  liveMarkers?.clear();
   $('mapCount').textContent='Atualizando árvores no mapa…';
   window.CampoParque?.repaintRouteTrees?.();
   void refreshTrees(true);
  }
- async function refreshTrees(force=false,focus=false){if(!map||!allowed()||!navigator.onLine)return;const p=window.CampoControl.mapParams?.()||new URLSearchParams();appendParams(p);p.set('archive','1');p.delete('page');const query=p.toString()+'|'+routeTreeKey;if(!force&&query===treeQuery)return;treeQuery=query;const serial=++treeRequest;treeController?.abort();treeController=new AbortController();try{const data=await api('/api/control/map?'+p,routeTreeKey?{routeIds:JSON.parse(routeTreeKey)}:undefined,treeController.signal);if(serial!==treeRequest||!allowed())return;lastTreeData=data;paintTrees(data.map);window.CampoParque?.refreshCount();$('mapCount').textContent=data.map.count+' nesta área · '+data.total+' no filtro · '+data.available+' ativos'+(data.filtered?' · filtros aplicados':'')+(routeTreeKey?' · árvores da rota exibida':'');if((focus||$('showTrees').checked&&!fitted&&!routePreview&&!routeLayer?.getLayers().length)&&data.bounds){fitted=true;fit(data.bounds);}}catch(e){if(e.name!=='AbortError'&&serial===treeRequest){treeQuery='';$('mapCount').textContent='Árvores: atualização pendente · '+e.message;}}}
+ async function refreshTrees(force=false,focus=false){if(!map||!allowed()||!navigator.onLine)return;const p=window.CampoControl.mapParams?.()||new URLSearchParams();appendParams(p);p.set('archive','1');p.delete('page');const query=p.toString()+'|'+routeTreeKey;if(!force&&query===treeQuery)return;treeQuery=query;const serial=++treeRequest;treeController?.abort();treeController=new AbortController();try{const data=await api('/api/control/map?'+p,routeTreeKey?{routeIds:JSON.parse(routeTreeKey)}:undefined,treeController.signal);if(serial!==treeRequest||!allowed())return;lastTreeData=data;paintTrees(data.map);$('mapCount').textContent=data.map.count+' nesta área · '+data.total+' no filtro · '+data.available+' ativos'+(data.filtered?' · filtros aplicados':'')+(routeTreeKey?' · árvores da rota exibida':'');if((focus||$('showTrees').checked&&!fitted&&!routePreview&&!routeLayer?.getLayers().length)&&data.bounds){fitted=true;fit(data.bounds);}}catch(e){if(e.name!=='AbortError'&&serial===treeRequest){treeQuery='';$('mapCount').textContent='Árvores: atualização pendente · '+e.message;}}}
+ const liveIcons=new Map(),pinOptions={pane:'controlTrees',bubblingMouseEvents:false};
+ function createLivePin({point:p,color,grouped}){
+  const at=[p.lat,p.lon];
+  if(p.count)return L.marker(at,{...pinOptions,icon:L.divIcon({className:'control-cluster',html:String(p.count),iconSize:[28,28],iconAnchor:[14,14]})})
+   .on('click',e=>{L.DomEvent.stopPropagation(e.originalEvent||e);fit(p.bounds);});
+  const key=(color||'')+'|'+grouped;
+  if(!liveIcons.has(key)){
+   const svg=CampoTreeMapIcon.svg(grouped),html=color?'<span class="risk-pin" style="background:'+color+'">'+svg+'</span>':svg,size=grouped?28:21;
+   liveIcons.set(key,L.divIcon({className:'control-tree-pin'+(grouped?' control-tree-group':''),html,iconSize:[size,size],iconAnchor:[size/2,size/2]}));
+  }
+  const label=(grouped?'Agrupamento de árvores · ':'')+(p.species||'Árvore')+' · '+(p.pole||p.id);
+  return L.marker(at,{...pinOptions,icon:liveIcons.get(key),keyboard:true,title:label})
+   .bindTooltip(escape(label),{className:'control-tree-tooltip'})
+   .on('click',e=>{L.DomEvent.stopPropagation(e.originalEvent||e);void window.CampoControl.openRecord(p.id);});
+ }
  function paintTrees(data){
   const sig=JSON.stringify(data)+(window.CampoParque?.liveSignature?.()||'');
   if(sig===treeSignature)return;
-  treeSignature=sig;trees.clearLayers();
-  const icons=new Map(),markerOptions={pane:'controlTrees',bubblingMouseEvents:false};
-  for(const p of data.points){
-   if(!p.count&&window.CampoParque?.liveVisible?.(p.id)===false)continue;
-   const at=[p.lat,p.lon];
-   if(p.count){
-    L.marker(at,{...markerOptions,icon:L.divIcon({className:'control-cluster',html:String(p.count),iconSize:[28,28],iconAnchor:[14,14]})})
-     .on('click',e=>{L.DomEvent.stopPropagation(e.originalEvent||e);fit(p.bounds);}).addTo(trees);
-    continue;
-   }
-   const grouped=CampoTreeMapIcon.grouped(p),color=window.CampoParque?.liveColor?.(p.id),key=(color||'')+'|'+grouped;
-   if(!icons.has(key)){
-    const svg=CampoTreeMapIcon.svg(grouped),html=color?'<span class="risk-pin" style="background:'+color+'">'+svg+'</span>':svg,size=grouped?28:21;
-    icons.set(key,L.divIcon({className:'control-tree-pin'+(grouped?' control-tree-group':''),html,iconSize:[size,size],iconAnchor:[size/2,size/2]}));
-   }
-   const label=(grouped?'Agrupamento de árvores · ':'')+(p.species||'Árvore')+' · '+(p.pole||p.id);
-   L.marker(at,{...markerOptions,icon:icons.get(key),keyboard:true,title:label})
-    .bindTooltip(escape(label),{className:'control-tree-tooltip'})
-    .on('click',e=>{L.DomEvent.stopPropagation(e.originalEvent||e);void window.CampoControl.openRecord(p.id);}).addTo(trees);
+  treeSignature=sig;
+  const wanted=new Map();
+  for(const point of data.points){
+   if(!point.count&&window.CampoParque?.liveVisible?.(point.id)===false)continue;
+   const color=point.count?null:window.CampoParque?.liveColor?.(point.id),grouped=!point.count&&CampoTreeMapIcon.grouped(point);
+   const key=point.count?'cluster:'+point.lat+':'+point.lon+':'+point.bounds.join(','):point.id;
+   const signature=JSON.stringify([point.lat,point.lon,point.count,point.bounds,point.species,point.pole,color,grouped]);
+   wanted.set(key,{point,color,grouped,signature});
   }
+  liveMarkers.update(wanted);
   if(!$('showTrees').checked)map.removeLayer(trees);
  }
  function paint(data){if(!map)return;lastData=data;networkView();}
@@ -254,7 +260,11 @@
  else if(m.action==='zip-list'&&!importing){status('Selecione um ZIP com somente um GPKG para importar neste painel.');release();}
  else if(m.action==='configured'){config=m.config;await meta(config);ready=true;restoring=false;paused=false;lastNetworkQuery='';importing=false;buttons(false);paintLayers();status(config.count.toLocaleString('pt-BR')+' feições · rede preparada neste PC.');networkView();networkReady();window.dispatchEvent(new Event('campo-unified-data'));}
  else if(m.action==='restored'){ready=true;restoring=false;paused=false;lastNetworkQuery='';paintLayers();status(config.count.toLocaleString('pt-BR')+' feições · rede local disponível.');networkView();networkReady();window.dispatchEvent(new Event('campo-unified-data'));}
- else if(m.action==='view'&&filterPair&&(m.requestId===filterPair.base||m.requestId===filterPair.filter)){filterPair[m.requestId===filterPair.base?'baseData':'filterData']=m;if(filterPair.baseData&&filterPair.filterData){const found=filterPair.filterData.collection.features.length;drawNetwork(filterPair.baseData.collection);drawContext(filterPair.filterData.collection);status(found.toLocaleString('pt-BR')+' feição(ões) no filtro nesta área.'+(filterPair.baseData.capped||filterPair.filterData.capped?' Aproxime o mapa para ver todos.':''));}}else if(m.action==='view'&&m.requestId===requestId){drawContext(null);drawNetwork(m.collection);if(m.capped)status('Aproxime o mapa para ver todos os detalhes da rede.');}
+ else if(m.action==='view'&&m.requestId===requestId){
+  drawContext(m.context?.collection);drawNetwork(m.collection);
+  if(m.context)status(m.context.collection.features.length.toLocaleString('pt-BR')+' feição(ões) no filtro nesta área.'+(m.capped||m.context.capped?' Aproxime o mapa para ver todos.':''));
+  else if(m.capped)status('Aproxime o mapa para ver todos os detalhes da rede.');
+ }
  else if(m.action==='search-results'&&m.requestId===searchId){const list=$('mapResults');list.innerHTML=m.features.map((f,i)=>'<button type="button" data-network-result="'+i+'">'+escape(f.properties._layer)+' · '+escape(Object.entries(f.properties).filter(([k])=>!k.startsWith('_')).map(([,v])=>v).slice(0,3).join(' · '))+'</button>').join('');list.querySelectorAll('[data-network-result]').forEach(b=>b.onclick=()=>{const f=m.features[Number(b.dataset.networkResult)],bounds=CampoMapSearch.bounds(f.geometry);if(bounds)fit([bounds.west,bounds.south,bounds.east,bounds.north]);showFeature(f);$('mapSearch').hidden=true;$('mapSearchToggle').setAttribute('aria-expanded','false');});$('mapSearchStatus').textContent=m.features.length+' resultado(s) na rede'+(m.more?' · refine a busca':'');}
  }catch(e){status(e.message);buttons(false);importing=false;}};}
  function buttons(busy){for(const id of ['downloadNetwork','reuseNetwork','networkFile'])$(id).disabled=busy;}
@@ -274,26 +284,47 @@
   if(!ready||!worker)return;
   const feeders=cycleActive?[]:feedSelection.length?feedSelection:window.CampoControl.filters().feeders||[];
   const visibleLayers=Object.keys(layerVisibility).filter(k=>layerVisibility[k]&&(!scale||window.CampoGestaoLayers.inScale(k,zoom))&&(!centralLayer||config?.layers.find(layer=>layer.table_name===k)?.classification!=='MT'));
-  const query={action:'view',bounds:{west:b.getWest(),south:b.getSouth(),east:b.getEast(),north:b.getNorth()},visibleLayers};
-  const signature=JSON.stringify([query,feeders,attribute]);if(signature===lastNetworkQuery)return;
-  lastNetworkQuery=signature;filterPair=null;
-  if((!attribute||cycleActive)&&!feeders.length){worker.postMessage({...query,requestId:++requestId});return;}
-  const base=++requestId,filter=++requestId;
-  filterPair={base,filter,baseData:null,filterData:null};
-  worker.postMessage({...query,requestId:base});
-  worker.postMessage({...query,feeders,strictFeeders:true,requestId:filter,...(attribute?{visibleLayers:[attribute.layer],search:{text:attribute.text,column:attribute.column,layer:attribute.layer}}:{})});
+  const query={action:'view',coalesce:'viewport',bounds:{west:b.getWest(),south:b.getSouth(),east:b.getEast(),north:b.getNorth()},visibleLayers};
+  if((attribute&&!cycleActive)||feeders.length){
+   query.context={feeders,strictFeeders:true,...(attribute?{visibleLayers:[attribute.layer],search:{text:attribute.text,column:attribute.column,layer:attribute.layer}}:{})};
+  }
+  const signature=JSON.stringify(query);if(signature===lastNetworkQuery)return;
+  lastNetworkQuery=signature;
+  worker.postMessage({...query,requestId:++requestId});
  }
  function drawContext(collection){
-  contextLayer?.remove();contextLayer=null;
+  if(contextFrame)cancelAnimationFrame(contextFrame);
+  contextFrame=0;contextLayer?.remove();contextLayer=null;
   if(!collection?.features.length)return;
-  const pane='controlContext';
-  contextLayer=L.geoJSON(collection,{pane,interactive:false,style:{color:'#ffc64d',weight:4,opacity:.9},pointToLayer:(_f,p)=>L.circleMarker(p,{pane,interactive:false,radius:5,color:'#ffc64d',weight:2,fillOpacity:.2})}).addTo(map);
+  const pane='controlContext',features=collection.features;
+  const layer=L.geoJSON(null,{pane,interactive:false,style:{color:'#ffc64d',weight:4,opacity:.9},pointToLayer:(_f,p)=>L.circleMarker(p,{pane,interactive:false,radius:5,color:'#ffc64d',weight:2,fillOpacity:.2})}).addTo(map);
+  contextLayer=layer;
+  let cursor=0;
+  function draw(){
+   if(!allowed()){contextFrame=0;return;}
+   const end=Math.min(cursor+160,features.length);
+   layer.addData(features.slice(cursor,end));cursor=end;
+   contextFrame=cursor<features.length?requestAnimationFrame(draw):0;
+  }
+  contextFrame=requestAnimationFrame(draw);
  }
 
  function profile(f){return config?.layers.find(l=>l.table_name===f.properties?._layer)?.profile;}
  function style(f){const p=profile(f),original=p?{...p.style,...p.categories?.[String(f.properties[p.categoryField]??'NULL')]}:{color:f.properties?._class==='BT'?'#01ff51':'#33d4c1',weight:2.5};return {...original,radius:Math.max(2.5,Math.min(3.8,(original.radius||6)*.5)),weight:Math.max(1,Math.min(1.6,(original.weight||2.5)*.65))};}
 
- function drawNetwork(collection){visibleNetwork=collection.features||[];network.clearLayers();const occupied=[],mode=$('mapLabels').value;let labels=0;L.geoJSON(collection,{pane:'controlNetwork',style,pointToLayer:(f,p)=>{const s=style(f);if(profile(f)?.shape==='square')return L.marker(p,{pane:'controlNetwork',icon:L.divIcon({className:'network-square',html:'<span style="display:block;width:7px;height:7px;background:'+escape(s.fillColor||'#ffb54b')+';border:1px solid #5b3300"></span>',iconSize:[7,7],iconAnchor:[3,3]})});return L.circleMarker(p,{pane:'controlNetwork',...s});},onEachFeature:(f,l)=>{const p=profile(f),full=p?.labels?.map(k=>f.properties[k]).filter(v=>v!==undefined&&v!=='').join(' · '),short=String(full||'').split(' · ')[0].slice(0,22);let permanent=false;if(short&&mode==='auto'&&map.getZoom()>=18&&labels<60){const b=CampoMapSearch.bounds(f.geometry);if(b){const point=map.latLngToContainerPoint([(b.south+b.north)/2,(b.west+b.east)/2]),box={x:point.x+8,y:point.y-7,w:short.length*6+10,h:17};if(point.x>=0&&point.y>=0&&point.x<=map.getSize().x&&point.y<=map.getSize().y&&!occupied.some(a=>box.x<a.x+a.w&&box.x+box.w>a.x&&box.y<a.y+a.h&&box.y+box.h>a.y)){occupied.push(box);permanent=true;labels++;}}}if(short&&mode!=='none')l.bindTooltip(escape(short),{pane:'controlLabels',permanent,direction:'right',className:'network-label',offset:[5,0],opacity:1});l.options.bubblingMouseEvents=false;l.on('click',e=>handleNetworkClick(e,f));}}).addTo(network);}
+ function drawNetwork(collection){if(networkFrame)cancelAnimationFrame(networkFrame);
+  networkFrame=0;visibleNetwork=collection.features||[];network.clearLayers();
+  const features=visibleNetwork,zoom=map.getZoom(),size=map.getSize();const occupied=[],mode=$('mapLabels').value;let labels=0;const layer=L.geoJSON(null,{pane:'controlNetwork',style,pointToLayer:(f,p)=>{const s=style(f);if(profile(f)?.shape==='square')return L.marker(p,{pane:'controlNetwork',icon:L.divIcon({className:'network-square',html:'<span style="display:block;width:7px;height:7px;background:'+escape(s.fillColor||'#ffb54b')+';border:1px solid #5b3300"></span>',iconSize:[7,7],iconAnchor:[3,3]})});return L.circleMarker(p,{pane:'controlNetwork',...s});},onEachFeature:(f,l)=>{const p=profile(f),full=p?.labels?.map(k=>f.properties[k]).filter(v=>v!==undefined&&v!=='').join(' · '),short=String(full||'').split(' · ')[0].slice(0,22);let permanent=false;if(short&&mode==='auto'&&zoom>=18&&labels<60){const b=CampoMapSearch.bounds(f.geometry);if(b){const point=map.latLngToContainerPoint([(b.south+b.north)/2,(b.west+b.east)/2]),box={x:point.x+8,y:point.y-7,w:short.length*6+10,h:17};if(point.x>=0&&point.y>=0&&point.x<=size.x&&point.y<=size.y&&!occupied.some(a=>box.x<a.x+a.w&&box.x+box.w>a.x&&box.y<a.y+a.h&&box.y+box.h>a.y)){occupied.push(box);permanent=true;labels++;}}}if(short&&mode!=='none')l.bindTooltip(escape(short),{pane:'controlLabels',permanent,direction:'right',className:'network-label',offset:[5,0],opacity:1});l.options.bubblingMouseEvents=false;l.on('click',e=>handleNetworkClick(e,f));}}).addTo(network);
+  let cursor=0;
+  function draw(){
+   if(!allowed()){networkFrame=0;return;}
+   const end=Math.min(cursor+160,features.length);
+   layer.addData(features.slice(cursor,end));cursor=end;
+   networkFrame=cursor<features.length?requestAnimationFrame(draw):0;
+  }
+  if(features.length)networkFrame=requestAnimationFrame(draw);
+ }
+
 
  function networkIdentity(feature){
   const p=feature.properties||{};
@@ -440,7 +471,7 @@
   syncRouteTreeFilter();
   lastNetworkQuery='';centralSignature='';setTimeout(()=>{map.invalidateSize();networkView();},0);
  }
- function stop(){finishTreePosition();clearAuditLocation();pendingLayer?.remove();pendingLayer=null;if(isFullscreen())void fullscreen(false);outletPicker=null;routeDrawnFeatures=[];routePreviewFeatures=[];routeTreeGroups=[];routeTreeMatcher=null;routeTreeKey='';syncRouteTreeFilter();if(map)map.getContainer().style.cursor='';window.CampoCycle?.stop();stopCentral();window.CampoRoutePlanner?.stop();window.CampoParque?.stop();treeController?.abort();treeRequest++;treeQuery='';lastTreeData=null;release();trees?.clearLayers();network?.clearLayers();drawContext(null);lastData=null;treeSignature='';if(selection){map?.removeLayer(selection);selection=null;}if(locationPin){map?.removeLayer(locationPin);locationPin=null;}queryController?.abort();}
+ function stop(){finishTreePosition();clearAuditLocation();pendingLayer?.remove();pendingLayer=null;if(isFullscreen())void fullscreen(false);outletPicker=null;routeDrawnFeatures=[];routePreviewFeatures=[];routeTreeGroups=[];routeTreeMatcher=null;routeTreeKey='';syncRouteTreeFilter();if(map)map.getContainer().style.cursor='';window.CampoCycle?.stop();stopCentral();window.CampoRoutePlanner?.stop();window.CampoParque?.stop();treeController?.abort();treeRequest++;treeQuery='';lastTreeData=null;release();liveMarkers?.clear();if(networkFrame)cancelAnimationFrame(networkFrame);networkFrame=0;visibleNetwork=[];network?.clearLayers();drawContext(null);lastData=null;treeSignature='';if(selection){map?.removeLayer(selection);selection=null;}if(locationPin){map?.removeLayer(locationPin);locationPin=null;}queryController?.abort();}
  function unifiedNetwork(bounds,zoom,feeders){
   if(!allowed()||!ready||!worker)return Promise.reject(Error('Rede local ainda não disponível. Use a opção de instalar ou atualizar a rede.'));
   const visibleLayers=Object.keys(layerVisibility).filter(k=>layerVisibility[k]&&(!$("networkScale").checked||window.CampoGestaoLayers.inScale(k,zoom)));

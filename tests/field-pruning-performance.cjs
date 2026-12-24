@@ -34,14 +34,13 @@ w.L={
 };
 w.CampoTreeMapIcon={path:()=>'',grouped:()=>false};
 w.fieldMap={
- createPane:()=>({style:{}}),on(){},getZoom:()=>19,getBounds:()=>({pad(){return this;},contains:()=>true}),
+ createPane:()=>({style:{}}),on(){},getZoom:()=>19,getBounds:()=>({pad(){return this;},getSouth:()=>-10,getNorth:()=>-9.9,getWest:()=>-68,getEast:()=>-67.7}),
  getCenter:()=>({lat:-9.97,lng:-67.81}),setView(){},
 };
-let startMap;
-w.setInterval=(callback,delay)=>{if(delay===1000)startMap=callback;return 0;};
-w.clearInterval=()=>{};
+w.setInterval=()=>0;
+w.eval(fs.readFileSync(new URL('../docs/map-viewport.js','file://'+__filename),'utf8'));
 w.eval(fs.readFileSync(new URL('../docs/field-pruning-points.js','file://'+__filename),'utf8'));
-startMap();
+w.CampoPruningPoints.start();
 
 assert.equal(created,points.length,'a abertura desenha os potenciais uma vez');
 const initialMarkers=created;

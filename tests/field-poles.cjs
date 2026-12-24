@@ -75,6 +75,24 @@ assert(filtered.capped);
 assert(query({blocks:[],poleLimit:2}).collection.features.some(feature=>feature.properties.Id==='P30'),'bounded query selects poles near the center');
 assert(query({visibleLayers:['spans']}).collection.features.every(feature=>feature.properties._class==='MT'));
 assert(query({poleLimit:0}).collection.features.every(feature=>feature.properties._class==='MT'));
+const contextView=query({blocks:[],poleLimit:0,feeders:[],limit:400,
+ context:{feeders:['F2'],strictFeeders:true}});
+assert.equal(contextView.collection.features.length,300);
+assert.equal(contextView.context.collection.features.length,40);
+assert(contextView.context.collection.features.every(feature=>feature.properties.Name_Bloco==='B2'));
+
+(async()=>{
+ vm.runInContext('let unblock; queue=new Promise(resolve=>{unblock=resolve;})',context);
+ context.messages=[
+  {...view,action:'view',requestId:1,coalesce:'viewport'},
+  {...view,action:'view',requestId:-1},
+  {...view,action:'view',requestId:2,coalesce:'viewport',context:{feeders:['F2'],blocks:[],poleLimit:0}}
+ ];
+ vm.runInContext('for(const data of messages)onmessage({data});unblock();',context);
+ await vm.runInContext('queue',context);
+ assert.deepEqual(post.map(message=>message.requestId),[-1,2]);
+ assert(post[1].context,'the latest request returns both layers even after an independent query');
 index.db.close();
 source.db.close();
-console.log('PASS inspection uses nearby poles within the existing budget and preserves block, feeder and layer controls.');
+console.log('PASS nearby poles, viewport filters and independent requests while the network reader is busy.');
+})().catch(error=>{console.error(error);process.exitCode=1;});

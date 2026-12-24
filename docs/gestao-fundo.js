@@ -7,7 +7,7 @@
   streets:['https://tile.openstreetmap.org/{z}/{x}/{y}.png',19,'© OpenStreetMap contributors']
  };
  function controller(map,{layer,choice,online,status}){
-  let front=null,pending=null,deadline=null,attempt=0;
+  let front=null,pending=null,deadline=null,attempt=0,selectedSource=null;
   function cancel(){
    clearTimeout(deadline);
    pending?.remove();pending=null;
@@ -62,8 +62,8 @@
     status('Sem internet. Rede e pontos continuam visíveis.');
     return;
    }
-   if(!sources[selected]||pending&&!force)return;
-   start(selected,selected,[]);
+   if(!sources[selected]||!force&&selected===selectedSource&&(front||pending))return;
+   selectedSource=selected;start(selected,selected,[]);
   }
   return {select,stop(){attempt++;cancel();front?.remove();front=null;}};
  }

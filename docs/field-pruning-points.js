@@ -25,10 +25,15 @@
  function clearChecklist(point){try{localStorage.removeItem(checklistKey(point));}catch{}}
  function answerOf(point,answers=localAnswers()){return answers.get(point.post)||point.answer||null;}
  function activeRoute(){return window.CampoFieldRouteMap?.current?.()||null;}
- function routePoints(){
-  const route=activeRoute();
-  return (data.points||[]).filter(point=>point.lat!=null&&(!route||point.routes?.includes(route.id)));
+ let routeCache;
+ function activePoints(){
+  const id=activeRoute()?.id;
+  if(routeCache&&routeCache.source===data.points&&routeCache.id===id)return routeCache;
+  const list=(data.points||[]).filter(point=>point.lat!=null&&(!id||point.routes?.includes(id)));
+  return routeCache={source:data.points,id,list,query:CampoMapViewport.points(list,{ordered:true}),answers:null,answered:0};
  }
+ function routePoints(){return activePoints().list;}
+ function viewportPoints(){return activePoints().query(fieldMap.getBounds().pad(.3));}
  function pending(point,answers=localAnswers()){const a=answerOf(point,answers);return !a||a.answer==='nao_verificado';}
  // ---------- interface ----------
  const bar=document.createElement('div');bar.id='pruningBar';bar.className='pruning-bar';bar.hidden=true;
@@ -82,14 +87,15 @@
    const pane=fieldMap.createPane('pruningPane');pane.style.zIndex='645';pane.style.pointerEvents='none';
    renderer=L.canvas({pane:'pruningPane',padding:.2});layer=L.layerGroup().addTo(fieldMap);fieldMap.on('moveend',schedule);
   }
-  const list=routePoints(),answers=localAnswers(),answered=list.reduce((total,point)=>total+!pending(point,answers),0);
+  const route=activePoints(),{list}=route,answers=localAnswers();
   bar.hidden=!list.length;
-  if(list.length)$('pruningBarText').innerHTML=`Pontos de poda ${activeRoute()?'da rota':'das suas rotas'}: <b>${answered} de ${list.length}</b> respondidos <span class="pruning-legend"><i>${treeSvg('#2e7d32','#fff',false)}</i>mapeado <i>${treeSvg('#ffeccc','#d35400',true)}</i>potencial</span>`;
+  if(route.answers!==answers){
+   route.answers=answers;route.answered=list.reduce((total,point)=>total+!pending(point,answers),0);
+   if(list.length)$('pruningBarText').innerHTML=`Pontos de poda ${route.id?'da rota':'das suas rotas'}: <b>${route.answered} de ${list.length}</b> respondidos <span class="pruning-legend"><i>${treeSvg('#2e7d32','#fff',false)}</i>mapeado <i>${treeSvg('#ffeccc','#d35400',true)}</i>potencial</span>`;
+  }
   const wanted=new Set();
   if(list.length&&fieldMap.getZoom()>=MIN_ZOOM){
-   const bounds=fieldMap.getBounds().pad(.3);
-   for(const point of list){
-    if(!bounds.contains([point.lat,point.lon]))continue;
+   for(const point of viewportPoints()){
     const key=String(point.post),a=answerOf(point,answers),done=Boolean(a&&a.answer!=='nao_verificado'),unchecked=a?.answer==='nao_verificado',selected=target===point.post;
     const radius=Math.max(8,Math.min(14,6+Math.sqrt(point.mo)*1.5)),grouped=point.mo>=3,signature=[point.lat,point.lon,radius,grouped,done,unchecked,selected].join('|');
     wanted.add(key);
@@ -400,9 +406,9 @@
  window.addEventListener('online',()=>{void flush();void load();});
  window.addEventListener('campo-shared-sync-finished',()=>void flush());
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){void flush();void load();}});
- const wait=setInterval(()=>{if(typeof fieldMap!=='undefined'&&fieldMap){clearInterval(wait);paint();void load();void flush();}},1000);
+ function start(){paint();void load();void flush();}
  setInterval(()=>{if(!document.hidden)void load();},5*60*1000);
  setInterval(()=>{if(!document.hidden)void flush();},15000);
  let lastRoute=null;setInterval(()=>{const id=activeRoute()?.id||null;if(id!==lastRoute){lastRoute=id;target=null;paint();}},2000);
- window.CampoPruningPoints={reload:load,recordSaved,points:()=>data.points,outbox:()=>outbox,visible:()=>typeof fieldMap!=='undefined'&&fieldMap&&fieldMap.getZoom()>=MIN_ZOOM?routePoints():[],open:openSheet,answered:point=>!pending(point)};
+ window.CampoPruningPoints={start,reload:load,recordSaved,points:()=>data.points,outbox:()=>outbox,visible:()=>typeof fieldMap!=='undefined'&&fieldMap&&fieldMap.getZoom()>=MIN_ZOOM?viewportPoints():[],open:openSheet,answered:point=>!pending(point)};
 })();

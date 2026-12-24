@@ -6,7 +6,9 @@
  const C=window.CampoPotencialMO,$=id=>document.getElementById(id);
  if(!C||typeof GestaoMulti==='undefined'||!$('mapFrame'))return;
  const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
- const num=(value,digits=0)=>new Intl.NumberFormat('pt-BR',{minimumFractionDigits:digits,maximumFractionDigits:digits}).format(value||0);
+ const numbers=[0,1].map(digits=>new Intl.NumberFormat('pt-BR',{minimumFractionDigits:digits,maximumFractionDigits:digits}));
+ const num=(value,digits=0)=>numbers[digits].format(value||0);
+ const rioBrancoDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco'});
  const upper=value=>String(value??'').trim().toUpperCase();
  const norm=value=>String(value??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
  const KEY='arbora.gestao.potencial.mapa';
@@ -66,34 +68,36 @@
  let restore={pole:saved.pole||[],town:saved.town||[],section:saved.section||[],zone:saved.zone||[],feeder:saved.feeder||[],block:saved.block||[]};
 
  // ---------- dados ----------
- let confLayer=null,map=null,pane=null,renderer=null,layer=null,points=[],signature='',towns=new Map(),selection=null,polygon=null,drawing=null,requested=false,timer=0;
+ let map=null,renderer=null,potentialPins=null,confirmationPins=null,queryPoints=null,points=[],sources=null,revision=0,towns=new Map(),selection=null,polygon=null,drawing=null,requested=false,timer=0,viewTimer=0;
+ const noTrees=[];
  const bridge=()=>window.GestaoVeraBridge;
- function unifiedTrees(){return window.CampoParque?.unifiedSnapshot?.()?.trees||[];}
- function treePostCounts(){const out=new Map();for(const t of unifiedTrees()){const post=C.postId(t.poste);if(post)out.set(post,(out.get(post)||0)+Math.max(1,Number(t.qtd)||1));}return out;}
+ function unifiedTrees(){return window.CampoParque?.unifiedSnapshot?.()?.trees||noTrees;}
+ function treePostCounts(trees){const out=new Map();for(const t of trees){const post=C.postId(t.poste);if(post)out.set(post,(out.get(post)||0)+Math.max(1,Number(t.qtd)||1));}return out;}
  function ensure(force=false){
   const b=bridge();if(!b||!allowed())return;
   if(force||!requested){requested=true;b.load?.(force);b.loadPruning(force);}
  }
  function build(){
   const b=bridge();if(!b?.pruning||!b?.mapped)return false;
-  const local=treePostCounts();
-  const answers=window.GestaoPruningAnswers?.answers||null;
-  const sig=[b.pruning.rows?.length,b.mapped.trees?.size,b.mapped.complete,b.park?.totals?.length,local.size,unifiedTrees().length,answers?.size||0].join('|');
-  if(sig===signature)return true;
-  signature=sig;
+  const trees=unifiedTrees(),answers=window.GestaoPruningAnswers?.answers||null;
+  const inputs=[b.pruning,b.mapped,b.park,trees,answers];
+  if(sources&&inputs.every((value,i)=>value===sources[i]))return true;
+  sources=inputs;revision++;
+  const local=treePostCounts(trees);
   towns=C.blockMunicipalities(b.park?.totals||[]);
   // Mapeado = conferência do servidor OU árvore do parque/campo no mesmo poste (cai na hora em que alguém cadastra).
   const merged=new Map(b.mapped.trees||[]);for(const [post,count] of local)merged.set(post,Math.max(merged.get(post)||0,count));
   points=C.points(b.pruning.rows||[],merged,b.mapped.complete,towns,answers);
+  queryPoints=CampoMapViewport.points(points,{ordered:true});
   return true;
  }
  const sectionOf=value=>String(value??'').replace(/^T/i,'').trim();
  const zoneOf=value=>{const z=upper(value);return z.startsWith('URB')?'URBANO':z.startsWith('RUR')?'RURAL':z;};
  function treeTerritory(t){
-  if(t.__potTerr&&t.__potTerr.sig===signature)return t.__potTerr;
+  if(t.__potTerr&&t.__potTerr.sig===revision)return t.__potTerr;
   const feeder=upper(t.alimentador),block=upper(t.chave);
   const town=t.municipio?String(t.municipio):towns.get(feeder+'\n'+block)||towns.get(feeder+'\n*')||'';
-  const terr={sig:signature,feeder,block,town,pole:town?window.CampoCoverageProjectionCore?.poleFor(town)||'':'',section:sectionOf(t.trecho),zone:zoneOf(t.zona),post:C.postId(t.poste)};
+  const terr={sig:revision,feeder,block,town,pole:town?window.CampoCoverageProjectionCore?.poleFor(town)||'':'',section:sectionOf(t.trecho),zone:zoneOf(t.zona),post:C.postId(t.poste)};
   try{Object.defineProperty(t,'__potTerr',{value:terr,configurable:true,writable:true});}catch{}
   return terr;
  }
@@ -136,9 +140,10 @@
  // Km da rede já inspecionada (rotas e vistorias, mesma conta da projeção de cobertura) x rede total do recorte.
  function kmOf(f){
   const coverage=bridge()?.coverage||[],rows=coverage.length?coverage:bridge()?.park?.totals||[];let total=0,done=0;
+  const territory={...f,posts:new Set()};
   for(const row of rows){
    const town=row.municipality||'',terr={pole:town?window.CampoCoverageProjectionCore?.poleFor(town)||'':'',town,section:String(row.section||''),zone:zoneOf(row.zone),feeder:upper(row.feeder),block:upper(row.block),post:''};
-   if(!matchTerr({...f,posts:new Set()},terr))continue;
+   if(!matchTerr(territory,terr))continue;
    const length=Number(row.total)||0;total+=length;done+=Math.min(length,Number(row.done)||0);
   }
   return {total:total/1000,done:done/1000,ready:rows.length>0,withDone:coverage.length>0};
@@ -151,9 +156,9 @@
   const mapped=treeList.reduce((s,t)=>s+Math.max(1,Number(t.qtd)||1),0),vera=treeList.filter(t=>t.origem!=='Campo (prévia)').length;
   const pts=on?points.filter(p=>matchTerr(f,pointTerr(p))):points,todo=pts.filter(p=>p.state==='a_mapear');
   const mo=todo.reduce((s,p)=>s+p.mo,0),pct=mapped+mo?100*mapped/(mapped+mo):0,km=kmOf(f);
-  const answered=pts.filter(p=>p.answer),today=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco'}).format(new Date());
+  const answered=pts.filter(p=>p.answer),today=rioBrancoDate.format(new Date());
   const yes=answered.filter(p=>p.answer.answer==='existe'),no=answered.filter(p=>p.answer.answer==='nao_existe'),unk=answered.filter(p=>p.answer.answer==='nao_verificado');
-  const confTrees=yes.reduce((s,p)=>s+(Number(p.answer.trees)||0),0),todayN=answered.filter(p=>p.answer.createdAt&&new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco'}).format(new Date(p.answer.createdAt))===today).length;
+  const confTrees=yes.reduce((s,p)=>s+(Number(p.answer.trees)||0),0),todayN=answered.filter(p=>p.answer.createdAt&&Number.isFinite(Date.parse(p.answer.createdAt))&&rioBrancoDate.format(new Date(p.answer.createdAt))===today).length;
   const filterLine=on?`<span class="pot-filter-on" style="flex-basis:100%;background:#fff3cd;color:#5d3200;border-radius:8px;padding:4px 10px">⚠ Filtro ativo: ${escHtml(describeFilter()||'recorte')} <button type="button" class="secondary" id="potHeaderClear">Limpar filtros</button></span>`:'';
   header.innerHTML=filterLine+`<span>${on?'Filtro':'Geral'} · Parque mapeado <b>${num(mapped)}</b> árvores <span class="small">(${num(vera)} registros VERA + ${num(treeList.length-vera)} do campo)</span></span>
   <span>Parque potencial <b>${num(mo)}</b> MO em ${num(todo.length)} postes</span>
@@ -182,38 +187,35 @@
  const CONF={existe:['#1b8a3a','✓'],nao_existe:['#6b6b6b','✕'],nao_verificado:['#1565c0','?']};
  function confPopup(p){const a=p.answer,when=a.createdAt?new Date(a.createdAt).toLocaleString('pt-BR',{timeZone:'America/Rio_Branco'}):'';
   return `<b>Poste ${escHtml(p.post)}</b><br>${a.answer==='existe'?`✓ Tem árvore: <b>${escHtml(a.trees)}</b>`:a.answer==='nao_existe'?'✕ Não existe mais':'? Não conseguiu ver: '+escHtml(a.reason||'')}<br>${escHtml(a.actorName||'')} · ${escHtml(when)}${a.confirmationMode==='admin_remote'?' · Confirmação administrativa':a.distance!=null?' · GPS a '+escHtml(a.distance)+' m':''}<br><span class="small">${escHtml(p.municipality||'')} · ${escHtml(p.feeder)} / ${escHtml(p.block||'')} · MO ${escHtml(p.mo)}</span>`;}
- function paintConf(){
-  if(!map||!confLayer)return;
-  confLayer.clearLayers();
-  if(!$('potConf').checked||!build())return;
-  const f=current(),bounds=map.getBounds().pad(.25);
-  for(const p of points){
-   if(!p.answer||p.lat==null||!bounds.contains([p.lat,p.lon])||!matchTerr(f,pointTerr(p)))continue;
-   const [color,mark]=CONF[p.answer.answer]||['#999','•'];
-   L.marker([p.lat,p.lon],{pane:'potConfPane',icon:L.divIcon({className:'',iconSize:[22,22],iconAnchor:[11,11],html:`<div style="width:22px;height:22px;border-radius:50%;background:${color};color:#fff;border:2px solid #fff;box-shadow:0 1px 3px #0007;font:700 13px/18px sans-serif;text-align:center">${mark}</div>`}),title:'Poste '+p.post})
-    .on('click',event=>{if(drawing)return;L.DomEvent.stopPropagation(event.originalEvent||event);L.popup({maxWidth:320}).setLatLng([p.lat,p.lon]).setContent(confPopup(p)).openOn(map);}).addTo(confLayer);
-  }
+ const confIcons=new Map();
+ function confirmationPin(p){
+  const kind=p.answer.answer,[color,mark]=CONF[kind]||['#999','•'];
+  if(!confIcons.has(kind))confIcons.set(kind,L.divIcon({className:'',iconSize:[22,22],iconAnchor:[11,11],html:`<div style="width:22px;height:22px;border-radius:50%;background:${color};color:#fff;border:2px solid #fff;box-shadow:0 1px 3px #0007;font:700 13px/18px sans-serif;text-align:center">${mark}</div>`}));
+  return L.marker([p.lat,p.lon],{pane:'potConfPane',icon:confIcons.get(kind),title:'Poste '+p.post})
+   .on('click',event=>{if(drawing)return;L.DomEvent.stopPropagation(event.originalEvent||event);L.popup({maxWidth:320}).setLatLng([p.lat,p.lon]).setContent(confPopup(p)).openOn(map);});
+ }
+ function potentialPin(p){
+  return potTree([p.lat,p.lon],{renderer,radius:radius(p.mo),grouped:p.mo>=3,color:'#3b1d00',weight:1,fillColor:'#ff8c1a',fillOpacity:.9})
+   .on('click',event=>{if(drawing)return;L.DomEvent.stopPropagation(event.originalEvent||event);L.popup({maxWidth:320}).setLatLng([p.lat,p.lon]).setContent(popup(p)).openOn(map);});
  }
  window.addEventListener('pot-focus',event=>{
   const p=points.find(x=>x.post===event.detail?.post);if(!map||!p||p.lat==null)return;
   if(!$('potConf').checked){$('potConf').checked=true;persist();}
-  $('mapFrame')?.scrollIntoView({block:'center'});map.setView([p.lat,p.lon],Math.max(map.getZoom(),18));paintConf();
+  $('mapFrame')?.scrollIntoView({block:'center'});map.setView([p.lat,p.lon],Math.max(map.getZoom(),18));paintLayer();
   if(p.answer)L.popup({maxWidth:320}).setLatLng([p.lat,p.lon]).setContent(confPopup(p)).openOn(map);
  });
  function paintLayer(){
-  paintConf();
-  if(!map||!layer)return;
-  layer.clearLayers();
-  if(!$('potShow').checked||!build())return;
-  const f=current(),bounds=map.getBounds().pad(.25),list=[];
-  for(const p of points)if(p.state==='a_mapear'&&p.lat!=null&&bounds.contains([p.lat,p.lon])&&matchTerr(f,pointTerr(p)))list.push(p);
-  list.sort((a,b)=>a.mo-b.mo);
+  if(!map||!allowed())return;
+  const show=$('potShow').checked,confirmations=$('potConf').checked;
+  if(!show)potentialPins.clear();
+  if(!confirmations)confirmationPins.clear();
+  if((!show&&!confirmations)||!queryPoints)return;
+  const f=current(),visible=queryPoints(map.getBounds().pad(.25)).filter(p=>matchTerr(f,pointTerr(p)));
+  if(confirmations)confirmationPins.update(new Map(visible.filter(p=>p.answer).map(p=>[p.id,p])));
+  if(!show)return;
+  const list=visible.filter(p=>p.state==='a_mapear').sort((a,b)=>a.mo-b.mo);
   const cap=map.getZoom()>=14?20000:9000,shown=list.slice(-cap);
-  for(const p of shown){
-   potTree([p.lat,p.lon],{renderer,radius:radius(p.mo),grouped:p.mo>=3,color:'#3b1d00',weight:1,fillColor:'#ff8c1a',fillOpacity:.9})
-    .on('click',event=>{if(drawing)return;L.DomEvent.stopPropagation(event.originalEvent||event);L.popup({maxWidth:320}).setLatLng([p.lat,p.lon]).setContent(popup(p)).openOn(map);})
-    .addTo(layer);
-  }
+  potentialPins.update(new Map(shown.map(p=>[p.id,p])));
   $('potStatus').textContent=`${num(shown.length)} postes potenciais desenhados nesta vista`+(shown.length<list.length?` (os ${num(cap)} de maior MO; aproxime para ver todos)`:'')+'.';
  }
  // Aviso no painel de risco/parque quando os filtros do mapa estão recortando o parque VERA (senão os números parecem errados).
@@ -232,13 +234,21 @@
   box.innerHTML='⚠ <b>Os números abaixo estão recortados pelo filtro do mapa</b> ('+describeFilter().replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))+'). <button type="button" id="potVeraOff" class="secondary">Ver o parque inteiro</button>';
   $('potVeraOff').onclick=()=>{$('potVera').checked=false;refresh();};
  }
- function applyTreeFilter(){const fn=treeFilter();window.CampoParque?.setExtraFilter?.(fn);paintNotice(Boolean(fn));}
+ let appliedFilter='';
+ function applyTreeFilter(){
+  const fn=treeFilter(),key=fn?revision+JSON.stringify(Object.values(current()).map(values=>[...values])):'';
+  if(key===appliedFilter)return;
+  appliedFilter=key;window.CampoParque?.setExtraFilter?.(fn);paintNotice(Boolean(fn));
+ }
  function refresh(){if(!allowed())return;build()&&options();applyTreeFilter();paintHeader();paintLayer();persist();}
  function attach(leaflet){
   if(map===leaflet)return;
-  map=leaflet;pane=map.createPane('potencialPane');pane.style.zIndex='630';renderer=L.canvas({pane:'potencialPane',padding:.3});layer=L.layerGroup().addTo(map);
-  map.createPane('potConfPane').style.zIndex='660';confLayer=L.layerGroup().addTo(map);
-  map.on('moveend',()=>{clearTimeout(timer);timer=setTimeout(paintLayer,120);});
+  map=leaflet;map.createPane('potencialPane').style.zIndex='630';
+  renderer=L.canvas({pane:'potencialPane',padding:.3});
+  potentialPins=CampoMapViewport.markers(L.layerGroup().addTo(map),potentialPin,{batch:180});
+  map.createPane('potConfPane').style.zIndex='660';
+  confirmationPins=CampoMapViewport.markers(L.layerGroup().addTo(map),confirmationPin,{batch:60});
+  map.on('moveend',()=>{clearTimeout(viewTimer);viewTimer=setTimeout(paintLayer,100);});
   ensure();refresh();
  }
 
@@ -327,8 +337,8 @@
  menu.addEventListener('change',event=>{if(event.target.closest('#potSelection'))return;refresh();});
  $('potPosts').addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(refresh,400);});
  $('potPolygon').onclick=startDrawing;
- $('potClear').onclick=()=>{for(const [key,id] of [['pole','potPole'],['town','potTown'],['section','potSection'],['zone','potZone'],['feeder','potFeeder'],['block','potBlock']])multi[key].set([...$(id).options].filter(o=>o.value).map(o=>[o.value,o.textContent]),[]);$('potPosts').value='';restore={};signature='';refresh();};
- $('potReload').onclick=()=>{signature='';ensure(true);$('potStatus').textContent='Atualizando pontos MO PODA e conferência dos cadastros…';};
+ $('potClear').onclick=()=>{for(const [key,id] of [['pole','potPole'],['town','potTown'],['section','potSection'],['zone','potZone'],['feeder','potFeeder'],['block','potBlock']])multi[key].set([...$(id).options].filter(o=>o.value).map(o=>[o.value,o.textContent]),[]);$('potPosts').value='';restore={};refresh();};
+ $('potReload').onclick=()=>{sources=null;ensure(true);$('potStatus').textContent='Atualizando pontos MO PODA e conferência dos cadastros…';};
  $('potFit').onclick=()=>{
   if(!map||!build())return;const f=current(),ll=[];
   if($('potShow').checked)for(const p of points)if(p.state==='a_mapear'&&p.lat!=null&&matchTerr(f,pointTerr(p)))ll.push([p.lat,p.lon]);
@@ -337,7 +347,7 @@
  };
  window.addEventListener('gestao-vera-data',()=>{clearTimeout(timer);timer=setTimeout(refresh,150);});
  window.addEventListener('campo-unified-data',()=>{clearTimeout(timer);timer=setTimeout(refresh,150);});
- window.addEventListener('campo-control-logout',()=>{points=[];signature='';requested=false;selection=null;layer?.clearLayers();polygon?.remove();header.innerHTML='';window.CampoParque?.setExtraFilter?.(null);paintNotice(false);});
+ window.addEventListener('campo-control-logout',()=>{points=[];sources=null;queryPoints=null;appliedFilter='';requested=false;selection=null;clearTimeout(viewTimer);potentialPins?.clear();confirmationPins?.clear();polygon?.remove();header.innerHTML='';window.CampoParque?.setExtraFilter?.(null);paintNotice(false);});
  const wait=setInterval(()=>{if(!window.CampoControlMap)return;window.CampoControlMap.onAvailable(leaflet=>{clearInterval(wait);attach(leaflet);});},800);
  window.CampoPotencialMapa={refresh,selection:()=>selection};
 })();

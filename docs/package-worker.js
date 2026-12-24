@@ -220,8 +220,7 @@ function queryUnfiltered(m,limit){
  }
  return {features:readViewportFeatures(refs),capped};
 }
-function query(m){
- if(!indexDb)return;
+function viewportCollection(m){
  const limit=Number.isInteger(m.limit)?Math.max(100,Math.min(4000,m.limit)):4000;
  const poleLimit=Number.isInteger(m.poleLimit)?Math.max(0,Math.min(m.poleLimit,Math.floor(limit/2))):0;
  const active=visibleLayerIndices(m.visibleLayers);
@@ -230,9 +229,22 @@ function query(m){
  const network=poleLayers.length?{...m,visibleLayers:active.filter(index=>!poleLayers.includes(index)).map(index=>currentLayers[index].table_name)}:m;
  const remaining=limit-poles.features.length;
  const result=network.search?.text||network.blocks?.length?queryFiltered(network,remaining):queryUnfiltered(network,remaining);
- postMessage({action:'view',requestId:m.requestId,collection:{type:'FeatureCollection',features:[...poles.features,...result.features]},capped:poles.capped||result.capped});
+ return {collection:{type:'FeatureCollection',features:[...poles.features,...result.features]},capped:poles.capped||result.capped};
 }
-let queue=Promise.resolve(),latestView=null;onmessage=e=>{if(e.data.action==='cancel'){cancelled=true;return;}const m=e.data;if(m.action==='view')latestView=m;queue=queue.then(async()=>{if(m.action==='view'&&latestView!==m)return;try{cancelled=false;if(m.action==='import-remote')await importRemote(m.manifest);else if(m.action==='inspect-file'){remoteSource=null;await importFile(m.file);}else if(m.action==='zip-list'){remoteSource=null;await zipDirectory(m.file);}else if(m.action==='open-zip')await openZip(m.index);else if(m.action==='configure')await configure(m);else if(m.action==='view')query(m);else if(m.action==='focus')focus(m);else if(m.action==='inspection-pole'){let links=null;try{links=inspectionPole(m);}catch{}postMessage({action:'inspection-pole',requestId:m.requestId,links});}else if(m.action==='inspection-span'){let candidates=[];try{candidates=inspectionSpan(m);}catch{}postMessage({action:'inspection-span',requestId:m.requestId,candidates});}else if(m.action==='search'||m.action==='universal-search')searchNetwork(m);else if(m.action==='route-reference')postMessage({action:'route-reference',requestId:m.requestId,count:await loadRouteReference(m.file)});else if(m.action==='route-network'){let referenceError='';try{await loadRouteReference();}catch(e){referenceError=e.message;}postMessage({action:'route-network',requestId:m.requestId,referenceError,...routeNetwork(m)});}else if(m.action==='block-summary')postMessage({action:'block-summary',requestId:m.requestId,items:blockSummary(m)});else if(m.action==='pause')await pausePackage();else if(m.action==='restore'){await engine();close();currentPath=m.config.path;currentIndex=m.config.indexPath;currentLayers=m.config.layers;currentMapping=m.config.mapping;sourceDb=new pool.OpfsSAHPoolDb(currentPath,'r');indexDb=new pool.OpfsSAHPoolDb(currentIndex,'r');postMessage({action:'restored'});}else if(m.action==='prune'){for(const path of m.paths||[])if(path&&path!==currentPath&&path!==currentIndex)pool.unlink(path);}else if(m.action==='remove'){close();if(currentPath)pool.unlink(currentPath);if(currentIndex)pool.unlink(currentIndex);postMessage({action:'removed'});}}catch(e){const busy=e.code==='CAMPO_PACKAGE_BUSY'||/createSyncAccessHandle|Access Handles|another open.*Handle/i.test(e.message);postMessage({action:busy?'busy':m.action==='universal-search'?'universal-search-error':m.action==='search'?'search-error':m.action==='block-summary'?'block-error':['route-network','route-reference'].includes(m.action)?'route-network-error':'error',requestId:m.requestId,message:busy?packageBusyError().message:e.message});}});};
+function query(m){
+ if(!indexDb)return;
+ const result=viewportCollection(m);
+ if(m.context)result.context=viewportCollection({...m,...m.context});
+ postMessage({action:'view',requestId:m.requestId,...result});
+}
+let queue=Promise.resolve(),latestView=null;
+onmessage=e=>{
+ if(e.data.action==='cancel'){cancelled=true;return;}
+ const m=e.data,viewport=m.action==='view'&&m.coalesce==='viewport';
+ if(viewport)latestView=m;
+ queue=queue.then(async()=>{
+  if(viewport&&latestView!==m)return;
+  try{cancelled=false;if(m.action==='import-remote')await importRemote(m.manifest);else if(m.action==='inspect-file'){remoteSource=null;await importFile(m.file);}else if(m.action==='zip-list'){remoteSource=null;await zipDirectory(m.file);}else if(m.action==='open-zip')await openZip(m.index);else if(m.action==='configure')await configure(m);else if(m.action==='view')query(m);else if(m.action==='focus')focus(m);else if(m.action==='inspection-pole'){let links=null;try{links=inspectionPole(m);}catch{}postMessage({action:'inspection-pole',requestId:m.requestId,links});}else if(m.action==='inspection-span'){let candidates=[];try{candidates=inspectionSpan(m);}catch{}postMessage({action:'inspection-span',requestId:m.requestId,candidates});}else if(m.action==='search'||m.action==='universal-search')searchNetwork(m);else if(m.action==='route-reference')postMessage({action:'route-reference',requestId:m.requestId,count:await loadRouteReference(m.file)});else if(m.action==='route-network'){let referenceError='';try{await loadRouteReference();}catch(e){referenceError=e.message;}postMessage({action:'route-network',requestId:m.requestId,referenceError,...routeNetwork(m)});}else if(m.action==='block-summary')postMessage({action:'block-summary',requestId:m.requestId,items:blockSummary(m)});else if(m.action==='pause')await pausePackage();else if(m.action==='restore'){await engine();close();currentPath=m.config.path;currentIndex=m.config.indexPath;currentLayers=m.config.layers;currentMapping=m.config.mapping;sourceDb=new pool.OpfsSAHPoolDb(currentPath,'r');indexDb=new pool.OpfsSAHPoolDb(currentIndex,'r');postMessage({action:'restored'});}else if(m.action==='prune'){for(const path of m.paths||[])if(path&&path!==currentPath&&path!==currentIndex)pool.unlink(path);}else if(m.action==='remove'){close();if(currentPath)pool.unlink(currentPath);if(currentIndex)pool.unlink(currentIndex);postMessage({action:'removed'});}}catch(e){const busy=e.code==='CAMPO_PACKAGE_BUSY'||/createSyncAccessHandle|Access Handles|another open.*Handle/i.test(e.message);postMessage({action:busy?'busy':m.action==='universal-search'?'universal-search-error':m.action==='search'?'search-error':m.action==='block-summary'?'block-error':['route-network','route-reference'].includes(m.action)?'route-network-error':'error',requestId:m.requestId,message:busy?packageBusyError().message:e.message});}});};
 
 function feederSelection(m,includeUnassigned=true){const values=[...new Set((Array.isArray(m.feeders)?m.feeders:(m.feeder?[m.feeder]:[])).map(v=>String(v).trim()).filter(Boolean))];return values.length?{sql:' AND (r.feeder IN ('+values.map(()=>'?').join(',')+')'+(includeUnassigned?" OR r.feeder=''":'')+')',bind:values}:{sql:'',bind:[]};}
 

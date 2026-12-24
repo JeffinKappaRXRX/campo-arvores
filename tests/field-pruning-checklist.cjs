@@ -27,6 +27,7 @@ Object.defineProperty(w.navigator,'onLine',{value:false,configurable:true});
 w.localStorage.setItem('arbora.pruning.points.v1',JSON.stringify({points:[point,neighborPoint]}));
 w.localStorage.setItem('campo-account-profile',JSON.stringify({id:'inspector-qa'}));
 w.localStorage.setItem('arbora.pruning.outbox.v1',JSON.stringify([]));
+w.eval(fs.readFileSync(new URL('../docs/map-viewport.js','file://'+__filename),'utf8'));
 w.eval(fs.readFileSync(new URL('../docs/field-pruning-points.js','file://'+__filename),'utf8'));
 const api=w.CampoPruningPoints;
 const select=id=>$('[data-tree="'+id+'"]').click();
