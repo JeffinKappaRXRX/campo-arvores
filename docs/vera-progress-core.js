@@ -194,41 +194,52 @@ const CampoVeraProgress=(()=>{
   }
   return coverage;
  }
- const pactuado=group=>['1','2'].includes(group.section)||group.section==='3'&&group.zone==='URBANO';
+ const priority=group=>group.section==='1'||group.section==='2';
+ const pactuado=group=>priority(group)||group.section==='3'&&group.zone==='URBANO';
  function planningCoverage(data,catalogue,asOf,withSources=false){
   const measured=rangesAt(data.events,asOf),ranges=new Map(measured),full=[[0,FULL]];
-  for(const {day,ids} of data.closed||[])if(day<=asOf)for(const id of ids)ranges.set(id,full);
-  if(!catalogue)return {ranges};
+  if(!catalogue){
+   for(const {day,ids} of data.closed||[])if(day<=asOf)for(const id of ids)ranges.set(id,full);
+   return {ranges};
+  }
+  const {ids,metres,groupIds}=catalogue;
   const coverage=parkCoverage(data,catalogue,asOf,withSources,measured);
   const qualified=new Set();
-  for(const eligible of [()=>true,pactuado]){
-   const aggregates=new Map();
-   for(const [index,group] of coverage.entries()){
-    if(!group.feeder||!eligible(group))continue;
-    const keys=[JSON.stringify([group.feeder])];
-    if(group.block)keys.push(JSON.stringify([group.feeder,group.block]));
-    for(const key of keys){
-     if(!aggregates.has(key))aggregates.set(key,{done:0,total:0,groups:[]});
-     const row=aggregates.get(key);
-     row.done+=group.done;row.total+=group.total;row.groups.push(index);
-    }
-   }
-   for(const row of aggregates.values())if(CampoRoutes.isInspectionComplete(row.done,row.total))
-    for(const index of row.groups)qualified.add(index);
-  }
-  for(const [i,id] of catalogue.ids.entries())if(qualified.has(catalogue.groupIds[i]))ranges.set(id,full);
-  for(const row of coverage)row.measured=row.done;
-  for(const [id,range] of ranges){
-   if(range!==full)continue;
-   const i=parkSpanIndex(catalogue.ids,id);
-   if(i===-1)continue;
-   const actual=(measured.get(id)||[]).reduce((sum,[start,end])=>sum+end-start,0);
-   if(actual===FULL)continue;
-   const group=coverage[catalogue.groupIds[i]];
-   group.done+=catalogue.metres[i]*(FULL-actual)/FULL;
+  function completeSpan(id,index,closureDay=''){
+   const old=ranges.get(id);
+   if(old===full)return;
+   const actual=(old||[]).reduce((sum,[start,end])=>sum+end-start,0);
+   ranges.set(id,full);
+   if(index===-1||actual===FULL)return;
+   const group=coverage[groupIds[index]];
+   group.done+=metres[index]*(FULL-actual)/FULL;
    group.complete++;
    if(actual)group.partial--;
+   if(withSources&&closureDay){
+    (group.sources??=new Set()).add('ARBORA · rota encerrada');
+    if(!group.lastInspection||closureDay>group.lastInspection)group.lastInspection=closureDay;
+   }
   }
+  for(const row of coverage)row.measured=row.done;
+  for(const {day,ids:closedIds} of data.closed||[])if(day<=asOf)
+   for(const id of closedIds)completeSpan(id,parkSpanIndex(ids,id),day);
+  for(const row of coverage)row.confirmed=row.done;
+  const aggregates=[new Map(),new Map(),new Map()];
+  for(const [index,row] of coverage.entries()){
+   if(!row.feeder)continue;
+   const keys=[JSON.stringify([row.feeder])];
+   if(row.block)keys.push(JSON.stringify([row.feeder,row.block]));
+   const scopeCount=priority(row)?3:pactuado(row)?2:1;
+   for(let scope=0;scope<scopeCount;scope++)for(const key of keys){
+    const groups=aggregates[scope];
+    if(!groups.has(key))groups.set(key,{done:0,total:0,groups:[]});
+    const total=groups.get(key);
+    total.done+=row.confirmed;total.total+=row.total;total.groups.push(index);
+   }
+  }
+  for(const groups of aggregates)for(const row of groups.values())if(CampoRoutes.isInspectionComplete(row.done,row.total))
+   for(const index of row.groups)qualified.add(index);
+  for(let i=0;i<ids.length;i++)if(qualified.has(groupIds[i]))completeSpan(ids[i],i);
   return {coverage,ranges};
  }
  const scopes={

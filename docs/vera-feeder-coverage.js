@@ -1,13 +1,14 @@
 'use strict';
 const CampoVeraFeederCoverage=(()=>{
  const upper=value=>String(value||'').trim().toUpperCase();
- const completeForPlanning=row=>row.total>0&&(row.complete===row.spans||CampoRoutes.isInspectionComplete(row.measured??row.done,row.total));
+ const completeForPlanning=row=>row.total>0&&(row.complete===row.spans||CampoRoutes.isInspectionComplete(row.confirmed??row.measured??row.done,row.total));
  function feederReport(coverage,{feeder='',section='',perimeter='',block='',conjunto='',status='',reference=null,eligible=()=>true}={}){
   const groups=new Map(),availableKeys=new Set(),availableSets=new Set();
-  const metrics=()=>({total:0,done:0,measured:0,spans:0,complete:0,sources:new Set(),lastInspection:''});
+  const metrics=()=>({total:0,done:0,measured:0,confirmed:0,spans:0,complete:0,sources:new Set(),lastInspection:''});
   const add=(target,row)=>{
    for(const field of ['total','done','spans','complete'])target[field]+=row[field];
    target.measured+=row.measured??row.done;
+   target.confirmed+=row.confirmed??row.measured??row.done;
    for(const source of row.sources||[])target.sources.add(source);
    if(row.lastInspection>target.lastInspection)target.lastInspection=row.lastInspection;
   };

@@ -37,7 +37,7 @@
     <label>Escopo<select data-progress="feederScope"><option value="pactuado">Pactuado VERA · T1 + T2 geral e T3 urbano</option><option value="all">Rede geral · todos os trechos e perímetros</option></select></label>
     <label>Cobertura até<select data-progress="feederYear"><option value="">Todos os anos até hoje</option></select></label>
     <label>Alimentador<select data-progress="coverageFeeder"><option value="">Todos</option></select></label>
-    <label>Trecho<select data-progress="feederSection"><option value="">Todos do escopo</option><option value="12">T1 + T2</option><option value="1">T1</option><option value="2">T2</option><option value="3">T3</option></select></label>
+    <label>Trecho<select data-progress="feederSection"><option value="">Todos do escopo</option><option value="12" selected>T1 + T2</option><option value="1">T1</option><option value="2">T2</option><option value="3">T3</option></select></label>
     <label>Situação<select data-progress="feederStatus"><option value="">Todas</option><option value="complete">Inspecionados (100%)</option><option value="pending">A inspecionar (com saldo)</option><option value="partial">Inspecionados em parte</option><option value="uninspected">Sem vistoria registrada</option></select></label>
     <label>Chave<input type="search" list="veraFeederKeys" data-progress="feederKey" placeholder="Todas as chaves"></label>
     <datalist id="veraFeederKeys" data-progress="feederKeyList"></datalist>
@@ -189,7 +189,9 @@
   yearField.replaceChildren(new Option('Todos os anos até hoje',''),...years.map(value=>new Option('Até o fim de '+value,value)));
   yearField.value=years.includes(year)?year:'';
   render();
-  const coverage=ledger&&park?core.planningCoverage(ledger,park,localDay(),true).coverage:[];
+  const today=localDay();
+  const coverage=ledger&&park?(covered&&parkAt===today?covered:feederCovered&&feederAt===today?feederCovered:
+   core.planningCoverage(ledger,park,today,true).coverage):[];
   lastCoverage=coverage;
   window.CampoCoverageProjection?.update({snapshot,coverage,historyUpdatedAt,parkUpdatedAt});
  }
@@ -418,8 +420,9 @@
    selector.value=selected;
   }
   selector.disabled=!conjuntoRef;
-  note.textContent=(pactuado?'Pactuado VERA':'Rede geral')+' · Cobertura até '+dateBR(asOf)+
-   ' · Acima de 90% de cobertura, o alimentador ou a chave fica concluído para planejamento. O percentual registrado permanece visível.'+
+  const sectionLabel=get('feederSection').selectedOptions[0]?.textContent;
+  note.textContent=(pactuado?'Pactuado VERA':'Rede geral')+(sectionLabel?' · '+sectionLabel:'')+' · Cobertura até '+dateBR(asOf)+
+   ' · Rotas encerradas e recortes com cobertura acima de 90% contam como concluídos para planejamento. O percentual registrado permanece visível.'+
    (conjuntoError?' · '+conjuntoError:conjuntoRef?' · Conjunto vinculado pelo cadastro central de chaves.':' · Carregando referência de conjuntos…');
   sourcesNote.textContent=sgm?(sgmUpdatedAt?'SGM recebido em '+stamp(sgmUpdatedAt)+'. ':'SGM disponível. ')+
    'Cada faixa do vão conta uma vez no cadastro de rede.':

@@ -461,11 +461,8 @@
   const routes=snapshot.routes.filter(r=>visibleInHistory(r)&&($('routeShowTests').checked||!isTest(r))&&(!operator||r.assignee===operator)&&(!q||M.key([r.name,r.feeder,r.locality].join(' ')).includes(q))).sort((a,b)=>a.phase-b.phase),activeRoutes=routes.filter(r=>!r.returned&&!isTest(r));
   const ids=new Set(activeRoutes.map(r=>r.id)),visits=snapshot.visits.filter(v=>ids.has(v.routeId)),spans=planned(activeRoutes);
   const track=visits.filter(v=>inPeriod(v.day)).reduce((n,v)=>n+(v.trackMetres||0),0);
-  const closures=new Set(visits.filter(visit=>visit.closeRoute).map(visit=>visit.routeId));
-  const closedSpans=M.campaignParts(activeRoutes).filter(parts=>closures.has(parts[0].id))
-   .flatMap(parts=>parts.flatMap(part=>part.spans.map(span=>({spanId:span.id,start:0,end:M.FULL}))));
+  const completeSpans=[];
   const total=M.metres(spans),periodCoverage=M.coverage(spans,visits,v=>inPeriod(v.day)),period=periodCoverage.metres;
-  const all=M.coverage(spans,visits,undefined,[...activeRoutes.flatMap(route=>route.coveredBefore||[]),...closedSpans]).metres;
   let reconciliation='';
   if(sgm){
    const totals={executed:0,pending:0,none:0,unclassified:0,noDate:0};
@@ -478,23 +475,31 @@
    }
    reconciliation=' · SGM executada no período '+km(totals.executed)+' · pendente na referência '+km(totals.pending)+' · sem OS VERA '+km(totals.none)+' · sem chave '+km(totals.unclassified)+' · demais '+km(totals.noDate);
   }
-  $('routeTotals').textContent='Planejado '+km(total)+' · confirmado no período '+km(period)+' · crédito paralelo '+km(periodCoverage.sharedMetres)+' · total creditado '+km(period+periodCoverage.sharedMetres)+' · GPS registrado '+km(track)+' · falta na campanha '+km(Math.max(0,total-all))+reconciliation;
   publishedGroups=M.campaignParts(routes);
   $('routePublished').innerHTML=publishedGroups.map(parts=>{
    const r=parts[0],routeSpans=parts.flatMap(part=>part.spans),routeIds=new Set(parts.map(part=>part.id));
    const related=snapshot.visits.filter(v=>routeIds.has(v.routeId)),done=M.coverage(routeSpans,related),last=related.at(-1),returned=r.returned;
    const baseline=parts.flatMap(part=>part.coveredBefore||[]);
    const allDone=M.coverage(routeSpans,related,undefined,baseline).metres;
-   const closure=M.completion(routeSpans,related);
-   const total=M.metres(routeSpans),remaining=closure?0:Math.max(0,total-allDone),credited=done.metres+done.sharedMetres;
+   const closure=M.explicitClosure(related);
+   const total=M.metres(routeSpans),rawRemaining=Math.max(0,total-allDone),credited=done.metres+done.sharedMetres;
+   const complete=total>0&&(Boolean(closure)||rawRemaining<.001||done.metres>0&&M.isInspectionComplete(allDone,total));
+   const remaining=complete?0:rawRemaining;
+   if(complete&&!returned&&!isTest(r))
+    for(const span of routeSpans)completeSpans.push({spanId:span.id,start:0,end:M.FULL});
+   const ratio=total?Math.min(99.9,Math.max(0,allDone/total*100)):0;
+   const progress=complete?closure?'100% · rota encerrada':'100% · concluída para planejamento':
+    ratio.toLocaleString('pt-BR',{maximumFractionDigits:1})+'% · cobertura da rota';
    const targets=M.schedule(r.plan,M.plannedRouteMetres(parts));
    const extras=[...done.shared.values()].filter(peer=>peer.covered>=peer.metres-.001),codes=[...new Set(extras.map(peer=>peer.feeder))];
    const shared=done.sharedMetres?' · '+km(done.sharedMetres)+' de outros alimentadores · '+extras.length+' vãos concluídos'+(codes.length?' ('+codes.join(', ')+')':''):'';
-   const inFilter=M.coverage(routeSpans,related,v=>inPeriod(v.day)).metres;
+   const inFilter=day||month?M.coverage(routeSpans,related,v=>inPeriod(v.day)).metres:0;
    const returnedText=returned?`<p><strong>DEVOLVIDA · ${esc(returned.reason)}</strong> · por ${esc(returned.actorName)} em ${esc(new Date(returned.createdAt).toLocaleString('pt-BR'))}${returned.note?' · '+esc(returned.note):''}${returned.authorizedBy?' · autorizada por '+esc(returned.authorizedBy.name):''}</p>`:'';
    const deleteHistory=manuallyReturned(r)?`<button type="button" class="secondary" data-route-archive="${esc(routeScope(r))}">Excluir do histórico</button>`:'';
-   return `<div class="route-result"><strong>${esc(r.campaign?.name||r.name)}${isTest(r)?' · Homologação':''}</strong><small>${esc(r.locality)} · ${esc(r.feeder)} · ${esc(M.sectionLabel(r))} ${esc(r.zone)} · ${esc(teamLabel(r.assignee,r.operator))}</small>${returnedText}<p><strong>${km(total)} planejados</strong> · ${km(done.metres)} confirmados na rota · ${km(credited)} creditados no total · ${km(remaining)} pendentes${allDone>done.metres+.01?' · '+km(allDone-done.metres)+' vistoriados no histórico ou em outra rota':''}${day||month?' · '+km(inFilter)+' vistoriados no período':''}${last?' · última em '+esc(last.day):''}${esc(shared)}${targets.length?' · prazo '+esc(targets.at(-1).day.split('-').reverse().join('/')):''}</p><div class="route-buttons"><label class="map-check"><input type="checkbox" data-route-choice="${esc(r.id)}"${selectedPublished.has(r.id)?' checked':''}> Selecionar para o mapa</label><button type="button" data-route-map="${esc(r.id)}">Ver rota</button>${deleteHistory}${returned?'':`<button type="button" class="secondary" data-route-withdraw="${esc(r.id)}">Retirar do inspetor</button>`}${!r.outlet&&!returned?`<button type="button" class="secondary" data-route-outlet="${esc(r.id)}">Vincular saída da subestação</button>`:''}${isTest(r)?`<button type="button" class="secondary" data-route-test-delete="${esc(r.id)}">Excluir homologação</button>`:`<button type="button" class="secondary" data-route-test-mark="${esc(r.id)}">Marcar como homologação</button>`}</div></div>`;
+   return `<div class="route-result"><strong>${esc(r.campaign?.name||r.name)}${isTest(r)?' · Homologação':''}</strong><small>${esc(r.locality)} · ${esc(r.feeder)} · ${esc(M.sectionLabel(r))} ${esc(r.zone)} · ${esc(teamLabel(r.assignee,r.operator))}</small>${returnedText}<p><strong>${progress}</strong></p><p><strong>${km(total)} planejados</strong> · ${km(done.metres)} confirmados na rota · ${km(credited)} creditados no total · ${km(remaining)} pendentes${allDone>done.metres+.01?' · '+km(allDone-done.metres)+' vistoriados no histórico ou em outra rota':''}${day||month?' · '+km(inFilter)+' vistoriados no período':''}${last?' · última em '+esc(last.day):''}${esc(shared)}${targets.length?' · prazo '+esc(targets.at(-1).day.split('-').reverse().join('/')):''}</p><div class="route-buttons"><label class="map-check"><input type="checkbox" data-route-choice="${esc(r.id)}"${selectedPublished.has(r.id)?' checked':''}> Selecionar para o mapa</label><button type="button" data-route-map="${esc(r.id)}">Ver rota</button>${deleteHistory}${returned?'':`<button type="button" class="secondary" data-route-withdraw="${esc(r.id)}">Retirar do inspetor</button>`}${!r.outlet&&!returned?`<button type="button" class="secondary" data-route-outlet="${esc(r.id)}">Vincular saída da subestação</button>`:''}${isTest(r)?`<button type="button" class="secondary" data-route-test-delete="${esc(r.id)}">Excluir homologação</button>`:`<button type="button" class="secondary" data-route-test-mark="${esc(r.id)}">Marcar como homologação</button>`}</div></div>`;
   }).join('')||'<p>Nenhuma rota neste filtro.</p>';
+  const all=M.coverage(spans,visits,undefined,[...activeRoutes.flatMap(route=>route.coveredBefore||[]),...completeSpans]).metres;
+  $('routeTotals').textContent='Planejado '+km(total)+' · confirmado no período '+km(period)+' · crédito paralelo '+km(periodCoverage.sharedMetres)+' · total creditado '+km(period+periodCoverage.sharedMetres)+' · GPS registrado '+km(track)+' · falta na campanha '+km(Math.max(0,total-all))+reconciliation;
   paintRouteMapButtons();
   paintKpis();
  }
