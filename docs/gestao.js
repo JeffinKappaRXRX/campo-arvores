@@ -10,7 +10,7 @@
  const feedback=text=>{$('feedback').textContent=text||'';$('feedback').hidden=!text;};
  async function api(path,body,signal){const r=await fetch(path,{method:body===undefined?'GET':'POST',cache:'no-store',credentials:'same-origin',headers:body===undefined?undefined:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:signal||AbortSignal.timeout(90000)});let d;try{d=await r.json();}catch{throw Error('Resposta inválida do servidor. Tente novamente.');}if(!r.ok){if(r.status===401||r.status===403&&path.startsWith('/api/control/'))lock();throw Object.assign(Error(d.error||'Consulta não concluída.'),{status:r.status});}return d;}
  function lock(){window.CampoManagementEdit?.close();window.CampoTreeHistory?.close();authorized=false;window.dispatchEvent(new Event('campo-control-logout'));stopLive();loadSerial++;loadController?.abort();loadController=null;lastDataAt=0;revision='';state=null;globalTreeTotal=null;$('headerTreeTotal').querySelector('strong').textContent='—';selected.clear();photoCache.clear();$('workspace').hidden=true;$('loginPanel').hidden=false;$('logout').hidden=true;$('refresh').hidden=true;$('live').textContent='Entre como administrador';window.CampoControlMap?.stop();if($('deleteDialog').open)$('deleteDialog').close();if($('recordDialog').open)$('recordDialog').close();if($('photoDialog').open)$('photoDialog').close();}
- async function session(){try{const d=await api('/api/auth/status');if(!d.admin){lock();$('authStatus').textContent=d.authenticated?'Sua conta é de inspetor. Use o aplicativo de campo; este painel é exclusivo do administrador.':'Entre com seu usuário e senha de administrador.';return false;}authorized=true;$('loginPanel').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;$('refresh').hidden=false;$('live').textContent='Conectado · '+(d.user?.name||'Administrador');window.CampoControlMap?.start();await load();connectLive();void auxiliary();return true;}catch(e){lock();$('authStatus').textContent=e.message;return false;}}
+ async function session(){try{const d=await api('/api/auth/status');if(!d.admin){lock();$('authStatus').textContent=d.authenticated?'Sua conta é de inspetor. Use o aplicativo de campo; este painel é exclusivo do administrador.':'Entre com seu usuário e senha de administrador.';return false;}authorized=true;$('loginPanel').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;$('refresh').hidden=false;$('live').textContent='Conectado · '+(d.user?.name||'Administrador');window.CampoControlMap?.start();await load();connectLive();void auxiliary();void window.CampoMarcosVera?.refresh();return true;}catch(e){lock();$('authStatus').textContent=e.message;return false;}}
  function params(){const p=new URLSearchParams({page:String(page)});for(const k of filterKeys){if(multiKeys.includes(k))marcados(k).forEach(v=>p.append(k,v));else if($(k).value)p.set(k,$(k).value);}if($('query').value.trim())p.set('q',$('query').value.trim());window.CampoControlMap?.appendParams(p);return p;}
  function fillMulti(id,values){const atuais=marcados(id),signature=JSON.stringify(values);if($(id).dataset.options===signature)return;$(id).dataset.options=signature;$(id).querySelector('.msel-lista').innerHTML=values.map(v=>'<label><input type="checkbox" value="'+esc(v)+'"><span>'+esc(v)+'</span></label>').join('');marcaMulti(id,atuais);}
  function table(headers,rows){return '<table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(cell=>'<td>'+cell+'</td>').join('')+'</tr>').join('')+'</tbody></table>';}
@@ -121,7 +121,8 @@
   if(from)query.set('from',from);
   if(to)query.set('to',to);
   for(const input of exportColumns)if(input.checked)query.append('column',input.dataset.exportColumn);
-  return {query,unit,filename:'arbora-template-vera-'+unit+'-'+(from||'inicio')+'-'+(to||new Date().toISOString().slice(0,10))};
+  const novas=Boolean(window.CampoMarcosVera?.isNew()),day=to||new Date().toISOString().slice(0,10);
+  return {query,unit,novas,filename:novas?'arbora-template-vera-novas-'+unit+'-'+day:'arbora-template-vera-'+unit+'-'+(from||'inicio')+'-'+day};
  }
  function exportNotes(total,unit,counts,driveAvailable){
   const notes=[fmt(total)+' cadastros exportados · distâncias em '+unit];
@@ -143,10 +144,21 @@
  }
  async function exportAllBases(){
   if(!authorized||exporting)return;
-  const status=$('exportStatus'),{query,unit,filename}=exportOptions();
+  const status=$('exportStatus'),{query,unit,novas,filename}=exportOptions();
   exportBusy(true);
   status.textContent='Preparando o template VERA…';
   try{
+   if(novas){
+    const data=await api(window.CampoMarcosVera.path(query));
+    if(!authorized)return;
+    if(!data.rows.length){status.textContent=semNovas(data);return;}
+    const blob=new Blob([window.CampoMarcosVera.csvText([data.headers,...data.rows.map(row=>row.values)])],{type:'text/csv;charset=utf-8'});
+    // Primeiro registra, depois entrega: sem registro, a mesma árvore sairia de novo.
+    await window.CampoMarcosVera.register({registro:data},'csv');
+    downloadExport(blob,filename+'.csv');
+    status.textContent=[...exportNotes(data.rows.length,unit,data.counts,data.driveAvailable),'marco registrado'].join(' · ')+'.';
+    return;
+   }
    const response=await fetch('/api/control/export?'+query,{cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(120000)});
    if(!response.ok){
     const error=await response.json().catch(()=>null);
@@ -161,16 +173,22 @@
   }catch(e){status.textContent=e.message;}
   finally{exportBusy(false);}
  }
+ const semNovas=data=>data.pendentes?'Nenhuma árvore nova neste filtro ou período. No parque inteiro há '+fmt(data.pendentes)+'.':'Nenhuma árvore nova desde o último marco. Nada foi gerado.';
  function exportVeraZip(){
   if(!authorized||exporting)return;
-  const status=$('exportStatus'),{query,unit,filename}=exportOptions();
-  query.set('format','package');
+  const {query,unit,novas,filename}=exportOptions();
+  if(novas)runVeraZip({path:window.CampoMarcosVera.path(query)},{unit,filename,novas});
+  else{query.set('format','package');runVeraZip(query.toString(),{unit,filename});}
+ }
+ function runVeraZip(source,{unit,filename,novas}){
+  if(!authorized||exporting)return;
+  const status=$('exportStatus');
   status.textContent='Preparando a lista de cadastros e fotos…';
   try{
    const worker=new Worker('vera-export-worker.js'+exportVersion);
    exportWorker=worker;
    exportBusy(true,true);
-   worker.onmessage=({data})=>{
+   worker.onmessage=async ({data})=>{
     if(exportWorker!==worker||!authorized)return;
     if(data.part){
      downloadExport(data.part.archive,filename+'-parte-'+data.part.index+'.zip');
@@ -184,6 +202,12 @@
     }
     try{
      if(data.error)throw Error(data.error);
+     if(novas&&!data.total){status.textContent=semNovas(data);return;}
+     if(novas){
+      status.textContent='Registrando o marco desta extração…';$('cancelVeraZip').hidden=true;
+      await window.CampoMarcosVera.register(data,'zip');
+      if(exportWorker!==worker||!authorized)return;
+     }
      downloadExport(data.archive,filename+(data.parts>1?'-parte-'+data.parts:'')+'.zip');
      const notes=exportNotes(data.total,unit,data.counts,data.driveAvailable);
      notes.push(fmt(data.saved)+' fotos no ZIP');
@@ -191,16 +215,17 @@
      if(data.remote)notes.push(fmt(data.remote)+' fotos acessíveis por link externo');
      if(data.missing)notes.push(fmt(data.missing)+' arquivos de foto indisponíveis');
      if(data.noPhotos)notes.push(fmt(data.noPhotos)+' cadastros sem fotos listadas');
+     if(novas)notes.push('marco registrado');
      status.textContent=notes.join(' · ')+'.';
     }catch(e){status.textContent=e.message;}
-    finally{finishExportWorker();}
+    finally{if(exportWorker===worker)finishExportWorker();}
    };
    worker.onerror=()=>{
     if(exportWorker!==worker)return;
     status.textContent='Falha ao preparar o ZIP. Tente novamente ou reduza o período.';
     finishExportWorker();
    };
-   worker.postMessage(query.toString());
+   worker.postMessage(source);
   }catch(e){status.textContent=e.message;finishExportWorker();}
  }
  $('cancelVeraZip').onclick=()=>{finishExportWorker();$('exportStatus').textContent='Exportação ZIP cancelada.';};
@@ -238,6 +263,7 @@
  $('onlyHomologation').onclick=()=>{window.CampoControl.clearFilters();marcaMulti('classification',['homologacao']);void load();};$('allRecords').onclick=()=>window.CampoControl.clearFilters();$('aberturaPrioridade').onclick=()=>{marcaMulti('abertura',['mt0','sim']);page=0;void load();};$('aberturaExportar').onclick=()=>void exportarAbertura();$('selectPage').onclick=()=>{for(const r of state?.records||[])selected.set(r.id,r);paint();};$('clearSelection').onclick=()=>{selected.clear();paint();};$('classifyProduction').onclick=()=>void changeSelected('producao');$('classifyTest').onclick=()=>void changeSelected('homologacao');$('deleteSelected').onclick=()=>void changeSelected('delete');
  $('exportAllBases').onclick=()=>void exportAllBases();
  $('exportVeraZip').onclick=exportVeraZip;
+ window.CampoMarcosVera?.start({download:downloadExport,redownload:({path,...options})=>runVeraZip({path},options)});
  $('auditCase').onchange=()=>{auditOffset=0;void audit();};$('auditPrevious').onclick=()=>{auditOffset=Math.max(0,auditOffset-100);void audit();};$('auditNext').onclick=()=>{if(auditNext!==null){auditOffset=auditNext;void audit();}};
  const deleteDialog=$('deleteDialog');
  let confirmingDelete=false;

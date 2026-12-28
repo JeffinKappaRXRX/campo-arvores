@@ -24,8 +24,10 @@ function csvCell(value){
  return /[;"\r\n]/.test(text)?'"'+text.replaceAll('"','""')+'"':text;
 }
 
-async function exportPackage(params){
- const {headers,rows,unit,counts,driveAvailable}=await request('/api/control/export?'+params);
+// `source` é a consulta da extração completa ou {path} de uma extração de árvores novas ou já registrada.
+async function exportPackage(source){
+ const data=await request(typeof source==='string'?'/api/control/export?'+source:source.path),{headers,rows,unit,counts,driveAvailable}=data;
+ if(data.base&&!rows.length)return {total:0,pendentes:data.pendentes};
  const photoColumn=headers.indexOf('FOTO'),sheets=[
   {name:'Template VERA',headers,rows:[],links:[],dateColumns:new Set([headers.indexOf('DATA')])},
   {name:'Fotos',headers:['ID do cadastro','POSTE','Nome da foto','Arquivo no ZIP','Pasta ou foto na origem','Situação'],rows:[],links:[]}
@@ -126,7 +128,7 @@ async function exportPackage(params){
  ];
  add('LEIA-ME.txt',encoder.encode(info.join('\r\n')),true);
  const archive=closePart(true);
- return {archive,parts:part,saved,remote,missing,noPhotos,total:rows.length,counts,driveAvailable};
+ return {archive,parts:part,saved,remote,missing,noPhotos,total:rows.length,counts,driveAvailable,...(data.base&&{registro:{base:data.base,headers,unit,rows}})};
 }
 
 onmessage=async ({data})=>{

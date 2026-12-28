@@ -1,5 +1,18 @@
 # Publicação no endereço oficial
 
+## Marcos de extração do template VERA
+
+Em **Extrair template VERA**, "Só árvores novas" leva apenas o que ainda não foi em outra extração e registra um marco com data, responsável e as árvores enviadas. A regra vale pelo ID da árvore: cadastro que chega atrasado entra na próxima, e cadastro mesclado com um já enviado não volta. "Todas" mantém a extração completa e não registra marco.
+
+- **Marco inicial:** pela planilha `template-vera.xlsx` da última extração ou pela data e hora dela. Sem a planilha, a API reconstitui o parque naquela hora por `shared_changes`.
+- **Mesma árvore não vai duas vezes:** `campo_vera_enviadas` tem o ID como chave primária, e a gravação é atômica. O registro acontece antes de o arquivo ser entregue. Se o download falhar, use "Baixar de novo".
+- **Desfazer:** só o marco mais recente, quando o arquivo não foi carregado no VERA.
+- **Já enviadas que mudaram:** saem em uma lista CSV à parte, com o valor enviado e o atual.
+- **API:** `backend/vera-marcos.js`, no ramo `claude/arbora-marcos-vera-api`, em `/api/control/vera-marcos`. Duas tabelas novas, criadas no primeiro uso, e uma linha em `controlAPI`. Não altera cadastros, usuários nem a exportação existente.
+- **Ordem:** publicar a API antes do painel. Sem ela, o painel esconde os marcos e extrai como antes.
+
+Validação: `node backend/verify-vera-marcos.mjs` (ramo da API) e `node tests/marcos-vera-ui.cjs`, só com dados fictícios.
+
 ## Conferência de coordenadas pelo cadastro de postes
 
 O mapa do ciclo e as telas espaciais da central verificam o limite oficial do Acre (malha do IBGE 2025) e podem corrigir uma posição pelo ID exato na camada `13_Postes` do GeoPackage operacional. Para registros ancorados no poste, diferenças acima de 15 m usam a geometria GIS quando ela está no Acre. Coordenadas próprias de árvores dentro do Acre são preservadas. Referência ausente, ambígua ou fora do estado fica no CSV de auditoria sem desenhar marcador. O CSV conserva a coordenada de origem, a do poste e a posição usada pelo mapa.
