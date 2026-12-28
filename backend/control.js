@@ -255,6 +255,7 @@ async function controlExportPhotos(request,env){
 async function controlAPI(request,env){try{if(isAdministrator(request,env))await controlPodaPend(env);
  if(!isAdministrator(request,env))throw sharedError('Painel restrito ao administrador.',403);
  if(new URL(request.url).pathname==='/api/control/export/photos')return await controlExportPhotos(request,env);
+ if(/^\/api\/control\/vera-marcos(\/|$)/.test(new URL(request.url).pathname))return await veraMarcosAPI(request,env,await adminDb(env));
  if(new URL(request.url).pathname==='/api/control/edit')return await controlEditAPI(request,env,await adminDb(env));
  if(new URL(request.url).pathname==='/api/control/vera-delete')return await controlDeleteVera(request,env,await adminDb(env));
  if(new URL(request.url).pathname==='/api/control/create')return await controlCreateAPI(request,env,await adminDb(env));
