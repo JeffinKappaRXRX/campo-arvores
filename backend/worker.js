@@ -2811,17 +2811,16 @@ async function veraMarcosStart(env,db,body){
  if(veraMarcosActive(await veraMarcosList(db)).length)throw sharedError('O marco inicial já foi definido.',409);
  const at=new Date(time).toISOString(),past=await veraMarcosPast(env,db,at),pastRows=await veraMarcosPark(env,past),pictures=veraMarcosPictures(pastRows,past);
  const nowData=await controlUniverse(env,false,true),nowRows=await veraMarcosPark(env,nowData),nowIds=new Set(nowRows.map(r=>r.id)),nowPictures=veraMarcosPictures(nowRows,nowData),family=await veraMarcosFamily(db);
- const ids=new Set(),base=new Set(),accepted=body?.aceitas===true;let missing=[],repeated=[],pending=[];
+ const ids=new Set(),accepted=body?.aceitas===true;let missing=[],repeated=[],pending=[];
  if(lines){
   const places=new Map([...nowRows,...pastRows].map(r=>[r.id,r])),rest=[];
   // O número da coluna ID pode ser do próprio VERA. Só vale como da base VERA se a posição não desmentir.
   const near=(line,id)=>{const r=places.get(id),p={lat:veraMarcosNumber(line.lat),lon:veraMarcosNumber(line.lon)};return ![p.lat,p.lon].every(Number.isFinite)||veraMarcosMetres(p,{lat:Number(r.lat),lon:Number(r.lon)})<=30;};
-  const direct=line=>{const id=String(line.id||'').trim();return !sharedId(id)?'':places.has(id)?id:places.has('vera-'+id)&&near(line,'vera-'+id)?'vera-'+id:line.certo===true?id:'';};
+  const direct=line=>{const id=String(line.id||'').trim();return !sharedId(id)?'':places.has(id)?id:places.has('vera-'+id)&&near(line,'vera-'+id)?'vera-'+id:line.certo===true?(/^\d+(-\d+)?$/.test(id)?'vera-'+id:id):'';};
   for(const line of lines){const id=direct(line);if(!id)rest.push(line);else if(ids.has(id))repeated.push(line);else ids.add(id);}
   const result=veraMarcosMatch(rest,[...places.values()],ids);missing=result.missing;repeated=repeated.concat(result.repeated);
-  // Lista do que o VERA aceitou: a base que já veio do VERA conta como enviada; o resto que estava no app volta a sair.
+  // Lista do que o VERA aceitou: tudo o que estava no app e não está nela, inclusive da base antiga, volta a sair.
   if(accepted){
-   for(const row of pastRows)if(row.id.startsWith('vera-')&&!ids.has(row.id)){ids.add(row.id);base.add(row.id);}
    const got=new Set([...ids].map(family));pending=pastRows.filter(r=>!got.has(family(r.id)));
   }
  }else{
@@ -2840,7 +2839,7 @@ async function veraMarcosStart(env,db,body){
   foraDoParque:[...ids].filter(id=>!nowIds.has(id)&&!nowIds.has(family(id))).length,
   naoEncontradas:missing.length,exemplos:missing.slice(0,20).map(line=>({poste:String(line.poste??'').slice(0,40),especie:String(line.especie??'').slice(0,80)})),
   repetidasNoArquivo:repeated.length,exemplosRepetidas:repeated.slice(0,20).map(line=>({poste:String(line.poste??'').slice(0,40),especie:String(line.especie??'').slice(0,80)})),
-  baseForaDaLista:base.size,aReenviar:pending.map(r=>({id:r.id,especie:String(r.species||'').slice(0,80),poste:String(r.pole||'').slice(0,40),alimentador:r.feeder||''})),
+  aReenviar:pending.map(r=>({id:r.id,especie:String(r.species||'').slice(0,80),poste:String(r.pole||'').slice(0,40),alimentador:r.feeder||''})),
   novas:fresh.length,chegaramDepois:fresh.filter(r=>Date.parse(r.createdAt)<=limit).length,alteradas:changed.length,
   mesmoDia:arrivals.map(({tree_id:id,first})=>{const r=dayRows.get(id);return {id,chegou:first,enviada:sent.has(family(id)),especie:String(r.species||'').slice(0,80),poste:String(r.pole||'').slice(0,40),alimentador:r.feeder||'',inspetor:controlInspector(r)};}),
   baseMudou:Boolean(meta.updatedAt&&Date.parse(meta.updatedAt)>limit)
