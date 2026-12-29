@@ -4,7 +4,7 @@
 
 Em **Extrair template VERA**, "Só árvores novas" leva apenas o que ainda não foi em outra extração e registra um marco com data, responsável e as árvores enviadas. A regra vale pelo ID da árvore: cadastro que chega atrasado entra na próxima, e cadastro mesclado com um já enviado não volta. "Todas" mantém a extração completa e não registra marco.
 
-- **Marco inicial:** pela planilha `template-vera.xlsx` da última extração ou pela data e hora dela. Sem a planilha, a API reconstitui o parque naquela hora por `shared_changes`.
+- **Marco inicial:** de preferência pelo relatório diário de árvores do VERA, que traz o ID do ÁRBORA na observação: o que está nele conta como enviado e o resto volta a sair. Também pela planilha `template-vera.xlsx` da última extração ou pela data e hora dela. Sem a planilha, a API reconstitui o parque naquela hora por `shared_changes`.
 - **Mesma árvore não vai duas vezes:** `campo_vera_enviadas` tem o ID como chave primária, e a gravação é atômica. O registro acontece antes de o arquivo ser entregue. Se o download falhar, use "Baixar de novo".
 - **Desfazer:** só o marco mais recente, quando o arquivo não foi carregado no VERA.
 - **Já enviadas que mudaram:** saem em uma lista CSV à parte, com o valor enviado e o atual.

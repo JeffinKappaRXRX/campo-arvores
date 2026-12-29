@@ -86,7 +86,18 @@ window.CampoMarcosVera=(()=>{
   row.push(cell);rows.push(row);return rows;
  }
  const photoId=value=>/(?:^|[\\/])arvore-([A-Za-z0-9_-]{1,100})[\\/]/.exec(String(value||''))?.[1]||'';
+ // Relatório diário de árvores do VERA: a carga guarda o ID do ÁRBORA na observação de cada árvore.
+ function report(tabs){
+  const tab=tabs.find(t=>t.rows.length&&['IDARVORE','OBSERVACAO','ORIGEMDACRIACAO'].every(h=>t.rows[0].map(normal).includes(h)));if(!tab)return null;
+  const head=tab.rows[0].map(normal),at=name=>head.indexOf(name),plain=v=>String(v??'').replace(/^="?|"$/g,'').trim();
+  const linhas=tab.rows.slice(1).filter(row=>row.some(v=>String(v||'').trim())).map(row=>{
+   const id=/(?:^|\|\s*)ID DA ARVORE:\s*([A-Za-z0-9_-]{1,100})(?=\s*(?:\||$))/.exec(row[at('OBSERVACAO')]||'')?.[1]||'',base={poste:plain(row[at('POSTE')]),especie:plain(row[at('ESPECIE')]).slice(0,80)};
+   return id?{id,certo:true,...base}:{...base,lat:plain(row[at('LATITUDE')]),lon:plain(row[at('LONGITUDE')])};
+  });
+  return {linhas,total:linhas.length,aceitas:true};
+ }
  function lines(tabs){
+  const accepted=report(tabs);if(accepted)return accepted;
   const template=tabs.find(tab=>tab.rows.length&&['ESPECIE','LATITUDE','LONGITUDE','POSTE'].every(h=>tab.rows[0].map(normal).includes(h)));
   if(!template)throw Error('Não achei a aba Template VERA neste arquivo.');
   const photos=tabs.find(tab=>tab.rows.length&&normal(tab.rows[0][0])==='IDDOCADASTRO'),byLink=new Map(),all=new Set();
@@ -117,11 +128,13 @@ window.CampoMarcosVera=(()=>{
   if(!when){status.textContent='Informe a data e a hora da última extração.';return;}
   busy(true);status.textContent=file?'Lendo a planilha e conferindo com a base…':'Conferindo a base como estava nessa hora…';
   try{
-   const sheet=file?await read(file):null,body={takenAt:new Date(when+':00-05:00').toISOString(),...(sheet&&{linhas:sheet.linhas,arquivo:file.name})},r=await api('/inicial/previa',body);
+   const sheet=file?await read(file):null,body={takenAt:new Date(when+':00-05:00').toISOString(),...(sheet&&{linhas:sheet.linhas,arquivo:file.name,...(sheet.aceitas&&{aceitas:true})})},r=await api('/inicial/previa',body);
    checked={...body,total:r.total};
    const items=[
     [fmt(r.total),'árvores já enviadas ao VERA ('+fmt(r.baseVera)+' da base VERA e '+fmt(r.campo)+' do campo)'],
-    [fmt(r.novas),'árvores novas para a próxima extração'],
+    [fmt(r.novas),'árvores para a próxima extração'],
+    ...(r.origem==='vera'&&r.aReenviar?.length?[[fmt(r.aReenviar.length),'dessas já estavam no app nessa data e o VERA não tem: voltam a sair']]:[]),
+    ...(r.repetidasNoArquivo?[[fmt(r.repetidasNoArquivo),'linhas repetem uma árvore que já está no arquivo']]:[]),
     ...(r.chegaramDepois?[[fmt(r.chegaramDepois),'dessas novas foram cadastradas antes da extração, mas só chegaram depois dela']]:[]),
     ...(r.alteradas?[[fmt(r.alteradas),'já enviadas mudaram depois e ficam na lista à parte']]:[]),
     ...(r.naoEncontradas?[[fmt(r.naoEncontradas),'linhas da planilha sem árvore correspondente na base: '+r.exemplos.slice(0,5).map(e=>'poste '+(e.poste||'sem ID')).join(', ')]]:[]),

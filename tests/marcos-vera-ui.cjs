@@ -14,6 +14,8 @@ const M=w.CampoMarcosVera,plain=v=>JSON.parse(JSON.stringify(v));
  const head=['ID','ESPECIE','LONGITUDE','LATITUDE','ALTURA','DATA','POSTE','DT BT','DT MT','DT AT','FOTO'],row=(foto,poste)=>['','Oiti',-67.8,-9.9,8,'17/12/2026',poste,'','','',foto];
  const got=plain(M.lines([{name:'Template VERA',rows:[head,row('fotos/arvore-abc-1/01.jpg','P1'),row('https://drive.example/x','P2'),row('','P3')]},{name:'Fotos',rows:[['ID do cadastro','POSTE','Nome da foto','Arquivo no ZIP','Pasta ou foto na origem','Situação'],['abc-1','P1','a','fotos/arvore-abc-1/01.jpg','',''],['def-2','P2','','','https://drive.example/x',''],['ghi-3','P9','a','fotos/arvore-ghi-3/01.jpg','','']]}]));
  assert.equal(got.total,3);assert.deepEqual(got.linhas.map(l=>[l.id,l.certo===true,l.poste||'']),[['abc-1',true,'P1'],['def-2',true,'P2'],['',false,'P3'],['ghi-3',true,'']]);
+ const rel=plain(M.lines([{name:'csv',rows:[['ID árvore','Poste','Latitude','Longitude','Espécie','Origem da Criação','Observação'],['1','P1','="-9.9"','="-67.8"','OITI','Importado','Ok | ID DA ARVORE: abc-1 | NECESSITA DE PODA?: Sim'],['2','P2','="-9.8"','="-67.7"','JAMBO','Importado','Ok']]}]));
+ assert.equal(rel.aceitas,true);assert.deepEqual(rel.linhas,[{id:'abc-1',certo:true,poste:'P1',especie:'OITI'},{poste:'P2',especie:'JAMBO',lat:'-9.8',lon:'-67.7'}],'relatório do VERA: ID do ÁRBORA na observação');
  assert.throws(()=>M.lines([{name:'x',rows:[['A','B']]}]),/Template VERA/);
  console.log('PASS marcos VERA na gestão');process.exit(0);
 })().catch(e=>{console.error(e);process.exit(1);});
