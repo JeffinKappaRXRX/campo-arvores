@@ -2811,6 +2811,9 @@ async function veraMarcosStart(env,db,body){
   for(const r of past.records)if(family(r.id)!==r.id&&!r.archiveCleanupPending&&!r.baseline&&r.adminClassification!=='homologacao')ids.add(r.id);
  }
  const sent=new Set([...ids].map(family)),fresh=nowRows.filter(r=>!sent.has(family(r.id))),meta=await veraMeta(db);
+ // Sem a hora exata, quem chegou ao servidor no próprio dia da extração é o que pode mudar de lado.
+ const day=controlDay(at),dayRows=new Map([...pastRows,...nowRows].map(r=>[r.id,r])),arrivals=(await db.prepare('SELECT tree_id,MIN(updated_at) first FROM shared_changes GROUP BY tree_id').all()).results
+  .filter(row=>controlDay(row.first)===day&&dayRows.has(row.tree_id)).sort((a,b)=>a.first<b.first?-1:1);
  const limit=Date.parse(at),changed=[...ids].filter(id=>pictures.has(id)&&nowPictures.has(id)&&veraMarcosDiff(pictures.get(id),nowPictures.get(id)).length);
  return {at,ids:[...ids],pictures:id=>pictures.get(id)||nowPictures.get(id)||null,resumo:{
   takenAt:at,origem:lines?'arquivo':'data',linhas:lines?.length??null,total:ids.size,
@@ -2818,6 +2821,7 @@ async function veraMarcosStart(env,db,body){
   foraDoParque:[...ids].filter(id=>!nowIds.has(id)&&!nowIds.has(family(id))).length,
   naoEncontradas:missing.length,exemplos:missing.slice(0,20).map(line=>({poste:String(line.poste??'').slice(0,40),especie:String(line.especie??'').slice(0,80)})),
   novas:fresh.length,chegaramDepois:fresh.filter(r=>Date.parse(r.createdAt)<=limit).length,alteradas:changed.length,
+  mesmoDia:arrivals.map(({tree_id:id,first})=>{const r=dayRows.get(id);return {id,chegou:first,enviada:sent.has(family(id)),especie:String(r.species||'').slice(0,80),poste:String(r.pole||'').slice(0,40),alimentador:r.feeder||'',inspetor:controlInspector(r)};}),
   baseMudou:Boolean(meta.updatedAt&&Date.parse(meta.updatedAt)>limit)
  }};
 }
