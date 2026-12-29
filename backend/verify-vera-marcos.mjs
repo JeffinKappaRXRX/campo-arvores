@@ -74,8 +74,21 @@ assert.deepEqual([file.origem,file.linhas,file.total,file.naoEncontradas,file.fo
 assert.equal((await post('/inicial',{takenAt:cut,linhas:lines,total:4,arquivo:'template-vera.xlsx'})).status,200);
 assert.deepEqual((await get('/novas'+query)).data.rows.map(r=>r.id).sort(),['atrasada','nova']);
 assert.equal((await get('/alteradas')).data.arvores[0].campos[0].antes,1,'com o arquivo, o valor antigo vem do histórico');
+// Lista do que o VERA aceitou, sem ID do ÁRBORA: casa por posição, separa repetidas e deixa o resto para reenviar.
+for(const marco of (await get('')).data.marcos.filter(x=>!x.undoneAt))assert.equal((await post('/desfazer',{id:marco.id})).status,200);
+const todas=(await get('')).data.marcos.every(x=>x.undoneAt);assert.ok(todas);
+save('v1',{species:'Oiti',pole:'V1',lat:-9.123456,lon:-67.123456},'2026-12-01T12:00:00.000Z');save('v2',{species:'Ipê',pole:'V1',lat:-9.123456,lon:-67.123456},'2026-12-01T12:00:00.000Z');save('v3',{species:'Oiti',pole:'V3',lat:-9.2,lon:-67.2},'2026-12-01T12:00:00.000Z');
+const aceitas=[{id:'700',poste:'',lat:'-9,12346',lon:'-67,12346',especie:'IPE'},{poste:'V1',lat:'-9.12346',lon:'-67.12346',especie:'Oiti'},{poste:'V1',lat:'-9.12346',lon:'-67.12346',especie:'Oiti'},{poste:'X9',lat:'-9.5',lon:'-67.5',especie:'Oiti'}];
+const corte='2026-12-20T12:00:00.000Z',previa=(await post('/inicial/previa',{takenAt:corte,linhas:aceitas,aceitas:true})).data;
+assert.deepEqual([previa.origem,previa.total,previa.repetidasNoArquivo,previa.naoEncontradas,previa.baseForaDaLista],['vera',3,1,1,1],JSON.stringify(previa));
+assert.ok(previa.aReenviar.some(r=>r.id==='v3')&&!previa.aReenviar.some(r=>['v1','v2','vera-700'].includes(r.id)));
+const inicio=(await post('/inicial',{takenAt:corte,linhas:aceitas,aceitas:true,total:previa.total})).data.marco;assert.equal(inicio.total,3);
+let saem=(await get('/novas')).data.rows.map(r=>r.id);assert.ok(saem.includes('v3')&&!saem.includes('v1')&&!saem.includes('v2')&&!saem.includes('vera-700'));
+assert.equal((await post('/devolver',{id:inicio.id,arvores:['v1','v3']})).status,409,'árvore fora do marco não altera nada');
+const menos=(await post('/devolver',{id:inicio.id,arvores:['v1']})).data.marco;assert.deepEqual([menos.total,menos.devolvidas],[2,1]);
+saem=(await get('/novas')).data.rows.map(r=>r.id);assert.ok(saem.includes('v1')&&!saem.includes('v2'));
 assert.equal((await get('/inventada')).status,404);
 const add=await call('/api/admin/users',{name:'i',email:'i@test.example',username:'inspetor',password:'Individual-password-2026',role:'inspector',blocked:false},cookie);assert.equal(add.status,200);
 const login=await call('/api/auth/login',{username:'inspetor',password:'Individual-password-2026'}),inspector=login.headers.getSetCookie().find(s=>s.startsWith('__Host-campo-session=')).split(';')[0];
 assert.equal((await call('/api/control/vera-marcos',undefined,inspector)).status,403,'inspetor não vê nem registra marcos');
-console.log('PASS marcos VERA: marco inicial por data e por arquivo, só novas por ID, atrasadas, mescladas, filtro parcial, sem duplicar, novo download, alteradas, desfazer e acesso restrito. Dados fictícios em memória.');
+console.log('PASS marcos VERA: marco inicial por data e por arquivo, só novas por ID, atrasadas, mescladas, filtro parcial, sem duplicar, novo download, alteradas, desfazer, lista aceita pelo VERA, devolver recusadas e acesso restrito. Dados fictícios em memória.');

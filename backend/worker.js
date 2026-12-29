@@ -2787,7 +2787,22 @@ async function veraMarcosRegister(env,db,body){
  await veraMarcosSave(db,{id,kind:'extracao',takenAt:now,createdAt:now,actor:veraMarcosActor(env),info},rows.map(row=>({id:row.id,data:{retrato:row.retrato,values:row.values,photos:row.photos}})));
  return veraMarcosPublic((await veraMarcosList(db)).find(marco=>marco.id===id));
 }
-const veraMarcosPlace=(pole,lat,lon)=>[String(pole??'').trim(),...[lat,lon].map(v=>String(v??'').trim()===''?'':Number(String(v).replace(',','.')).toFixed(6))].join('|');
+// Casa linhas sem ID com as árvores: até 2 m, uma linha para cada árvore. Espécie ou poste diferente perde para quem coincide.
+const veraMarcosNumber=v=>String(v??'').trim()===''?NaN:Number(String(v).replace(',','.'));
+const veraMarcosMetres=(a,b)=>Math.hypot((a.lat-b.lat)*111195,(a.lon-b.lon)*111195*Math.cos(a.lat*Math.PI/180));
+const veraMarcosText=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
+function veraMarcosMatch(lines,rows,used){
+ const cell=.0001,grid=new Map(),key=(a,b)=>a+':'+b,at=v=>Math.floor(v/cell),other=(a,b)=>a&&b&&a!==b?10:0,pairs=[],seen=new Set();
+ for(const r of rows){if(!sharedCoordinate(r.lat,90)||!sharedCoordinate(r.lon,180))continue;const p={id:r.id,lat:Number(r.lat),lon:Number(r.lon),species:veraMarcosText(r.species),pole:veraMarcosText(r.pole)},k=key(at(p.lat),at(p.lon));grid.set(k,[...(grid.get(k)||[]),p]);}
+ lines.forEach((line,i)=>{
+  const p={lat:veraMarcosNumber(line.lat),lon:veraMarcosNumber(line.lon)};if(!Number.isFinite(p.lat)||!Number.isFinite(p.lon))return;
+  for(let a=-1;a<2;a++)for(let b=-1;b<2;b++)for(const t of grid.get(key(at(p.lat)+a,at(p.lon)+b))||[]){const m=veraMarcosMetres(p,t);if(m<=2){seen.add(i);pairs.push({i,id:t.id,cost:m+other(veraMarcosText(line.especie),t.species)+other(veraMarcosText(line.poste),t.pole)});}}
+ });
+ const done=new Set();
+ for(const {i,id} of pairs.sort((a,b)=>a.cost-b.cost)){if(done.has(i)||used.has(id))continue;done.add(i);used.add(id);}
+ // Sem par nenhum: não está na base. Com par já ocupado: a mesma árvore aparece mais de uma vez no arquivo.
+ return {missing:lines.filter((_,i)=>!seen.has(i)),repeated:lines.filter((_,i)=>seen.has(i)&&!done.has(i))};
+}
 // Marco inicial: pelo arquivo da última extração (IDs e posições) ou, sem ele, pelo parque como estava naquela hora.
 async function veraMarcosStart(env,db,body){
  const time=Date.parse(body?.takenAt),lines=body?.linhas;
@@ -2796,15 +2811,19 @@ async function veraMarcosStart(env,db,body){
  if(veraMarcosActive(await veraMarcosList(db)).length)throw sharedError('O marco inicial já foi definido.',409);
  const at=new Date(time).toISOString(),past=await veraMarcosPast(env,db,at),pastRows=await veraMarcosPark(env,past),pictures=veraMarcosPictures(pastRows,past);
  const nowData=await controlUniverse(env,false,true),nowRows=await veraMarcosPark(env,nowData),nowIds=new Set(nowRows.map(r=>r.id)),nowPictures=veraMarcosPictures(nowRows,nowData),family=await veraMarcosFamily(db);
- const ids=new Set(),missing=[];
+ const ids=new Set(),base=new Set(),accepted=body?.aceitas===true;let missing=[],repeated=[],pending=[];
  if(lines){
-  const known=new Set([...pastRows,...nowRows].map(r=>r.id)),places=new Map();
-  for(const row of pastRows){const place=veraMarcosPlace(row.pole,row.lat,row.lon);places.set(place,[...(places.get(place)||[]),row.id]);}
-  const direct=line=>{const id=String(line.id||'').trim();return !sharedId(id)?'':known.has(id)?id:known.has('vera-'+id)?'vera-'+id:line.certo===true?id:'';};
-  const rest=[];
-  for(const line of lines){const id=direct(line);if(id)ids.add(id);else rest.push(line);}
-  // Linha sem ID (árvore sem foto): casa por poste e coordenada, uma linha para cada árvore.
-  for(const line of rest){const found=places.get(veraMarcosPlace(line.poste,line.lat,line.lon));if(!found){missing.push(line);continue;}const id=found.find(id=>!ids.has(id));if(id)ids.add(id);}
+  const places=new Map([...nowRows,...pastRows].map(r=>[r.id,r])),rest=[];
+  // O número da coluna ID pode ser do próprio VERA. Só vale como da base VERA se a posição não desmentir.
+  const near=(line,id)=>{const r=places.get(id),p={lat:veraMarcosNumber(line.lat),lon:veraMarcosNumber(line.lon)};return ![p.lat,p.lon].every(Number.isFinite)||veraMarcosMetres(p,{lat:Number(r.lat),lon:Number(r.lon)})<=30;};
+  const direct=line=>{const id=String(line.id||'').trim();return !sharedId(id)?'':places.has(id)?id:places.has('vera-'+id)&&near(line,'vera-'+id)?'vera-'+id:line.certo===true?id:'';};
+  for(const line of lines){const id=direct(line);if(!id)rest.push(line);else if(ids.has(id))repeated.push(line);else ids.add(id);}
+  const result=veraMarcosMatch(rest,[...places.values()],ids);missing=result.missing;repeated=repeated.concat(result.repeated);
+  // Lista do que o VERA aceitou: a base que já veio do VERA conta como enviada; o resto que estava no app volta a sair.
+  if(accepted){
+   for(const row of pastRows)if(row.id.startsWith('vera-')&&!ids.has(row.id)){ids.add(row.id);base.add(row.id);}
+   const got=new Set([...ids].map(family));pending=pastRows.filter(r=>!got.has(family(r.id)));
+  }
  }else{
   for(const row of pastRows)ids.add(row.id);
   // Cadastro ativo naquela hora e mesclado depois também foi no arquivo.
@@ -2816,10 +2835,12 @@ async function veraMarcosStart(env,db,body){
   .filter(row=>controlDay(row.first)===day&&dayRows.has(row.tree_id)).sort((a,b)=>a.first<b.first?-1:1);
  const limit=Date.parse(at),changed=[...ids].filter(id=>pictures.has(id)&&nowPictures.has(id)&&veraMarcosDiff(pictures.get(id),nowPictures.get(id)).length);
  return {at,ids:[...ids],pictures:id=>pictures.get(id)||nowPictures.get(id)||null,resumo:{
-  takenAt:at,origem:lines?'arquivo':'data',linhas:lines?.length??null,total:ids.size,
+  takenAt:at,origem:accepted&&lines?'vera':lines?'arquivo':'data',linhas:lines?.length??null,total:ids.size,
   baseVera:[...ids].filter(id=>id.startsWith('vera-')).length,campo:[...ids].filter(id=>!id.startsWith('vera-')).length,
   foraDoParque:[...ids].filter(id=>!nowIds.has(id)&&!nowIds.has(family(id))).length,
   naoEncontradas:missing.length,exemplos:missing.slice(0,20).map(line=>({poste:String(line.poste??'').slice(0,40),especie:String(line.especie??'').slice(0,80)})),
+  repetidasNoArquivo:repeated.length,exemplosRepetidas:repeated.slice(0,20).map(line=>({poste:String(line.poste??'').slice(0,40),especie:String(line.especie??'').slice(0,80)})),
+  baseForaDaLista:base.size,aReenviar:pending.map(r=>({id:r.id,especie:String(r.species||'').slice(0,80),poste:String(r.pole||'').slice(0,40),alimentador:r.feeder||''})),
   novas:fresh.length,chegaramDepois:fresh.filter(r=>Date.parse(r.createdAt)<=limit).length,alteradas:changed.length,
   mesmoDia:arrivals.map(({tree_id:id,first})=>{const r=dayRows.get(id);return {id,chegou:first,enviada:sent.has(family(id)),especie:String(r.species||'').slice(0,80),poste:String(r.pole||'').slice(0,40),alimentador:r.feeder||'',inspetor:controlInspector(r)};}),
   baseMudou:Boolean(meta.updatedAt&&Date.parse(meta.updatedAt)>limit)
@@ -2874,6 +2895,20 @@ async function veraMarcosAPI(request,env,db){
   const id=crypto.randomUUID(),marco={id,kind:'inicial',takenAt:start.at,createdAt:new Date().toISOString(),actor:veraMarcosActor(env),info:{origem:start.resumo.origem,arquivoNome:String(body.arquivo||'').slice(0,160),naoEncontradas:start.resumo.naoEncontradas}};
   await veraMarcosSave(db,marco,start.ids.map(tree=>({id:tree,data:{retrato:start.pictures(tree)}})));
   await realtimePublish(env,'vera-marcos');return json({marco:veraMarcosPublic((await veraMarcosList(db)).find(item=>item.id===id))});
+ }
+ // Árvores que o VERA recusou voltam para a próxima extração, sem desfazer o marco das que entraram.
+ if(action==='devolver'){
+  const marco=veraMarcosActive(await veraMarcosList(db)).find(item=>item.id===body?.id),trees=body?.arvores;
+  if(!marco)throw sharedError('Marco não encontrado.',404);
+  if(!Array.isArray(trees)||!trees.length||trees.length>20000||new Set(trees).size!==trees.length||!trees.every(sharedId))throw sharedError('Informe as árvores que deram erro.');
+  const list=JSON.stringify(trees),{n}=await db.prepare('SELECT COUNT(*) n FROM campo_vera_enviadas WHERE marco_id=? AND tree_id IN (SELECT value FROM json_each(?))').bind(marco.id,list).first();
+  if(n!==trees.length)throw sharedError('Alguma destas árvores não está neste marco. Nada foi alterado.',409);
+  const now=new Date().toISOString();
+  await db.batch([
+   db.prepare('DELETE FROM campo_vera_enviadas WHERE marco_id=? AND tree_id IN (SELECT value FROM json_each(?))').bind(marco.id,list),
+   db.prepare("UPDATE campo_vera_marcos SET total=(SELECT COUNT(*) FROM campo_vera_enviadas WHERE marco_id=campo_vera_marcos.id),info=json_set(info,'$.devolvidas',COALESCE(json_extract(info,'$.devolvidas'),0)+?,'$.devolvidasEm',?,'$.devolvidasPor',?) WHERE id=?").bind(n,now,veraMarcosActor(env),marco.id)
+  ]);
+  await realtimePublish(env,'vera-marcos');return json({marco:veraMarcosPublic((await veraMarcosList(db)).find(item=>item.id===marco.id))});
  }
  if(action==='desfazer'){
   const active=veraMarcosActive(await veraMarcosList(db));
