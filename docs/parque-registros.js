@@ -2,7 +2,7 @@
 globalThis.CampoParqueRegistros=(()=>{
  const CAMPO='Campo (prévia)',riscoCore=globalThis.CampoRisco;
  const VERA='Base VERA';
- const filters=[['origem','Origem'],['classe','Classe de risco'],['ano','Ano'],['trecho','Trecho'],['alimentador','Alimentador'],['especie','Espécie'],['acao','Ação sugerida'],['verificacao','Conferência pela foto'],['duplicata','Possível duplicata']];
+ const filters=[['origem','Origem'],['levantamento','Levantamento'],['classe','Classe de risco'],['ano','Ano'],['trecho','Trecho'],['alimentador','Alimentador'],['especie','Espécie'],['acao','Ação sugerida'],['verificacao','Conferência pela foto'],['duplicata','Possível duplicata']];
  const species=t=>String(t.especies||'').split(',').map(s=>s.trim()).filter(Boolean);
  function matches(tree,values,query=''){
   for(const [key] of filters){
@@ -26,14 +26,16 @@ globalThis.CampoParqueRegistros=(()=>{
    ?{lat,lon}:null;
  }
  const missingCoordinates={lat:null,lon:null};
- const baseTree=t=>({...t,...(coordinates(t)||missingCoordinates),origem:t.fonte||VERA});
+ // sv_ = prévia feita por imagem do Street View; deixa de ser prévia quando alguém atualiza e tira a marca da observação.
+ const levantamento=r=>/^sv_/.test(r.id)&&/^\[STREET VIEW/i.test(r.note||'')?'Street View (prévia)':'Campo';
+ const baseTree=t=>({levantamento:'Base VERA',...t,...(coordinates(t)||missingCoordinates),origem:t.fonte||VERA});
  const position=t=>Number.isFinite(t.lat)&&Number.isFinite(t.lon);
- function liveTree(r,referencia){const year=Date.parse(r.createdAt),info=referencia?.alimentadores?.[r.feeder]||{},dap=Number(r.dap)>0?Number(r.dap):Number(r.circ)>0?Number(r.circ)/Math.PI:null,risco=riscoCore.calcular({altura:r.height,distMT:r.mtDistance,distBT:r.btDistance,dap,dapMedido:dap!==null,especie:r.species,alerta:r.note,verificacao:r.review?.verificacao,projecao:/proje|abaixo/i.test(r.position)?'SIM':'',clientes:info.clientes||0,trecho:info.trecho,vendaval:info.vendaval,clientesMax:referencia?.clientesMax});return {...risco,raw:r,qtd:r.count,photoAsset:r.photoAsset,conferencia:r.review,id:r.id,origem:CAMPO,ano:Number.isFinite(year)?new Date(year).getFullYear():'',especies:r.species,poste:r.pole,vao:r.span,alimentador:r.feeder,trecho:info.trecho||'',clientes:info.clientes||0,clientesEstimado:true,semReferencia:!referencia?.alimentadores?.[r.feeder],verificacao:r.review?.verificacao||'NÃO CONFERIDA',dap,origemDap:dap===null?'Sem medição':'Medido em campo',...(coordinates(r)||missingCoordinates),data:Number.isFinite(year)?new Date(year).toLocaleDateString('pt-BR',{timeZone:'America/Rio_Branco'}):'',obsFoto:r.review?.obs||r.note};}
+ function liveTree(r,referencia){const year=Date.parse(r.createdAt),info=referencia?.alimentadores?.[r.feeder]||{},dap=Number(r.dap)>0?Number(r.dap):Number(r.circ)>0?Number(r.circ)/Math.PI:null,risco=riscoCore.calcular({altura:r.height,distMT:r.mtDistance,distBT:r.btDistance,dap,dapMedido:dap!==null,especie:r.species,alerta:r.note,verificacao:r.review?.verificacao,projecao:/proje|abaixo/i.test(r.position)?'SIM':'',clientes:info.clientes||0,trecho:info.trecho,vendaval:info.vendaval,clientesMax:referencia?.clientesMax});return {...risco,raw:r,qtd:r.count,photoAsset:r.photoAsset,conferencia:r.review,id:r.id,origem:CAMPO,levantamento:levantamento(r),ano:Number.isFinite(year)?new Date(year).getFullYear():'',especies:r.species,poste:r.pole,vao:r.span,alimentador:r.feeder,trecho:info.trecho||'',clientes:info.clientes||0,clientesEstimado:true,semReferencia:!referencia?.alimentadores?.[r.feeder],verificacao:r.review?.verificacao||'NÃO CONFERIDA',dap,origemDap:dap===null?'Sem medição':'Medido em campo',...(coordinates(r)||missingCoordinates),data:Number.isFinite(year)?new Date(year).toLocaleDateString('pt-BR',{timeZone:'America/Rio_Branco'}):'',obsFoto:r.review?.obs||r.note};}
  const originalPoint=t=>{const m=/(-?\d+[.,]\d+)\s*;\s*(-?\d+[.,]\d+)/.exec(String(t.coordOriginal||''));return m?{lat:Number(m[1].replace(',','.')),lon:Number(m[2].replace(',','.'))}:null;};
  const baseId=id=>id.startsWith('vera-')?id.slice(5):'';
  function comCampo(b,t,referencia){
   const r=t.raw;
-  const current={campoId:t.id,raw:r,conferencia:r.review,photoAsset:r.photoAsset,
+  const current={campoId:t.id,raw:r,conferencia:r.review,photoAsset:r.photoAsset,levantamento:levantamento(r),
    ...(position(t)?{lat:t.lat,lon:t.lon}:{lat:b.lat,lon:b.lon}),atualizadoEm:r.updatedAt,atualizadoPor:r.actor};
   if(r.veraPositionOnly)return {...b,...current,
    ...(r.pruningPoleChanged?{poste:t.poste}:{}),
