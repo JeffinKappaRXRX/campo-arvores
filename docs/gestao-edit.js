@@ -22,7 +22,7 @@ window.CampoManagementEdit=(()=>{
    for(const f of fields){const label=document.createElement('label');label.textContent=f[1];let input;
     if(['bool','choice','site','network'].includes(f[2])){input=document.createElement('select');const options=f[2]==='network'?[['','Não informado'],['mt','MT'],['bt','BT'],['at','AT']]:f[2]==='site'?[['','Não informado'],['publico','Público — área pública'],['privado','Privado — dentro de terreno particular']]:[['','Não informado'],['sim','Sim'],['nao','Não']];for(const [v,t]of options)input.add(new Option(t,v));}
     else{input=document.createElement(f[2]==='note'?'textarea':'input');if(input.tagName==='INPUT'){input.type=['number','distance','coordinate'].includes(f[2])?'number':'text';if(input.type==='number')input.step='any';}input.maxLength=f[2]==='note'?5000:1000;}
-    input.dataset.editField=f[0];input.value=format(result.record,f);initial[f[0]]=input.value;label.append(input);$('managementEditFields').append(label);
+    input.dataset.editField=f[0];input.value=format(result.record,f);initial[f[0]]=input.value;if(f[0]==='species')window.CampoEspecies?.ligarCampo(input);label.append(input);$('managementEditFields').append(label);
    }
    const highlight=issues.flatMap(key=>({coordinates:['lat','lon'],trunk:['dap','circ'],photos:[],photoReview:[]})[key]||[key]);
    for(const key of highlight){

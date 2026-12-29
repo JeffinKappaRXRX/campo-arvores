@@ -8,7 +8,15 @@
  const rotuloMulti=id=>{const c=[...$(id).querySelectorAll('.msel-lista input:checked')];$(id).querySelector('summary').textContent=!c.length?'Todos':c.length===1?c[0].nextElementSibling.textContent:c.length+' marcadas';};
  const marcaMulti=(id,valores)=>{$(id).querySelectorAll('.msel-lista input').forEach(i=>{i.checked=valores.includes(i.value);});rotuloMulti(id);};
  const feedback=text=>{$('feedback').textContent=text||'';$('feedback').hidden=!text;};
- async function api(path,body,signal){const r=await fetch(path,{method:body===undefined?'GET':'POST',cache:'no-store',credentials:'same-origin',headers:body===undefined?undefined:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:signal||AbortSignal.timeout(90000)});let d;try{d=await r.json();}catch{throw Error('Resposta inválida do servidor. Tente novamente.');}if(!r.ok){if(r.status===401||r.status===403&&path.startsWith('/api/control/'))lock();throw Object.assign(Error(d.error||'Consulta não concluída.'),{status:r.status});}return d;}
+ async function api(path,body,signal){const r=await fetch(path,{method:body===undefined?'GET':'POST',cache:'no-store',credentials:'same-origin',headers:body===undefined?undefined:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:signal||AbortSignal.timeout(90000)});let d;try{d=await r.json();}catch{throw Error('Resposta inválida do servidor. Tente novamente.');}if(!r.ok){if(r.status===401||r.status===403&&path.startsWith('/api/control/'))lock();throw Object.assign(Error(d.error||'Consulta não concluída.'),{status:r.status});}return body===undefined?especiesVera(path,d):d;}
+ // Existentes aparecem com o nome do VERA; o registro salvo não é alterado.
+ function especiesVera(path,d){
+  const E=window.CampoEspecies;
+  if(!E||!d||!/^\/api\/control\/(data|tree|map|suggestions|corrections)(\?|$)/.test(path))return d;
+  for(const alvo of [d,d.map].filter(Boolean))for(const key of ['records','items','points'])if(Array.isArray(alvo[key]))alvo[key]=alvo[key].map(E.exibir);
+  if(d.record)d.record=E.exibir(d.record);
+  return d;
+ }
  function lock(){window.CampoManagementEdit?.close();window.CampoTreeHistory?.close();authorized=false;window.dispatchEvent(new Event('campo-control-logout'));stopLive();loadSerial++;loadController?.abort();loadController=null;lastDataAt=0;revision='';state=null;globalTreeTotal=null;$('headerTreeTotal').querySelector('strong').textContent='—';selected.clear();photoCache.clear();$('workspace').hidden=true;$('loginPanel').hidden=false;$('logout').hidden=true;$('refresh').hidden=true;$('live').textContent='Entre como administrador';window.CampoControlMap?.stop();if($('deleteDialog').open)$('deleteDialog').close();if($('recordDialog').open)$('recordDialog').close();if($('photoDialog').open)$('photoDialog').close();}
  async function session(){try{const d=await api('/api/auth/status');if(!d.admin){lock();$('authStatus').textContent=d.authenticated?'Sua conta é de inspetor. Use o aplicativo de campo; este painel é exclusivo do administrador.':'Entre com seu usuário e senha de administrador.';return false;}authorized=true;$('loginPanel').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;$('refresh').hidden=false;$('live').textContent='Conectado · '+(d.user?.name||'Administrador');window.CampoControlMap?.start();await load();connectLive();void auxiliary();return true;}catch(e){lock();$('authStatus').textContent=e.message;return false;}}
  function params(){const p=new URLSearchParams({page:String(page)});for(const k of filterKeys){if(multiKeys.includes(k))marcados(k).forEach(v=>p.append(k,v));else if($(k).value)p.set(k,$(k).value);}if($('query').value.trim())p.set('q',$('query').value.trim());window.CampoControlMap?.appendParams(p);return p;}
@@ -131,6 +139,7 @@
   if(!driveAvailable)notes.push('Drive indisponível, exportação gerada com a base VERA e os cadastros da base central');
   return notes;
  }
+ const especiesNota=e=>e?[fmt(e.trocadas)+' com a espécie trocada para o nome do VERA',...(e.semNome?[fmt(e.semNome)+' sem nome igual no VERA']:[])]:[];
  function exportBusy(busy,canCancel=false){
   exporting=busy;
   $('exportAllBases').disabled=$('exportVeraZip').disabled=busy;
@@ -153,11 +162,11 @@
     throw Error(error?.error||'Não foi possível gerar a exportação.');
    }
    const count=key=>Number(response.headers.get('X-Campo-'+key))||0;
-   const blob=await response.blob();
+   const especies=CampoEspecies.padronizarCsv(await response.text());
    if(!authorized)return;
-   downloadExport(blob,filename+'.csv');
+   downloadExport(new Blob([especies.csv],{type:'text/csv;charset=utf-8'}),filename+'.csv');
    const counts={adjustable:count('Distance-Adjustable'),review:count('Distance-Review'),missing:count('Distance-Missing')};
-   status.textContent=exportNotes(count('Record-Count'),unit,counts,response.headers.get('X-Campo-Archive-Available')!=='0').join(' · ')+'.';
+   status.textContent=exportNotes(count('Record-Count'),unit,counts,response.headers.get('X-Campo-Archive-Available')!=='0').concat(especiesNota(especies)).join(' · ')+'.';
   }catch(e){status.textContent=e.message;}
   finally{exportBusy(false);}
  }
@@ -186,7 +195,7 @@
      if(data.error)throw Error(data.error);
      downloadExport(data.archive,filename+(data.parts>1?'-parte-'+data.parts:'')+'.zip');
      const notes=exportNotes(data.total,unit,data.counts,data.driveAvailable);
-     notes.push(fmt(data.saved)+' fotos no ZIP');
+     notes.push(...especiesNota(data.especies),fmt(data.saved)+' fotos no ZIP');
      if(data.parts>1)notes.push('dividido em '+data.parts+' partes: extraia todas na mesma pasta (a planilha está na última)');
      if(data.remote)notes.push(fmt(data.remote)+' fotos acessíveis por link externo');
      if(data.missing)notes.push(fmt(data.missing)+' arquivos de foto indisponíveis');
