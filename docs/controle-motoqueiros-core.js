@@ -35,7 +35,9 @@
    const old=best.get(post);if(old&&old.day<=day)return;
    best.set(post,{post,day,actor,source});
   };
-  for(const r of records){const actor=who(r.actor);if(actor)take(postId(r.pole),dayOf(r.createdAt),actor,'cadastro');}
+  for(const r of records){const actor=who(r.actor);if(actor)take(postId(r.pole),dayOf(/^sv_/.test(r.id)&&r.updatedAt?r.updatedAt:r.createdAt),actor,'cadastro');}
+  // Conferir em campo uma prévia de Street View vale como levantamento do poste.
+  for(const a of answers){if(a.answer!=='existe'||!(a.treeIds||[]).some(id=>/^sv_/.test(id)))continue;const actor=who(a.actorName||a.actor);if(actor)take(postId(a.post),dayOf(a.createdAt),actor,'previa_confirmada');}
   for(const a of answers){if(a.answer!=='nao_existe'||a.confirmationMode==='admin_remote')continue;const actor=who(a.actorName||a.actor);if(actor)take(postId(a.post),dayOf(a.createdAt),actor,'nao_existe');}
   const out=[];
   for(const item of best.values()){

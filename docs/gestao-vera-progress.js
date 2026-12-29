@@ -600,7 +600,7 @@
    if(quantity!==null)point.expected=Math.max(point.expected??0,quantity);
   }
   return [...groups.values()].map(point=>{
-   const comparison=core.pruningComparison(point.post,point.expected,mapped?.trees??null,mapped?.complete===true);
+   const comparison=core.pruningComparison(point.post,point.expected,conferidos()?.trees??null,mapped?.complete===true);
    const status=point.post?comparison.pointMapped===true?'Mapeado (100%)':
     comparison.pointMapped===false?'A mapear':'A verificar':'Sem ID de poste';
    const mappedLabel=comparison.mapped===null||comparison.pointMapped===null?'—':(mapped.complete?'':'≥ ')+comparison.mapped;
@@ -689,8 +689,16 @@
   renderPruning();
   return mappedRequest;
  }
+ // Postes mapeados sem as prévias de Street View; refaz só quando a base ou o parque mudam.
+ let semPrevia=null;
+ function conferidos(){
+  const R=window.CampoParqueRegistros,trees=window.CampoParque?.unifiedSnapshot?.()?.trees;
+  if(!mapped||!R?.semPrevias||!trees?.length)return mapped;
+  if(semPrevia?.mapped!==mapped||semPrevia.trees!==trees)semPrevia={mapped,trees,out:{...mapped,trees:R.semPrevias(mapped.trees,trees,core.pruningPostId)}};
+  return semPrevia.out;
+ }
  let lastCoverage=[];
- window.GestaoVeraBridge={get coverage(){return lastCoverage;},get pruning(){return pruning;},get mapped(){return mapped;},get park(){return park;},loadPruning:force=>{openPruning(force);},load:force=>load(force)};
+ window.GestaoVeraBridge={get coverage(){return lastCoverage;},get pruning(){return pruning;},get mapped(){return conferidos();},get park(){return park;},loadPruning:force=>{openPruning(force);},load:force=>load(force)};
  function openPruning(force=false){
   void loadPruning(force);
   void loadPruningMapped(force);

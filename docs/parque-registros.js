@@ -26,8 +26,8 @@ globalThis.CampoParqueRegistros=(()=>{
    ?{lat,lon}:null;
  }
  const missingCoordinates={lat:null,lon:null};
- // sv_ = prévia feita por imagem do Street View; deixa de ser prévia quando alguém atualiza e tira a marca da observação.
- const levantamento=r=>/^sv_/.test(r.id)&&/^\[STREET VIEW/i.test(r.note||'')?'Street View (prévia)':'Campo';
+ // sv_ = prévia feita por imagem do Street View; deixa de ser prévia quando alguém da equipe atualiza a ficha.
+ const levantamento=r=>/^sv_/.test(r.id)&&(!r.actor||/^administrador/i.test(r.actor))?'Street View (prévia)':'Campo';
  const baseTree=t=>({levantamento:'Base VERA',...t,...(coordinates(t)||missingCoordinates),origem:t.fonte||VERA});
  const position=t=>Number.isFinite(t.lat)&&Number.isFinite(t.lon);
  function liveTree(r,referencia){const year=Date.parse(r.createdAt),info=referencia?.alimentadores?.[r.feeder]||{},dap=Number(r.dap)>0?Number(r.dap):Number(r.circ)>0?Number(r.circ)/Math.PI:null,risco=riscoCore.calcular({altura:r.height,distMT:r.mtDistance,distBT:r.btDistance,dap,dapMedido:dap!==null,especie:r.species,alerta:r.note,verificacao:r.review?.verificacao,projecao:/proje|abaixo/i.test(r.position)?'SIM':'',clientes:info.clientes||0,trecho:info.trecho,vendaval:info.vendaval,clientesMax:referencia?.clientesMax});return {...risco,raw:r,qtd:r.count,photoAsset:r.photoAsset,conferencia:r.review,id:r.id,origem:CAMPO,levantamento:levantamento(r),ano:Number.isFinite(year)?new Date(year).getFullYear():'',especies:r.species,poste:r.pole,vao:r.span,alimentador:r.feeder,trecho:info.trecho||'',clientes:info.clientes||0,clientesEstimado:true,semReferencia:!referencia?.alimentadores?.[r.feeder],verificacao:r.review?.verificacao||'NÃO CONFERIDA',dap,origemDap:dap===null?'Sem medição':'Medido em campo',...(coordinates(r)||missingCoordinates),data:Number.isFinite(year)?new Date(year).toLocaleDateString('pt-BR',{timeZone:'America/Rio_Branco'}):'',obsFoto:r.review?.obs||r.note};}
@@ -45,5 +45,8 @@ globalThis.CampoParqueRegistros=(()=>{
   // O risco e as duplicatas usam o nome original; só a exibição e os filtros usam o nome do VERA.
   const vera=t=>{const E=globalThis.CampoEspecies,novo=E&&t.especies?species(t).map(E.nome).join(', '):t.especies;return novo===t.especies?t:{...t,especies:novo,especieOriginal:t.especies};};
   return [...atual,...novas].map(vera);}
- return {liveTree,merge,baseTree,matches,filters,species};
+ // Prévia de Street View é cadastro de árvore, mas o poste só conta como mapeado depois da conferência em campo.
+ const previa=t=>t.levantamento==='Street View (prévia)';
+ function semPrevias(byPost,trees,postId){const out=new Map(byPost);for(const t of trees||[]){if(!previa(t))continue;const post=postId(t.poste);if(!out.has(post))continue;const n=out.get(post)-1;if(n>0)out.set(post,n);else out.delete(post);}return out;}
+ return {previa,semPrevias,liveTree,merge,baseTree,matches,filters,species};
 })();
