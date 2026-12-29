@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const docs=path.join(__dirname,'../docs'),E=require('../docs/especies-vera.js');
-for(const [de,para] of Object.entries({'Goiti · Moquilea tomentosa Benth.':'OITI','Goiti':'OITI','Azeitoneira':'JAMBOLAO','JAMELÃO':'JAMBOLAO','3 JAMBO':'JAMBO','PALMEIRAs':'PALMEIRA','IPÊ ROSA':'IPÊ','Pau-ferro':'PAU FERRO','Açaizeiro':'ACAI','Pitanga':'PITANGUEIRA','Cajaseira':'CAJAZEIRA','embaúba':'EMBAUBA','Pata de-vaca · Bauhinia × blakeana Dunn':'PATA DE VACA','mangueira, MANGUEIRA':'MANGUEIRA'}))assert.equal(E.resolver(de).nome,para,de);
+for(const [de,para] of Object.entries({'Goiti · Moquilea tomentosa Benth.':'OITI','Goiti':'OITI','AZEITONA-PRETA':'JAMBOLAO','IPÊ DE JARDIM':'IPE MIRIM','Azeitoneira':'JAMBOLAO','JAMELÃO':'JAMBOLAO','3 JAMBO':'JAMBO','PALMEIRAs':'PALMEIRA','IPÊ ROSA':'IPÊ','Pau-ferro':'PAU FERRO','Açaizeiro':'ACAI','Pitanga':'PITANGUEIRA','Cajaseira':'CAJAZEIRA','embaúba':'EMBAUBA','Pata de-vaca · Bauhinia × blakeana Dunn':'PATA DE VACA','mangueira, MANGUEIRA':'MANGUEIRA'}))assert.equal(E.resolver(de).nome,para,de);
 for(const nome of E.CATALOGO)assert.equal(E.nome(nome),nome,nome);
 // Duvidosos nunca são trocados sozinhos.
 for(const de of ['Apuí','Faveira','Bordão','Castanhola','Mulateiro · Pentaclethra macroloba (Willd.) Kuntze','Embauba, ipê','Sisal'])assert.equal(E.nome(de),de,de);
