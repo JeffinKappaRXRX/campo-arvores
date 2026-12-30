@@ -8,7 +8,15 @@
  const rotuloMulti=id=>{const c=[...$(id).querySelectorAll('.msel-lista input:checked')];$(id).querySelector('summary').textContent=!c.length?'Todos':c.length===1?c[0].nextElementSibling.textContent:c.length+' marcadas';};
  const marcaMulti=(id,valores)=>{$(id).querySelectorAll('.msel-lista input').forEach(i=>{i.checked=valores.includes(i.value);});rotuloMulti(id);};
  const feedback=text=>{$('feedback').textContent=text||'';$('feedback').hidden=!text;};
- async function api(path,body,signal){const r=await fetch(path,{method:body===undefined?'GET':'POST',cache:'no-store',credentials:'same-origin',headers:body===undefined?undefined:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:signal||AbortSignal.timeout(90000)});let d;try{d=await r.json();}catch{throw Error('Resposta inválida do servidor. Tente novamente.');}if(!r.ok){if(r.status===401||r.status===403&&path.startsWith('/api/control/'))lock();throw Object.assign(Error(d.error||'Consulta não concluída.'),{status:r.status});}return d;}
+ async function api(path,body,signal){const r=await fetch(path,{method:body===undefined?'GET':'POST',cache:'no-store',credentials:'same-origin',headers:body===undefined?undefined:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:signal||AbortSignal.timeout(90000)});let d;try{d=await r.json();}catch{throw Error('Resposta inválida do servidor. Tente novamente.');}if(!r.ok){if(r.status===401||r.status===403&&path.startsWith('/api/control/'))lock();throw Object.assign(Error(d.error||'Consulta não concluída.'),{status:r.status});}return body===undefined?especiesVera(path,d):d;}
+ // Existentes aparecem com o nome do VERA; o registro salvo não é alterado.
+ function especiesVera(path,d){
+  const E=window.CampoEspecies;
+  if(!E||!d||!/^\/api\/control\/(data|tree|map|suggestions|corrections)(\?|$)/.test(path))return d;
+  for(const alvo of [d,d.map].filter(Boolean))for(const key of ['records','items','points'])if(Array.isArray(alvo[key]))alvo[key]=alvo[key].map(E.exibir);
+  if(d.record)d.record=E.exibir(d.record);
+  return d;
+ }
  function lock(){window.CampoManagementEdit?.close();window.CampoTreeHistory?.close();authorized=false;window.dispatchEvent(new Event('campo-control-logout'));stopLive();loadSerial++;loadController?.abort();loadController=null;lastDataAt=0;revision='';state=null;globalTreeTotal=null;$('headerTreeTotal').querySelector('strong').textContent='—';selected.clear();photoCache.clear();$('workspace').hidden=true;$('loginPanel').hidden=false;$('logout').hidden=true;$('refresh').hidden=true;$('live').textContent='Entre como administrador';window.CampoControlMap?.stop();if($('deleteDialog').open)$('deleteDialog').close();if($('recordDialog').open)$('recordDialog').close();if($('photoDialog').open)$('photoDialog').close();}
  async function session(){try{const d=await api('/api/auth/status');if(!d.admin){lock();$('authStatus').textContent=d.authenticated?'Sua conta é de inspetor. Use o aplicativo de campo; este painel é exclusivo do administrador.':'Entre com seu usuário e senha de administrador.';return false;}authorized=true;$('loginPanel').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;$('refresh').hidden=false;$('live').textContent='Conectado · '+(d.user?.name||'Administrador');window.CampoControlMap?.start();await load();connectLive();void auxiliary();void window.CampoMarcosVera?.refresh();return true;}catch(e){lock();$('authStatus').textContent=e.message;return false;}}
  function params(){const p=new URLSearchParams({page:String(page)});for(const k of filterKeys){if(multiKeys.includes(k))marcados(k).forEach(v=>p.append(k,v));else if($(k).value)p.set(k,$(k).value);}if($('query').value.trim())p.set('q',$('query').value.trim());window.CampoControlMap?.appendParams(p);return p;}
@@ -68,7 +76,7 @@
  function bindRecords(root){root.querySelectorAll('[data-record]').forEach(b=>b.onclick=()=>void openRecord(b.dataset.record));}
  async function openRecord(id){if(!authorized)return;if(window.CampoTreeHistory?.pick(id))return;const serial=++photoSerial;$('recordDialog').showModal();$('recordTitle').textContent='Carregando cadastro…';$('recordBody').textContent='';$('recordPhotos').textContent='';$('photoStatus').textContent='';try{const {record:r}=await api('/api/control/tree?id='+encodeURIComponent(id));if(serial!==photoSerial||!authorized)return;$('recordTitle').textContent=(r.species||'Árvore')+' · '+(r.pole||r.id);const fields=[['ID',r.id],['Alimentador',r.feeder],['Poste',r.pole],['Vão MT',r.span],['Local da árvore',({publico:'Público',privado:'Privado'})[r.treeSite]||'Não informado'],['Inspetor do levantamento',r.collectionInspector||r.inspector],['Último editor',r.lastInspector||r.sharedActor||r.inspector],['Altura',r.height?' '+r.height+' m':'—'],['DAP',r.dap?r.dap+' cm':'—'],['CAP',r.circ?r.circ+' cm':'—'],...['mt','bt','at'].map(k=>['Copa → '+k.toUpperCase(),r[k+'Distance']!==''&&r[k+'Distance']!=null?fmt(Number(r[k+'Distance'])*100)+' cm':'Não medida']),['Poda',r.poda||'Não avaliada'],['Posição',r.position],['Latitude / longitude',r.lat+', '+r.lon],['OS',r.os],['Criado',stamp(r.createdAt)],['Atualizado',stamp(r.updatedAt)],['Origem',(r.repositorySources||[]).join(' + ')],['Observação',r.note]];$('recordBody').innerHTML='<div class="detail-grid">'+fields.map(([name,value])=>'<div class="detail-field"><span>'+esc(name)+'</span><strong>'+esc(value??'—')+'</strong></div>').join('')+'</div>'+(r.missingFields.length?'<p>Preenchimento pendente: '+esc(r.missingFields.join(', '))+'</p>':'');
  window.CampoParque?.liveDetails?.(r.id,$('recordBody'));const locate=document.createElement('button');locate.type='button';locate.textContent='Ver no mapa';locate.onclick=()=>{$('recordDialog').close();window.CampoControlMap?.locateInspection(r);};$('recordBody').append(locate);window.CampoTreeHistory?.mount(r,$('recordBody'));if(window.CampoQualityAdmin&&r.adminClassification!=='homologacao'){const dispatch=document.createElement('button');dispatch.type='button';dispatch.textContent='Voltar a campo';dispatch.onclick=()=>{$('recordDialog').close();$('qualityAudit').scrollIntoView({block:'start'});void window.CampoQualityAdmin.openRecord(r.id);};$('recordBody').append(dispatch);}const remove=document.createElement('button');remove.type='button';remove.className='danger';remove.textContent='Excluir cadastro, pasta e Excel';remove.onclick=()=>{$('recordDialog').close();reviewDelete([r]);};$('recordBody').append(remove);
- const folder=r.folderUrl||r.photoReference;try{const url=new URL(folder);if(url.protocol==='https:'&&['drive.google.com','docs.google.com'].includes(url.hostname)){const link=document.createElement('a');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';link.className='button-link';link.textContent='Abrir pasta / fotos ↗';$('recordBody').append(link);}}catch{}
+ const folder=r.folderUrl||r.photoReference;try{const url=new URL(folder);if(url.protocol==='https:'&&['drive.google.com','docs.google.com','energisa-my.sharepoint.com'].includes(url.hostname)){const link=document.createElement('a');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';link.className='button-link';link.textContent='Abrir pasta / fotos ↗';$('recordBody').append(link);}}catch{}
  const refs=r.photos.filter(p=>p.assetId);if(refs.length){for(const [i,p]of refs.entries()){const button=document.createElement('button');button.type='button';button.textContent='Foto '+(i+1);button.onclick=()=>void showPhoto(r,p,serial,button,true);$('recordPhotos').append(button);if(i===0)void showPhoto(r,p,serial,button,false);}}else $('photoStatus').textContent=r.photos.length?'Fotos disponíveis na pasta do cadastro.':'Sem fotos vinculadas.';
  }catch(e){if(serial===photoSerial)$('recordBody').textContent=e.message;}}
  async function showPhoto(r,p,serial,button,expand){button.disabled=true;try{const key=r.id+':'+p.assetId+':'+r.updatedAt;let image=photoCache.get(key);if(!image){image=(await api('/api/shared/photo?id='+encodeURIComponent(r.id)+'&asset='+encodeURIComponent(p.assetId))).image;if(!/^data:image\/(?:jpe?g|png|webp);base64,[a-z0-9+/=]+$/i.test(image))throw Error('Foto inválida.');photoCache.set(key,image);while(photoCache.size>6)photoCache.delete(photoCache.keys().next().value);}if(serial!==photoSerial||!authorized)return;button.innerHTML='<img alt="Foto da árvore" src="'+image+'">';if(expand){$('largePhoto').src=image;$('largePhoto').classList.remove('zoomed');$('photoDialog').showModal();}}catch(e){if(serial===photoSerial)$('photoStatus').textContent=e.message;}finally{button.disabled=false;}}
@@ -132,6 +140,7 @@
   if(!driveAvailable)notes.push('Drive indisponível, exportação gerada com a base VERA e os cadastros da base central');
   return notes;
  }
+ const especiesNota=e=>e?[fmt(e.trocadas)+' com a espécie trocada para o nome do VERA',...(e.semNome?[fmt(e.semNome)+' sem nome igual no VERA']:[])]:[];
  function exportBusy(busy,canCancel=false){
   exporting=busy;
   $('exportAllBases').disabled=$('exportVeraZip').disabled=busy;
@@ -152,11 +161,11 @@
     const data=await api(window.CampoMarcosVera.path(query));
     if(!authorized)return;
     if(!data.rows.length){status.textContent=semNovas(data);return;}
-    const blob=new Blob([window.CampoMarcosVera.csvText([data.headers,...data.rows.map(row=>row.values)])],{type:'text/csv;charset=utf-8'});
+    const especies=CampoEspecies.padronizarLinhas(data.headers,data.rows.map(row=>row.values)),blob=new Blob([window.CampoMarcosVera.csvText([data.headers,...especies.rows])],{type:'text/csv;charset=utf-8'});
     // Primeiro registra, depois entrega: sem registro, a mesma árvore sairia de novo.
     await window.CampoMarcosVera.register({registro:data},'csv');
     downloadExport(blob,filename+'.csv');
-    status.textContent=[...exportNotes(data.rows.length,unit,data.counts,data.driveAvailable),'marco registrado'].join(' · ')+'.';
+    status.textContent=[...exportNotes(data.rows.length,unit,data.counts,data.driveAvailable),...especiesNota(especies),'marco registrado'].join(' · ')+'.';
     return;
    }
    const response=await fetch('/api/control/export?'+query,{cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(120000)});
@@ -165,11 +174,11 @@
     throw Error(error?.error||'Não foi possível gerar a exportação.');
    }
    const count=key=>Number(response.headers.get('X-Campo-'+key))||0;
-   const blob=await response.blob();
+   const especies=CampoEspecies.padronizarCsv(await response.text());
    if(!authorized)return;
-   downloadExport(blob,filename+'.csv');
+   downloadExport(new Blob([especies.csv],{type:'text/csv;charset=utf-8'}),filename+'.csv');
    const counts={adjustable:count('Distance-Adjustable'),review:count('Distance-Review'),missing:count('Distance-Missing')};
-   status.textContent=exportNotes(count('Record-Count'),unit,counts,response.headers.get('X-Campo-Archive-Available')!=='0').join(' · ')+'.';
+   status.textContent=exportNotes(count('Record-Count'),unit,counts,response.headers.get('X-Campo-Archive-Available')!=='0').concat(especiesNota(especies)).join(' · ')+'.';
   }catch(e){status.textContent=e.message;}
   finally{exportBusy(false);}
  }
@@ -210,7 +219,7 @@
      }
      downloadExport(data.archive,filename+(data.parts>1?'-parte-'+data.parts:'')+'.zip');
      const notes=exportNotes(data.total,unit,data.counts,data.driveAvailable);
-     notes.push(fmt(data.saved)+' fotos no ZIP');
+     notes.push(...especiesNota(data.especies),fmt(data.saved)+' fotos no ZIP');
      if(data.parts>1)notes.push('dividido em '+data.parts+' partes: extraia todas na mesma pasta (a planilha está na última)');
      if(data.remote)notes.push(fmt(data.remote)+' fotos acessíveis por link externo');
      if(data.missing)notes.push(fmt(data.missing)+' arquivos de foto indisponíveis');

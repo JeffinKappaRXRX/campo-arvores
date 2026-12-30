@@ -5,6 +5,8 @@ window.CampoMarcosVera=(()=>{
  const $=id=>document.getElementById(id),fmt=n=>new Intl.NumberFormat('pt-BR').format(n||0);
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const stamp=v=>v?new Date(v).toLocaleString('pt-BR',{timeZone:'America/Rio_Branco',dateStyle:'short',timeStyle:'short'}):'';
+ // Quem lê a lista é o VERA: a espécie sai com o nome do catálogo dele.
+ const nome=v=>window.CampoEspecies?window.CampoEspecies.nome(v):v;
  const plural=(n,one,many)=>fmt(n)+' '+(n===1?one:many);
  let marcos=[],published=false,seen=false,serial=0,checked=null;
  async function api(path,body){
@@ -28,14 +30,19 @@ window.CampoMarcosVera=(()=>{
    +(m.arquivo&&!m.undoneAt?'<button type="button" data-marco-baixar="'+esc(m.id)+'">Baixar de novo</button> ':'')+(m===marco?'<button type="button" data-marco-desfazer="'+esc(m.id)+'">Desfazer</button>':'')+'</td></tr>').join('')+'</tbody></table>':'<p class="small">Nenhuma extração registrada.</p>';
  }
  async function count(){
-  const run=++serial,note=$('marcoNovas');note.textContent='';$('marcoRepetidas').hidden=true;
+  const run=++serial,note=$('marcoNovas');note.textContent='';$('exportPreviasLabel').hidden=true;$('marcoRepetidas').hidden=true;
   if(!last()||!seen)return;
   note.textContent='Contando as árvores novas…';
   try{
    const data=await api('/novas');if(run!==serial)return;
    note.textContent=data.pendentes?plural(data.pendentes,'árvore nova desde então.','árvores novas desde então.'):'Nenhuma árvore nova desde então.';
+   previews(data.previas);
    repeated(data.repetidas);
   }catch(e){if(run===serial)note.textContent=e.message;}
+ }
+ function previews(n=0){
+  $('exportPreviasLabel').hidden=!n||$('exportWhich').value!=='novas';$('exportPreviasLabel').dataset.total=n;
+  $('exportPreviasTexto').textContent='Levar também '+plural(n,'prévia do Street View','prévias do Street View')+', com medidas estimadas pela imagem. Se ficarem de fora, continuam novas.';
  }
  function repeated(list=[]){
   $('marcoRepetidas').hidden=!list.length;if(!list.length)return;
@@ -163,13 +170,13 @@ window.CampoMarcosVera=(()=>{
   try{
    const {total,arvores}=await api('/alteradas');
    if(!total){status.textContent='Nenhuma árvore já enviada mudou depois.';return;}
-   const rows=arvores.flatMap(t=>t.campos.map(c=>[t.treeId,t.poste,t.alimentador,t.especie,c.campo,c.antes,c.agora]));
+   const rows=arvores.flatMap(t=>t.campos.map(c=>[t.treeId,t.poste,t.alimentador,nome(t.especie),c.campo,...(c.campo==='Espécie'?[nome(c.antes),nome(c.agora)]:[c.antes,c.agora])]));
    download(new Blob([csvText([['ID DA ARVORE','POSTE','ALIMENTADOR','ESPECIE','CAMPO','COMO FOI AO VERA','COMO ESTA HOJE'],...rows])],{type:'text/csv;charset=utf-8'}),'arbora-vera-atualizacoes-'+acre(Date.now()).slice(0,10)+'.csv');
    status.textContent=plural(total,'árvore já enviada mudou depois. A lista foi baixada.','árvores já enviadas mudaram depois. A lista foi baixada.');
   }catch(e){status.textContent=e.message;}
  }
  function start({download,redownload}){
-  $('exportWhich').onchange=()=>{$('exportWhich').dataset.touched='1';};
+  $('exportWhich').onchange=()=>{$('exportWhich').dataset.touched='1';previews(Number($('exportPreviasLabel').dataset.total)||0);};
   $('marcoArquivo').onchange=()=>{reset();const file=$('marcoArquivo').files[0];if(file?.lastModified)$('marcoQuando').value=acre(file.lastModified);$('marcoStatus').textContent=file?'A data veio do arquivo. Corrija se a extração foi em outra hora.':'';};
   $('marcoQuando').oninput=reset;
   $('marcoConferir').onclick=()=>void preview();$('marcoGravar').onclick=()=>void saveInitial();$('marcoAlteradas').onclick=()=>void changed(download);
@@ -178,5 +185,5 @@ window.CampoMarcosVera=(()=>{
   if(typeof IntersectionObserver==='function'){const observer=new IntersectionObserver(items=>{if(items.some(i=>i.isIntersecting)){observer.disconnect();show();}});observer.observe($('exportacao-vera'));}else show();
   window.addEventListener('campo-control-logout',()=>{serial++;marcos=[];published=false;reset();paint();});
  }
- return {start,refresh,isNew,register,repeated,csvText,lines,path:query=>base+'/novas?'+query};
+ return {start,refresh,isNew,register,repeated,csvText,lines,path:query=>base+'/novas?'+query+($('exportPrevias').checked?'':'&previas=0')};
 })();

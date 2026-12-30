@@ -7,6 +7,8 @@ Em **Extrair template VERA**, "Só árvores novas" leva apenas o que ainda não 
 - **Marco inicial:** de preferência pelo relatório diário de árvores do VERA, que traz o ID do ÁRBORA na observação: o que está nele conta como enviado e o resto volta a sair. Também pela planilha `template-vera.xlsx` da última extração ou pela data e hora dela. Sem a planilha, a API reconstitui o parque naquela hora por `shared_changes`.
 - **Mesma árvore não vai duas vezes:** `campo_vera_enviadas` tem o ID como chave primária, e a gravação é atômica. O registro acontece antes de o arquivo ser entregue. Se o download falhar, use "Baixar de novo".
 - **Desfazer:** só o marco mais recente, quando o arquivo não foi carregado no VERA.
+- **Prévias do Street View** (`sv_`, ainda sem conferência da equipe): vão junto por padrão, com a quantidade na tela. Desmarcadas, ficam de fora e continuam novas. Prévia já enviada e depois conferida entra na lista das que mudaram, sem sair de novo.
+- **Espécie:** CSV, ZIP e lista das que mudaram saem com o nome do VERA (`especies-vera.js`). O marco guarda o que está na ficha.
 - **Já enviadas que mudaram:** saem em uma lista CSV à parte, com o valor enviado e o atual.
 - **API:** `backend/vera-marcos.js`, no ramo `claude/arbora-marcos-vera-api`, em `/api/control/vera-marcos`. Duas tabelas novas, criadas no primeiro uso, e uma linha em `controlAPI`. Não altera cadastros, usuários nem a exportação existente.
 - **Ordem:** publicar a API antes do painel. Sem ela, o painel esconde os marcos e extrai como antes.

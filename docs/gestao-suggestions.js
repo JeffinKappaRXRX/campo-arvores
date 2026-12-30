@@ -60,7 +60,7 @@
    const chosen=approval(item);
    for(const choice of result.choices){
     const li=document.createElement('li');
-    li.textContent=choice.name+(choice.score==null?'':' · afinidade '+choice.score.toLocaleString('pt-BR',{style:'percent',maximumFractionDigits:1}));
+    li.textContent=choice.name+(choice.detalhe?' ('+choice.detalhe+')':'')+(choice.score==null?'':' · afinidade '+choice.score.toLocaleString('pt-BR',{style:'percent',maximumFractionDigits:1}));
     if(item.editable)li.append(button(chosen?.name===choice.name?'Retirar aprovação':'Aprovar',()=>{
      if(job)return;
      if(chosen?.name===choice.name)approved.delete(item.id);else{
@@ -211,8 +211,8 @@
  }
  function choice(result){
   const {scientificNameWithoutAuthor,scientificName,commonNames}=result.species||{};
-  const name=[commonNames?.[0],scientificNameWithoutAuthor||scientificName].filter(Boolean).join(' · ').trim().slice(0,160);
-  return name?{name,score:Number.isFinite(result.score)?result.score:null}:null;
+  const completo=[commonNames?.[0],scientificNameWithoutAuthor||scientificName].filter(Boolean).join(' · ').trim().slice(0,160),name=window.CampoEspecies?.nome(completo)||completo;
+  return name?{name,detalhe:name===completo?'':completo,score:Number.isFinite(result.score)?result.score:null}:null;
  }
  async function identifyOne(item,signal){
   const form=new FormData(),paths=item.photos;

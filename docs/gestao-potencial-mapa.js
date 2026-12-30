@@ -72,7 +72,7 @@
  const noTrees=[];
  const bridge=()=>window.GestaoVeraBridge;
  function unifiedTrees(){return window.CampoParque?.unifiedSnapshot?.()?.trees||noTrees;}
- function treePostCounts(trees){const out=new Map();for(const t of trees){const post=C.postId(t.poste);if(post)out.set(post,(out.get(post)||0)+Math.max(1,Number(t.qtd)||1));}return out;}
+ function treePostCounts(trees){const out=new Map();for(const t of trees){if(window.CampoParqueRegistros?.previa?.(t))continue;const post=C.postId(t.poste);if(post)out.set(post,(out.get(post)||0)+Math.max(1,Number(t.qtd)||1));}return out;}
  function ensure(force=false){
   const b=bridge();if(!b||!allowed())return;
   if(force||!requested){requested=true;b.load?.(force);b.loadPruning(force);}

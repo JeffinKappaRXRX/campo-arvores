@@ -1,0 +1,14 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const docs=path.join(__dirname,'../docs'),src=fs.readFileSync(path.join(docs,'parque-registros.js'),'utf8');
+const ctx=vm.createContext({console,Intl,Date,Map,Set});ctx.globalThis=ctx;ctx.window=ctx;ctx.CampoRisco={calcular:()=>({}),duplicatas:()=>new Map()};
+vm.runInContext(src+';globalThis.R=typeof CampoParqueRegistros!=="undefined"?CampoParqueRegistros:R;',ctx);const R=ctx.R;
+const t=(id,actor,pole)=>R.liveTree({id,actor,pole,createdAt:'2026-08-01T17:00:00Z',species:'IPÊ'},null);
+const a=t('sv_1_1','Administrador · importação','10'),b=t('sv_2_1','Lucivaldo','20'),c=t('x','Lucivaldo','10');
+assert(R.previa(a));assert(!R.previa(b));assert(!R.previa(c));
+const id=String;assert.deepEqual([...R.semPrevias(new Map([['10',2],['20',1]]),[a,b,c],id)],[['10',1],['20',1]]);
+assert.deepEqual([...R.semPrevias(new Map([['10',1]]),[a],id)],[]);
+const K=require('../docs/controle-motoqueiros-core.js'),base={actors:['Lucivaldo'],start:'2026-12-01',end:'2026-12-31',dayOf:v=>v.slice(0,10),postId:id};
+assert.equal(K.measure({...base,records:[{id:'sv_2_1',actor:'Lucivaldo',pole:'20',createdAt:'2026-08-01T00:00:00Z',updatedAt:'2026-12-30T00:00:00Z'}]}).length,1);
+assert.equal(K.measure({...base,answers:[{answer:'existe',treeIds:['sv_1_1'],actorName:'Lucivaldo',post:'10',createdAt:'2026-12-30T00:00:00Z'}]}).length,1);
+assert.equal(K.measure({...base,answers:[{answer:'existe',treeIds:['x'],actorName:'Lucivaldo',post:'10',createdAt:'2026-12-30T00:00:00Z'}]}).length,0);
+console.log('PASS: prévia não conta como mapeada; conferência conta para o motoqueiro.');

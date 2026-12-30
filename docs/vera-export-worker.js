@@ -1,6 +1,6 @@
 'use strict';
 const version=new URL(self.location.href).search;
-importScripts('vendor/fflate.js'+version,'exports.js'+version);
+importScripts('vendor/fflate.js'+version,'exports.js'+version,'especies-vera.js'+version);
 
 const mimeExtensions={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
 const encoder=new TextEncoder();
@@ -110,6 +110,10 @@ async function exportPackage(source){
   }
   postMessage({progress:{processed,total:rows.length,saved}});
  }
+ // ESPECIE sai com o nome popular exato do VERA; a aba Espécies mostra o que foi trocado e o que falta.
+ const especies=CampoEspecies.padronizarLinhas(headers,template.rows);
+ template.rows=especies.rows;
+ sheets.push({name:'Espécies',headers:['Nome no ÁRBORA','Nome no VERA','Árvores','Situação'],rows:especies.conferencia,links:[]});
  add('template-vera.xlsx',CampoExports.workbook(sheets),true);
  const csv='\uFEFF'+[headers,...template.rows].map(row=>row.map(csvCell).join(';')).join('\r\n')+'\r\n';
  add('template-vera.csv',encoder.encode(csv),true);
@@ -122,13 +126,14 @@ async function exportPackage(source){
   'Fotos históricas com cópia local são miniaturas VERA. A aba Fotos mantém o link do original, quando disponível.',
   'Registros com fotos disponíveis apenas por link precisam de internet e da permissão da pasta de origem.',
   'O CSV mantém os mesmos campos do template. Os caminhos locais só funcionam junto da pasta extraída.',
+  'A coluna ESPECIE sai com o nome do VERA. A aba Espécies mostra o nome original e as árvores ainda sem nome igual no VERA: '+especies.semNome+'.',
   'Unidade de DT BT, DT MT e DT AT: '+unit+'.',
   'Fotos incluídas: '+saved+'. Só por link: '+remote+'. Arquivos indisponíveis: '+missing+'. Cadastros sem fotos listadas: '+noPhotos+'.',
   ...(!driveAvailable?['O índice do Google Drive não respondeu. O pacote foi montado com os dados disponíveis no VERA e na base central.']:[])
  ];
  add('LEIA-ME.txt',encoder.encode(info.join('\r\n')),true);
  const archive=closePart(true);
- return {archive,parts:part,saved,remote,missing,noPhotos,total:rows.length,counts,driveAvailable,...(data.base&&{registro:{base:data.base,headers,unit,rows}})};
+ return {archive,parts:part,saved,remote,missing,noPhotos,total:rows.length,counts,driveAvailable,especies:{semNome:especies.semNome,trocadas:especies.trocadas},...(data.base&&{registro:{base:data.base,headers,unit,rows}})};
 }
 
 onmessage=async ({data})=>{
