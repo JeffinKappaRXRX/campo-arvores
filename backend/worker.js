@@ -2737,19 +2737,22 @@ function veraMarcosNear(fresh,sentRows){
  const found=CampoRisco.duplicatas(fresh.filter(valid).map(point),sentRows.filter(valid).map(point).map(p=>({...p,pontos:[{lat:p.lat,lon:p.lon}]})),3);
  return fresh.filter(r=>found.has(r.id)).map(r=>({id:r.id,especie:r.species||'',poste:String(r.pole||''),alimentador:r.feeder||'',igualA:found.get(r.id).id,metros:Math.round(found.get(r.id).m*10)/10}));
 }
+// Prévia feita por imagem do Street View: segue a regra do painel e deixa de ser prévia quando alguém da equipe atualiza a ficha.
+const veraMarcosPreview=(r,record)=>{const actor=record?.sharedActor||record?.lastInspector||record?.inspector;return /^sv_/.test(r.id)&&(!actor||/^administrador/i.test(actor));};
 async function veraMarcosNew(env,db,params){
  const options=veraMarcosOptions(params),active=veraMarcosActive(await veraMarcosList(db));
  if(!active.length)throw sharedError('Defina primeiro o marco inicial: qual foi a última extração enviada ao VERA.',409);
  const data=await controlUniverse(env,false,true),{family,sent}=await veraMarcosSent(db);
  const everything=await veraMarcosPark(env,data,new URLSearchParams(),true),pending=everything.filter(r=>!sent.has(family(r.id)));
  const chosen=new Set([...params.keys()].some(key=>key==='parkQuery'||key.startsWith('park.'))?(await veraMarcosPark(env,data,params)).map(r=>r.id):pending.map(r=>r.id));
+ const records=new Map(data.records.map(r=>[r.id,r])),preview=r=>veraMarcosPreview(r,records.get(r.id)),onlyChecked=params.get('previas')==='0';
  const rows=pending.filter(r=>{
-  if(!chosen.has(r.id))return false;
+  if(!chosen.has(r.id)||onlyChecked&&preview(r))return false;
   const day=controlExportDay(r.createdAt);
   return (!options.from&&!options.to)||Boolean(day&&(!options.from||day>=options.from)&&(!options.to||day<=options.to));
  });
  const {headers,all,counts}=controlExportTable(rows,{...options,archive:veraMarcosArchive(data),manifest:true}),pictures=veraMarcosPictures(rows,data);
- return {base:active[0].id,headers,unit:options.unit,counts,driveAvailable:data.archive.available,pendentes:pending.length,
+ return {base:active[0].id,headers,unit:options.unit,counts,driveAvailable:data.archive.available,pendentes:pending.length,previas:pending.filter(preview).length,
   repetidas:veraMarcosNear(rows,everything.filter(r=>sent.has(family(r.id)))),
   rows:all.map(row=>({...row,retrato:pictures.get(row.id)}))};
 }

@@ -51,6 +51,13 @@ assert.deepEqual((await get('/novas'+query)).data.rows.map(r=>r.id).sort(),['atr
 assert.deepEqual((await get('/novas'+query+'&to=2026-12-16')).data.rows.map(r=>r.id),['atrasada']);
 const partial=(await get('/novas'+query+'&parkQuery=Jambo')).data;assert.deepEqual(partial.rows.map(r=>r.id),['atrasada']);assert.equal(partial.pendentes,2);
 
+// Prévia do Street View vai no template como as outras; dá para deixar de fora, e ela continua nova. Conferida pela equipe, deixa de ser prévia.
+save('sv_10_1',{species:'Ipê',pole:'P10',lat:-9.95,lon:-67.86},'2026-12-29T12:00:00.000Z');sql.prepare("UPDATE shared_trees SET actor='Administrador · importação' WHERE id='sv_10_1'").run();
+save('sv_11_1',{species:'Ipê',pole:'P11',lat:-9.96,lon:-67.87},'2026-12-29T12:00:00.000Z');
+const withPreview=(await get('/novas'+query)).data,noPreview=(await get('/novas'+query+'&previas=0')).data;
+assert.deepEqual([withPreview.rows.length,withPreview.previas,withPreview.pendentes],[4,1,4]);assert.deepEqual(noPreview.rows.map(r=>r.id).sort(),['atrasada','nova','sv_11_1']);assert.deepEqual([noPreview.previas,noPreview.pendentes],[1,4],'a prévia deixada de fora continua nova');
+sql.prepare("DELETE FROM shared_trees WHERE id LIKE 'sv_%'").run();
+
 const register=(extraction,id)=>post('/registrar',{id,base:extraction.base,headers:extraction.headers,rows:extraction.rows,options:{unit:'cm',formato:'zip'}});
 assert.equal((await register({...partial,rows:[]},'marco-0')).status,400);
 const second=(await register(partial,'marco-1')).data.marco;assert.equal(second.total,1);assert.equal(second.arquivo,true);
