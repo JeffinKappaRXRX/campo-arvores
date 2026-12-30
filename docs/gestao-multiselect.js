@@ -6,6 +6,7 @@ const GestaoMulti = (() => {
  const selected=select=>[...select.selectedOptions].map(option=>option.value).filter(Boolean);
  const controls=new WeakMap();
  let bound=false;
+ const VISIBLE=300;
  function mount(select,label,emptyLabel='Todos') {
   if(controls.has(select))return controls.get(select);
   if(!bound){
@@ -29,13 +30,24 @@ const GestaoMulti = (() => {
   }else select.after(menu);
   const title=menu.querySelector('summary'), query=menu.querySelector('input'), list=menu.querySelector('.msel-lista');
   query.setAttribute('aria-label','Buscar em '+label);
+  // As caixinhas são montadas ao abrir o menu, no máximo VISIBLE por vez: listas de milhares de chaves não pesam na página.
+  let entries=[],captionOf=new Map(),token=null;
+  const matching=()=>{const text=searchKey(query.value.trim());return text?entries.filter(entry=>(entry.key??=searchKey(entry.caption)).includes(text)):entries;};
   function filter(){
-   const text=searchKey(query.value.trim());
-   for(const item of list.children)item.hidden=!searchKey(item.textContent).includes(text);
+   if(!menu.open){list.replaceChildren();return;}
+   const marked=new Set(selected(select)),found=matching(),checks=document.createDocumentFragment();
+   const shown=found.length>VISIBLE?[...found.filter(entry=>marked.has(entry.value)),...found.filter(entry=>!marked.has(entry.value))].slice(0,VISIBLE):found;
+   for(const {value,caption} of shown){
+    const item=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span');
+    input.type='checkbox';input.value=value;input.checked=marked.has(value);text.textContent=caption;
+    item.append(input,text);checks.append(item);
+   }
+   if(found.length>shown.length){const more=document.createElement('small');more.textContent='Mais '+(found.length-shown.length).toLocaleString('pt-BR')+' opções: digite para encontrar.';checks.append(more);}
+   list.replaceChildren(checks);
   }
   function paint(){
    const values=selected(select);
-   title.textContent=values.length===0?emptyLabel:values.length===1?[...select.selectedOptions].find(x=>x.value)?.textContent:values.length+' selecionados';
+   title.textContent=values.length===0?emptyLabel:values.length===1?captionOf.get(values[0])??values[0]:values.length+' selecionados';
    const marked=new Set(values);
    for(const input of list.querySelectorAll('input'))input.checked=marked.has(input.value);
   }
@@ -49,7 +61,7 @@ const GestaoMulti = (() => {
    if(option){option.selected=event.target.checked;changed();}
   });
   menu.querySelector('[data-all]').onclick=()=>{
-   const shown=new Set([...list.children].filter(x=>!x.hidden).map(x=>x.firstChild.value));
+   const shown=new Set(matching().map(entry=>entry.value));
    for(const option of select.options)if(shown.has(option.value))option.selected=true;
    changed();
   };
@@ -57,27 +69,26 @@ const GestaoMulti = (() => {
   query.oninput=filter;
   menu.addEventListener('keydown',event=>{if(event.key==='Escape'){menu.open=false;title.focus();event.stopPropagation();}});
   menu.addEventListener('toggle',()=>{
-   if(!menu.open)return;
+   if(!menu.open){query.value='';list.replaceChildren();return;}
+   filter();
    const pop=menu.querySelector('.msel-pop'); pop.classList.remove('align-end');
    if(pop.getBoundingClientRect().right>window.innerWidth-12)pop.classList.add('align-end');
    query.focus();
   });
   select.addEventListener('change',paint);
   const control={set(pairs,values=selected(select)){
-   const token=JSON.stringify(pairs);
-   if(list.dataset.values!==token){
-    list.dataset.values=token;
-    const options=document.createDocumentFragment(),checks=document.createDocumentFragment();
+   const next=JSON.stringify(pairs);
+   if(token!==next){
+    token=next;entries=[];captionOf=new Map();
+    const options=document.createDocumentFragment();
     options.append(new Option('Todos',''));
     const seen=new Set(values);
     for(const [value,caption] of pairs){
      if(!value)continue;
      options.append(new Option(caption,value,false,seen.has(String(value))));
-     const item=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span');
-     input.type='checkbox';input.value=value;text.textContent=caption;
-     item.append(input,text);checks.append(item);
+     entries.push({value:String(value),caption:String(caption)});captionOf.set(String(value),String(caption));
     }
-    select.replaceChildren(options);list.replaceChildren(checks);filter();
+    select.replaceChildren(options);filter();
    }else{
     const wanted=new Set(values.map(String));
     for(const option of select.options)option.selected=wanted.has(option.value);

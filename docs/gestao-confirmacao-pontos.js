@@ -4,6 +4,7 @@
 (()=>{
  const C=window.CampoPotencialMO,$=id=>document.getElementById(id);
  if(!C||typeof GestaoMulti==='undefined')return;
+ let onScreen=false,answersText='';
  const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const num=(value,digits=0)=>new Intl.NumberFormat('pt-BR',{minimumFractionDigits:digits,maximumFractionDigits:digits}).format(value||0);
  const pct=(a,b)=>b?num(100*a/b,1)+'%':'—';
@@ -19,13 +20,17 @@
  let request=null;
  async function loadAnswers(force=false){
   if(request||store.loaded&&!force||!window.CampoControl?.authorized?.())return request;
+  let changed=true;
   request=window.CampoControl.api('/api/vera/pruning-answers').then(r=>{
+   const text=JSON.stringify([r.answers,r.routes,r.routePosts,r.history]);
+   changed=text!==answersText||!store.loaded||Boolean(store.error);answersText=text;
+   if(!changed){store.at=new Date();return;}
    const before=new Set([...store.answers.values()].map(a=>a.id));
    store.answers=new Map((r.answers||[]).map(a=>[String(a.post),a]));
    if(store.loaded)for(const a of store.answers.values())if(!before.has(a.id))store.fresh.set(a.id,Date.now());
    store.at=new Date();store.routes=r.routes||[];store.routePosts=new Map(r.routePosts||[]);store.history=r.history||0;store.loaded=true;store.error='';
   }).catch(error=>{store.error=/desconhecida|404|não encontrad/i.test(error.message)?'A API de confirmação ainda não foi publicada.':error.message;store.loaded=true;})
-   .finally(()=>{request=null;window.dispatchEvent(new Event('gestao-vera-data'));});
+   .finally(()=>{request=null;if(changed)window.dispatchEvent(new Event('gestao-vera-data'));else paintReading();});
   return request;
  }
  window.GestaoPruningAnswers.load=loadAnswers;
@@ -129,6 +134,9 @@
     const res=a.answer==='existe'?`✓ <b>${num(a.trees)}</b> árvore(s)`:a.answer==='nao_existe'?'✕ não existe mais':`? não conseguiu ver${a.reason?' · '+esc(a.reason):''}`;
     return `<tr${isNew?' style="background:#e7f7ea"':''}><td>${isNew?'🆕 ':''}${esc(new Date(a.createdAt).toLocaleString('pt-BR',{...tz,day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}))}</td><td>${esc(a.actorName||'—')}</td><td>${esc(p.id)}</td><td>${res}</td><td>${esc(p.municipality||'')} · ${esc(p.feeder)} / ${esc(p.block||'')}</td><td>${a.confirmationMode==='admin_remote'?'Administrativa':a.distance!=null?esc(a.distance)+' m':'—'}</td><td><button type="button" class="secondary" data-focus="${esc(p.post)}">Ver no mapa</button></td></tr>`;}).join('')+'</tbody></table>':
    `<p class="small">${store.error||'Nenhuma confirmação de campo registrada ainda nos pontos deste recorte.'}</p>`;
+  paintReading();
+ }
+ function paintReading(){
   $('cpLive').textContent=store.at?`· atualiza sozinho a cada 45 s · última leitura ${store.at.toLocaleTimeString('pt-BR',{timeZone:'America/Rio_Branco'})}`:'';
  }
  function paintTree(){
@@ -162,9 +170,9 @@
   const url=URL.createObjectURL(new Blob(['﻿'+rows.map(r=>r.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
   const a=document.createElement('a');a.href=url;a.download='arbora-confirmacao-pontos-poda.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
  };
- window.addEventListener('gestao-vera-data',()=>{clearTimeout(panel._t);panel._t=setTimeout(render,120);});
- window.addEventListener('campo-control-logout',()=>{store.answers=new Map();store.routes=[];store.routePosts=new Map();store.loaded=false;sig='';points=[];view=null;$('cpTree').innerHTML='';$('cpSummary').innerHTML='';});
- new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting))render();},{rootMargin:'300px'}).observe(panel);
+ window.addEventListener('gestao-vera-data',()=>{if(!onScreen)return;clearTimeout(panel._t);panel._t=setTimeout(render,120);});
+ window.addEventListener('campo-control-logout',()=>{store.answers=new Map();store.routes=[];store.routePosts=new Map();store.loaded=false;answersText='';sig='';points=[];view=null;$('cpTree').innerHTML='';$('cpSummary').innerHTML='';});
+ new IntersectionObserver(entries=>{onScreen=entries.at(-1).isIntersecting;if(onScreen)render();},{rootMargin:'300px'}).observe(panel);
  setTimeout(()=>{if(window.CampoControl?.authorized?.())void loadAnswers();},4000);
  // Tempo real: relê as respostas do campo a cada 45 s com a página aberta (e ao voltar para a aba).
  setInterval(()=>{if(!document.hidden&&window.CampoControl?.authorized?.())void loadAnswers(true);},45000);

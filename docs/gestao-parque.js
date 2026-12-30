@@ -8,21 +8,22 @@
  const PRESETS=[['Críticas e altas',{classe:'CRÍTICO + ALTO'}],['Lista SEMEIA',{acao:'Supressão (com compensação SEMEIA)',verificacao:'CONFIRMADA'}],['Revisar em campo',{classe:'REVISAR EM CAMPO'}],['Todas as árvores',{}]];
  const SEMEIA='Supressão (com compensação SEMEIA)',PAGE=50,PAINEL_VERA='https://claude.ai/artifact/VHG4J3L4xLVK1sLqbDy2p7';
  const NETWORK_IDS=[['poste','ID do poste'],['vao','ID do vão']];
- const photos=new Map();const CAMPO='Campo (prévia)';let base=[],live=[],mergedIds=new Set(),liveRevision='',referencia=null,map=null,group=null,renderer=null,trees=[],generation=null,updatedAt=null,filters={},query='',page=0,timer=null,loading=false,liveRequest=0,exportSession=0,sort={key:'prioridade',dir:-1};
+ const photos=new Map();const CAMPO='Campo (prévia)';let base=[],live=[],liveRaw=null,liveText='',lastLiveAt=0,mergedIds=new Set(),liveRevision='',referencia=null,map=null,group=null,renderer=null,trees=[],generation=null,updatedAt=null,filters={},query='',page=0,timer=null,loading=false,liveRequest=0,exportSession=0,sort={key:'prioridade',dir:-1};
  let countsByFeeder=null,baseLoaded=false,liveLoaded=false,liveIndex=new Map(),liveMapRevision=0;
  const api=(path,body)=>window.CampoControl.api(path,body);
  const allowed=()=>window.CampoControl?.authorized?.();
  const position=t=>Number.isFinite(Number(t.lat))&&Number.isFinite(Number(t.lon))&&t.lat!==null&&t.lat!=='';
+ const COLLATOR=new Intl.Collator('pt-BR');
  let extraFilter=null;
  const matches=t=>CampoParqueRegistros.matches(t,filters,query)&&(!extraFilter||extraFilter(t));
  const filtered=()=>trees.filter(matches);
- function options(key){if(key==='classe')return ['CRÍTICO + ALTO',...CLASSES.map(([c])=>c)];const set=new Set();for(const t of trees)for(const v of key==='especie'?species(t):[t[key]])if(v!==null&&v!==undefined&&v!=='')set.add(String(v));return [...set].sort((a,b)=>a.localeCompare(b,'pt-BR'));}
+ function options(key){if(key==='classe')return ['CRÍTICO + ALTO',...CLASSES.map(([c])=>c)];const set=new Set();for(const t of trees)for(const v of key==='especie'?species(t):[t[key]])if(v!==null&&v!==undefined&&v!=='')set.add(String(v));return [...set].sort(COLLATOR.compare);}
  function paintFilters(){for(const root of document.querySelectorAll('[data-parque-filters]')){root.innerHTML=FILTERS.map(([key,name])=>'<label>'+esc(name)+'<select data-filter="'+key+'"><option value="">Todos</option>'+[...new Set([...options(key),...(filters[key]?[filters[key]]:[])])].map(v=>'<option value="'+esc(v)+'" '+(filters[key]===v?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>').join('')+'<label>Buscar<input data-parque-query type="search" value="'+esc(query)+'" placeholder="ID, chave, poste, vão, espécie" autocomplete="off"></label>';root.querySelectorAll('[data-filter]').forEach(s=>s.onchange=()=>{filters[s.dataset.filter]=s.value;changed();});root.querySelectorAll('[data-parque-query]').forEach(i=>i.oninput=()=>{query=i.value.trim();clearTimeout(timer);timer=setTimeout(()=>changed(i),250);});}}
  function changed(keep){page=0;liveMapRevision++;for(const s of document.querySelectorAll('[data-filter]'))s.value=filters[s.dataset.filter]||'';for(const i of document.querySelectorAll('[data-parque-query]'))if(i!==keep)i.value=query;paint();}
  // Árvore desenhada no canvas: aguenta milhares de pontos e mantém a área de clique do círculo.
- const TREE=CampoTreeMapIcon.path(false);let TreeMarker=null,treePaths=null;
- function treeMarker(ll,options){if(!TreeMarker)TreeMarker=L.CircleMarker.extend({_updatePath(){const r=this._renderer;if(!r._drawing||this._empty())return;const c=r._ctx,p=this._point,s=this._radius/12*1.15;c.save();c.translate(p.x-12*s,p.y-12*s);c.scale(s,s);treePaths||=[new Path2D(TREE),new Path2D(CampoTreeMapIcon.path(true))];const shape=treePaths[Number(this.options.grouped)];c.lineWidth=2.2;c.lineJoin='round';c.strokeStyle='#fff';c.stroke(shape);c.fillStyle=this.options.fillColor;c.fill(shape);c.restore();}});return new TreeMarker(ll,options);}
- let mapMarkers=null,mapTreeQuery=null,mapTimer=0;
+ const TREE=CampoTreeMapIcon.path(false);let TreeMarker=null;
+ function treeMarker(ll,options){if(!TreeMarker)TreeMarker=L.CircleMarker.extend({_updatePath(){const r=this._renderer;if(!r._drawing||this._empty())return;GestaoGrupos.stamp(r._ctx,this._point,this._radius,{grouped:this.options.grouped,fill:this.options.fillColor});}});return new TreeMarker(ll,options);}
+ let mapMarkers=null,mapTreeQuery=null,mapFieldQuery=null,mapTimer=0;
  function parquePin(t){
   const color=COLORS[t.classe]||'#8c9a92',strong=ORDER[t.classe]<=1,grouped=CampoTreeMapIcon.grouped(t,true);
   return treeMarker([Number(t.lat),Number(t.lon)],{renderer,radius:strong?11:8,fillColor:color,grouped})
@@ -31,15 +32,25 @@
  }
  function paintViewport(){
   if(!mapMarkers||!allowed())return;
-  if(!$('showVera')?.checked){mapMarkers.clear();return;}
-  const visible=mapTreeQuery?.(map.getBounds().pad(.3))||[];
-  visible.sort((a,b)=>(ORDER[b.classe]??9)-(ORDER[a.classe]??9));
-  mapMarkers.update(new Map(visible.filter(t=>window.CampoControlMap?.matchesRouteTree?.(t)!==false).map(t=>[t.id,t])));
+  // O mapa decide se mostra uma a uma ou agrupadas junto com as inspeções do campo.
+  if(window.CampoControlMap?.drawTrees)window.CampoControlMap.drawTrees();
+  else paintTrees(veraInView(map.getBounds().pad(.15)));
+ }
+ function veraInView(bounds){
+  if(!mapTreeQuery||!allowed()||!$('showVera')?.checked)return [];
+  return mapTreeQuery(bounds).filter(t=>window.CampoControlMap?.matchesRouteTree?.(t)!==false);
+ }
+ // null enquanto as inspeções do campo ainda não chegaram: o mapa usa a resposta do servidor.
+ function fieldInView(bounds){return mapFieldQuery&&liveLoaded&&allowed()?mapFieldQuery(bounds):null;}
+ function paintTrees(list){
+  if(!mapMarkers||!allowed())return;
+  if(!list.length){mapMarkers.clear();return;}
+  mapMarkers.update(new Map([...list].sort((a,b)=>(ORDER[b.classe]??9)-(ORDER[a.classe]??9)).map(t=>[t.id,t])));
  }
  function paintMap(list){
   if(!mapMarkers)return;
   mapTreeQuery=CampoMapViewport.points(list.filter(t=>t.origem!==CAMPO&&position(t)));
-  window.CampoControlMap?.repaintTrees?.();
+  mapFieldQuery=CampoMapViewport.points(list.filter(t=>t.origem===CAMPO&&position(t)));
   paintViewport();
  }
  function metrics(list){const chaves=new Map();for(const t of list)if(t.classe==='CRÍTICO'&&t.chave)chaves.set(t.chave,Number(t.clientes||0));const n=f=>list.filter(f).length;return [['Árvores no filtro',fmt(list.length),fmt(n(t=>t.origem!==CAMPO))+' da base VERA + '+fmt(n(t=>t.origem===CAMPO))+' do campo'],['Críticas',fmt(n(t=>t.classe==='CRÍTICO')),'alto dano provável em chave de muitos clientes'],['Altas',fmt(n(t=>t.classe==='ALTO')),'alcançam a rede ou confirmadas pela foto'],['Revisar em campo',fmt(n(t=>t.classe==='REVISAR EM CAMPO')),'cálculo alto, mas a foto não sustenta'],['Supressões SEMEIA',fmt(n(t=>t.acao===SEMEIA&&t.verificacao==='CONFIRMADA')),'confirmadas pela foto'],['Clientes nas chaves críticas',fmt([...chaves.values()].reduce((a,b)=>a+b,0)),'a jusante, sem repetir chave']];}
@@ -102,7 +113,9 @@
   }
   window.dispatchEvent(new Event('campo-unified-data'));
  }
- async function loadLive(){if(!allowed())return;const request=++liveRequest;try{const d=await api('/api/vera/live');if(request!==liveRequest||!allowed())return;live=(d.records||[]).map(liveTree);liveLoaded=true;mergedIds=new Set([...(d.merged||[]).map(r=>r.sourceId),...(d.deleted||[])]);merge();paintFilters();paint();}catch(e){if(request===liveRequest&&allowed())$('riscoUpdated').textContent='Prévia das inspeções indisponível: '+e.message;}}
+ // Resumo do conteúdo: se nada mudou no servidor, nada é recalculado nem redesenhado.
+ function signature(value){const text=JSON.stringify(value);let a=5381,b=52711;for(let i=0;i<text.length;i++){const c=text.charCodeAt(i);a=(a*33)^c|0;b=(b*31)^c|0;}return text.length+':'+a+':'+b;}
+ async function loadLive(){if(!allowed())return;const request=++liveRequest;try{const d=await api('/api/vera/live');if(request!==liveRequest||!allowed())return;lastLiveAt=Date.now();const text=signature([generation,d.records,d.merged,d.deleted]);if(liveLoaded&&text===liveText)return;liveText=text;liveRaw=d.records||[];live=liveRaw.map(liveTree);liveLoaded=true;mergedIds=new Set([...(d.merged||[]).map(r=>r.sourceId),...(d.deleted||[])]);merge();paintFilters();paint();}catch(e){if(request===liveRequest&&allowed())$('riscoUpdated').textContent='Prévia das inspeções indisponível: '+e.message;}}
  async function load(){if(!allowed()||loading)return;loading=true;try{const d=await api('/api/vera/trees'+(generation?'?since='+encodeURIComponent(generation):''));if(d.unchanged)return;base=(d.trees||[]).map(baseTree);referencia=d.referencia||null;live=live.map(t=>liveTree(t.raw));generation=d.generation;updatedAt=d.updatedAt;baseLoaded=true;merge();$('riscoEmpty').hidden=base.length>0;$('riscoUpdated').textContent=updatedAt?'Base atualizada em '+new Date(updatedAt).toLocaleString('pt-BR',{timeZone:'America/Rio_Branco'}):'';paintFilters();paintPilot();paint();void loadLive();}catch(e){$('riscoUpdated').textContent='Base VERA indisponível: '+e.message;}finally{loading=false;}}
  async function poll(){if(document.hidden||!allowed()||!navigator.onLine)return;try{const m=await api('/api/vera/meta');if(m.generation!==generation)await load();const r=await api('/api/control/revision'),stamp=r.revision+'|'+(m.reviews||'');if(stamp!==liveRevision){liveRevision=stamp;await loadLive();}}catch{}}
  function attach(leaflet){
@@ -115,9 +128,9 @@
  }
  function clearFilters(){filters={};query='';changed();}
  function setup(){const bar=$('riscoPresets');if(bar){bar.innerHTML=PRESETS.map(([name],i)=>'<button type="button" data-preset="'+i+'">'+esc(name)+'</button>').join('');bar.querySelectorAll('[data-preset]').forEach(b=>b.onclick=()=>{filters={...PRESETS[Number(b.dataset.preset)][1]};query='';changed();});}$('showVera').onchange=paintViewport;$('parqueFit').onclick=fitFiltered;$('parqueClear').onclick=clearFilters;$('riscoExport').onclick=exportCsv;const template=$('riscoExportTemplate');if(template)template.onclick=()=>{$('exportScope').value='filtered';};$('riscoDossie').onclick=()=>void dossier();$('riscoMap').onclick=()=>{location.hash='mapa';fitFiltered();};$('riscoPrevious').onclick=()=>{page=Math.max(0,page-1);paintTable(filtered());};$('riscoNext').onclick=()=>{page++;paintTable(filtered());};$('painelVera').href=PAINEL_VERA;paintFilters();setInterval(()=>void poll(),60000);}
- function stop(){liveRequest++;exportSession++;$('riscoExport').disabled=false;$('riscoExportStatus').textContent='';trees=[];base=[];live=[];mergedIds.clear();liveRevision='';referencia=null;generation=null;countsByFeeder=null;baseLoaded=liveLoaded=false;photos.clear();liveIndex.clear();liveMapRevision++;clearTimeout(mapTimer);mapTreeQuery=null;mapMarkers?.clear();}
+ function stop(){liveRequest++;exportSession++;$('riscoExport').disabled=false;$('riscoExportStatus').textContent='';trees=[];base=[];live=[];mergedIds.clear();liveRevision='';referencia=null;generation=null;liveRaw=null;liveText='';countsByFeeder=null;baseLoaded=liveLoaded=false;photos.clear();liveIndex.clear();liveMapRevision++;clearTimeout(mapTimer);mapTreeQuery=mapFieldQuery=null;mapMarkers?.clear();}
  const liveById=id=>liveIndex.get(id);
  function liveDetails(id,root){const t=liveById(id);if(!t)return;const box=document.createElement('div');box.className='live-risk';box.innerHTML='<strong>'+(t.verificacao==='NÃO CONFERIDA'?'Risco em prévia: ':'Risco conferido pela foto: ')+esc(t.classe)+'</strong><span class="class-tag" style="border-color:'+(COLORS[t.classe]||'#8c9a92')+'">prioridade '+fmt(t.prioridade)+'</span><p>'+esc(t.motivo||'Sem alcance da rede pelos dados informados.')+'</p><p>Ação sugerida: '+esc(t.acao)+'. '+(t.campoId?'Clientes a jusante da chave: '+fmt(t.clientes)+'.':t.semReferencia?'Alimentador fora da base de chaves: a prioridade pode estar subestimada.':'Clientes estimados pelo alimentador: '+fmt(t.clientes)+'.')+(t.verificacao==='NÃO CONFERIDA'?' Calculado com os dados do campo, sem conferência pela foto.':'')+'</p>'+(t.duplicataDe?'<p class="dup">Possível duplicata do registro '+esc(t.duplicataDe)+', a '+esc(t.duplicataM)+' m e da mesma espécie. Confira antes de contar as duas.</p>':'')+(t.conferencia?'<p>'+esc(t.verificacao)+' por '+esc(t.conferencia.actor)+' em '+esc(new Date(t.conferencia.updated_at).toLocaleString('pt-BR',{timeZone:'America/Rio_Branco'}))+(t.conferencia.obs?': '+esc(t.conferencia.obs):'')+'.</p>':'')+'<label>Observação da conferência<input data-review-obs maxlength="300" value="'+esc(t.conferencia?.obs||'')+'" placeholder="Opcional: o que a foto mostra" autocomplete="off"></label><div class="review-actions"><button type="button" class="primary" data-review="CONFIRMADA">Foto confirma árvore junto à rede</button><button type="button" data-review="NÃO CONFIRMADA">Foto não sustenta</button>'+(t.conferencia?'<button type="button" class="quiet" data-review="">Desfazer conferência</button>':'')+'</div><p class="review-status" role="status"></p>';box.querySelectorAll('[data-review]').forEach(b=>b.onclick=async()=>{const status=box.querySelector('.review-status');for(const x of box.querySelectorAll('[data-review]'))x.disabled=true;try{const d=await api('/api/vera/review',{id,verificacao:b.dataset.review,obs:box.querySelector('[data-review-obs]').value});live=live.map(x=>x.id===id?liveTree({...x.raw,review:d.review}):x);merge();paintFilters();paint();box.remove();liveDetails(id,root);}catch(e){status.textContent=e.message;for(const x of box.querySelectorAll('[data-review]'))x.disabled=false;}});root.prepend(box);}
- window.CampoParque={setExtraFilter(fn){if(extraFilter===fn)return;extraFilter=typeof fn==='function'?fn:null;page=0;liveMapRevision++;if(trees.length)paint();},filteredTrees:()=>allowed()?filtered():[],treeCounts:()=>allowed()?countsByFeeder:null,repaintRouteTrees:paintViewport,cycleMode(on){if(!group)return;if(on)group.remove();else group.addTo(map);},unifiedSnapshot:()=>allowed()?{trees,catalogReady:Boolean(generation),mergedIds:[...mergedIds],updatedAt}:null,refresh:loadLive,attach,load,stop,clearFilters,exportFilters:()=>({values:{...filters},query}),openTree,readCurrentTrees,filtered,liveDetails,liveColor:id=>COLORS[liveById(id)?.classe]||null,liveVisible:id=>{const t=liveById(id);return t?!t.campoId&&matches(t):true;},liveSignature:()=>liveMapRevision};
+ window.CampoParque={setExtraFilter(fn){if(extraFilter===fn)return;extraFilter=typeof fn==='function'?fn:null;page=0;liveMapRevision++;if(trees.length)paint();},filteredTrees:()=>allowed()?filtered():[],treeCounts:()=>allowed()?countsByFeeder:null,repaintRouteTrees:paintViewport,veraInView,fieldInView,paintTrees,refreshSoon(){if(Date.now()-lastLiveAt>=45000)void poll();},liveRecords:()=>allowed()&&liveLoaded?liveRaw:null,cycleMode(on){if(!group)return;if(on)group.remove();else group.addTo(map);},unifiedSnapshot:()=>allowed()?{trees,catalogReady:Boolean(generation),mergedIds:[...mergedIds],updatedAt}:null,refresh:loadLive,attach,load,stop,clearFilters,exportFilters:()=>({values:{...filters},query}),openTree,readCurrentTrees,filtered,liveDetails,liveColor:id=>COLORS[liveById(id)?.classe]||null,liveVisible:id=>{const t=liveById(id);return t?!t.campoId&&matches(t):true;},liveSignature:()=>liveMapRevision};
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',setup);else setup();
 })();

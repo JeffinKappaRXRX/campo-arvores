@@ -23,6 +23,8 @@ panel.attach(map,ring=>{area=ring;});panel.visible(true);panel.render([],46000,n
 function choose(id,values){const select=w.document.getElementById(id);for(const option of select.options)option.selected=values.includes(option.value);select.dispatchEvent(new w.Event('change',{bubbles:true}));}
 function lastMove(){return calls.filter(c=>['single','multiple'].includes(c[0])).at(-1);}
 choose('terrAsset',['cruzeta']);
+const orgMenu=w.document.querySelector('[data-filter="terrOrgName"] details');
+orgMenu.open=true;orgMenu.dispatchEvent(new w.Event('toggle'));
 const huerb=w.document.querySelector('[data-filter="terrOrgName"] .msel-lista input[value="huerb"]');
 huerb.click();
 assert.deepEqual(lastMove(),['single',[-9.9649084,-67.8144025],17]);

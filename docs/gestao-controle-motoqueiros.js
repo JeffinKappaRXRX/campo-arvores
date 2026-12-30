@@ -9,7 +9,9 @@
  const num=(v,d=0)=>new Intl.NumberFormat('pt-BR',{minimumFractionDigits:d,maximumFractionDigits:d}).format(v||0);
  const brl=v=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0}).format(v||0);
  const pct=(a,b)=>b?num(100*a/b,1)+'%':'—';
- const localDay=value=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco'}).format(value?new Date(value):new Date());
+ const dayFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco'}),dayCache=new Map();
+ // Cada data é convertida uma vez: são milhares de cadastros a cada atualização.
+ const localDay=value=>{if(!value)return dayFormat.format(new Date());let day=dayCache.get(value);if(day===undefined)dayCache.set(value,day=dayFormat.format(new Date(value)));return day;};
  const br=day=>day?day.split('-').reverse().join('/'):'';
  const stored=(()=>{try{return JSON.parse(localStorage.getItem(KEY)||'{}');}catch{return {};}})();
  const D=K.DEFAULTS;
@@ -214,7 +216,8 @@
  $('cmDefaults').onclick=()=>{fill(D);persist();render();};
  $('cmReload').onclick=()=>{actorsKnown='';window.GestaoPotencialLive?.load?.(true);window.GestaoPruningAnswers?.load?.(true);window.GestaoVeraBridge?.loadPruning?.(true);};
  panel.addEventListener('change',event=>{if(event.target.closest('#cmSuggestion'))return;persist();render();});
- for(const ev of ['gestao-vera-data','gestao-live-data'])window.addEventListener(ev,()=>{clearTimeout(panel._t);panel._t=setTimeout(render,150);});
+ for(const ev of ['gestao-vera-data','gestao-live-data'])window.addEventListener(ev,()=>{if(!onScreen)return;clearTimeout(panel._t);panel._t=setTimeout(render,150);});
  window.addEventListener('campo-control-logout',()=>{last=null;suggestion=null;actorsKnown='';for(const id of ['cmSummary','cmMonthsTable','cmPeopleTable','cmWeeks','cmSuggestion','cmAlerts'])$(id).innerHTML='';});
- new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting))render();},{rootMargin:'300px'}).observe(panel);
+ let onScreen=false;
+ new IntersectionObserver(entries=>{onScreen=entries.at(-1).isIntersecting;if(onScreen)render();},{rootMargin:'300px'}).observe(panel);
 })();

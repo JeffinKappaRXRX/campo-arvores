@@ -544,6 +544,7 @@
   try{
    const {archived,archivedAt}=await api('/api/routes/history/archive',{scopeIds});
    await refreshPromise?.catch(()=>{});
+   routeText='';
    snapshot={...snapshot,routes:snapshot.routes.map(route=>{
     if(!manuallyReturned(route)||!selected.has(routeScope(route)))return route;
     selectedPublished.delete(route.id);
@@ -667,13 +668,22 @@
    return [...rows.values()];
   }
  };
- let refreshPromise=null,lastRouteLoad=0,lastRosterLoad=0;
+ let refreshPromise=null,routeText='',lastRouteLoad=0,lastRosterLoad=0;
+ function routeSignature(state){const text=JSON.stringify([state.routes,state.visits,state.returns]);let a=5381,b=52711;for(let i=0;i<text.length;i++){const c=text.charCodeAt(i);a=(a*33)^c|0;b=(b*31)^c|0;}return text.length+':'+a+':'+b;}
  async function readRoutes(){
   if(!window.CampoControl?.authorized())return;
   const state=await api('/api/routes?coverage=1&includeArchived=1');
   if(!window.CampoControl?.authorized())return;
-  snapshot=state;
   lastRouteLoad=Date.now();
+  // Mesma resposta de antes: não refaz tabelas, mapa e projeções.
+  const text=routeSignature(state);
+  if(text===routeText){
+   void window.CampoVeraDashboard?.load();
+   if(Date.now()-lastRosterLoad>=300000){await refreshRoster();if(window.CampoControl?.authorized())paint();}
+   return;
+  }
+  routeText=text;
+  snapshot=state;
   window.CampoVeraDashboard?.updateRoutes(state);
   window.CampoRouteSnapshot=state;window.dispatchEvent(new Event('gestao-routes-data'));
   if(Date.now()-lastRosterLoad>=300000)await refreshRoster();
@@ -700,7 +710,7 @@
  }
  const load=()=>void refresh().catch(e=>{status.textContent=e.message;});
  window.addEventListener('campo-gerencial-equipes',()=>{lastRosterLoad=0;load();});
- $('routeRefresh').onclick=()=>{lastRosterLoad=0;load();};for(const section of panel.querySelectorAll('details'))section.addEventListener('toggle',e=>{if(e.target.open)load();});
+ $('routeRefresh').onclick=()=>{lastRosterLoad=0;load();};for(const section of panel.querySelectorAll('details'))section.addEventListener('toggle',e=>{if(e.target.open&&Date.now()-lastRouteLoad>=60000)load();});
  for(const id of ['routeDay','routeMonth','routeOperator','routeFilter','routeShowTests'])$(id).addEventListener('input',()=>{
   if(id==='routeDay'&&$(id).value)$('routeMonth').value='';
   if(id==='routeMonth'&&$(id).value)$('routeDay').value='';
@@ -709,7 +719,8 @@
  paintDraft();
  window.CampoRoutePlanner={
   refresh:load,
-  poll(){if(Date.now()-lastRouteLoad>=60000)load();},
+  // A lista de rotas é o maior arquivo do painel: relê a cada 2 min com o painel aberto e a cada 5 min no resto.
+  poll(){if(Date.now()-lastRouteLoad>=([...panel.querySelectorAll('details')].some(section=>section.open)?120000:300000))load();},
   updateBusy:()=>Boolean(job||selecting||draft.length||archiving),
   picking:()=>selecting&&!job,
   select(f){
@@ -771,6 +782,6 @@
    }catch{}
    load();
   },
-  stop(){lastRouteLoad=lastRosterLoad=0;selecting=false;clearTimeout(filterTimer);job=null;checkpoint();filteredDraft=false;draft=[];draftId=null;snapshot={routes:[],visits:[]};shownPublished=[];selectedPublished.clear();teamByAccount.clear();sgm=null;form.reset();form.elements.reinspection.onchange();form.elements.planStart.value=today();historyCapacity=false;blockMode.checked=false;resetBlocks();search.reset();clearNetwork();paintDraft();paint();$('routePick').setAttribute('aria-pressed','false');$('routePick').textContent='Selecionar vãos no mapa';}
+  stop(){routeText='';lastRouteLoad=lastRosterLoad=0;selecting=false;clearTimeout(filterTimer);job=null;checkpoint();filteredDraft=false;draft=[];draftId=null;snapshot={routes:[],visits:[]};shownPublished=[];selectedPublished.clear();teamByAccount.clear();sgm=null;form.reset();form.elements.reinspection.onchange();form.elements.planStart.value=today();historyCapacity=false;blockMode.checked=false;resetBlocks();search.reset();clearNetwork();paintDraft();paint();$('routePick').setAttribute('aria-pressed','false');$('routePick').textContent='Selecionar vãos no mapa';}
  };
 })();

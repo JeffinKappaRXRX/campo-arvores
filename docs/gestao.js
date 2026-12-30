@@ -8,7 +8,14 @@
  const rotuloMulti=id=>{const c=[...$(id).querySelectorAll('.msel-lista input:checked')];$(id).querySelector('summary').textContent=!c.length?'Todos':c.length===1?c[0].nextElementSibling.textContent:c.length+' marcadas';};
  const marcaMulti=(id,valores)=>{$(id).querySelectorAll('.msel-lista input').forEach(i=>{i.checked=valores.includes(i.value);});rotuloMulti(id);};
  const feedback=text=>{$('feedback').textContent=text||'';$('feedback').hidden=!text;};
- async function api(path,body,signal){const r=await fetch(path,{method:body===undefined?'GET':'POST',cache:'no-store',credentials:'same-origin',headers:body===undefined?undefined:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:signal||AbortSignal.timeout(90000)});let d;try{d=await r.json();}catch{throw Error('Resposta inválida do servidor. Tente novamente.');}if(!r.ok){if(r.status===401||r.status===403&&path.startsWith('/api/control/'))lock();throw Object.assign(Error(d.error||'Consulta não concluída.'),{status:r.status});}return body===undefined?especiesVera(path,d):d;}
+ // Dois painéis que pedem a mesma lista ao mesmo tempo usam uma única consulta.
+ const sharedReads=new Map();
+ function api(path,body,signal){
+  if(body!==undefined||signal||!/^\/api\/(vera|routes)/.test(path))return request(path,body,signal);
+  if(!sharedReads.has(path))sharedReads.set(path,request(path).finally(()=>sharedReads.delete(path)));
+  return sharedReads.get(path);
+ }
+ async function request(path,body,signal){const r=await fetch(path,{method:body===undefined?'GET':'POST',cache:'no-store',credentials:'same-origin',headers:body===undefined?undefined:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:signal||AbortSignal.timeout(90000)});let d;try{d=await r.json();}catch{throw Error('Resposta inválida do servidor. Tente novamente.');}if(!r.ok){if(r.status===401||r.status===403&&path.startsWith('/api/control/'))lock();throw Object.assign(Error(d.error||'Consulta não concluída.'),{status:r.status});}return body===undefined?especiesVera(path,d):d;}
  // Existentes aparecem com o nome do VERA; o registro salvo não é alterado.
  function especiesVera(path,d){
   const E=window.CampoEspecies;
@@ -214,8 +221,10 @@
  }
  $('cancelVeraZip').onclick=()=>{finishExportWorker();$('exportStatus').textContent='Exportação ZIP cancelada.';};
  window.addEventListener('campo-control-logout',()=>{finishExportWorker();$('exportStatus').textContent='';});
- function stopLive(){liveGeneration++;clearTimeout(liveRetryTimer);clearTimeout(liveRefreshTimer);const socket=liveSocket;liveSocket=null;if(socket&&socket.readyState<2)socket.close(1000,'Painel pausado');}
- function queueLiveRefresh(){clearTimeout(liveRefreshTimer);liveRefreshTimer=setTimeout(()=>{if(!authorized||document.hidden||!navigator.onLine)return;if(actionBusy){queueLiveRefresh();return;}void load();void auxiliary();void window.CampoParque?.refresh();},250);}
+ function stopLive(){liveGeneration++;clearTimeout(liveRetryTimer);clearTimeout(liveRefreshTimer);liveRefreshTimer=null;const socket=liveSocket;liveSocket=null;if(socket&&socket.readyState<2)socket.close(1000,'Painel pausado');}
+ // Vários inspetores salvando juntos viram uma atualização a cada 15 s, não uma por cadastro.
+ let lastLiveRefresh=0;
+ function queueLiveRefresh(){if(liveRefreshTimer)return;liveRefreshTimer=setTimeout(()=>{liveRefreshTimer=null;if(!authorized||document.hidden||!navigator.onLine)return;if(actionBusy){queueLiveRefresh();return;}lastLiveRefresh=Date.now();void load();void auxiliary();window.CampoParque?.refreshSoon?.();},Math.max(250,15000-(Date.now()-lastLiveRefresh)));}
  function connectLive(){if(!authorized||document.hidden||!navigator.onLine||typeof WebSocket!=='function')return;stopLive();const generation=liveGeneration,scheme=location.protocol==='https:'?'wss:':'ws:',socket=new WebSocket(scheme+'//'+location.host+'/api/control/live');liveSocket=socket;socket.onopen=()=>{if(generation!==liveGeneration)return;liveRetryTimer=null;$('live').textContent='Tempo real conectado';$('live').classList.remove('offline');};socket.onmessage=event=>{if(generation!==liveGeneration)return;try{const data=JSON.parse(event.data);if(data.type==='change'){queueLiveRefresh();if(data.kind?.startsWith('route-'))window.CampoRoutePlanner?.refresh?.();if(data.kind==='tree-corrections')void window.CampoQualityAdmin?.refresh();}}catch{}};socket.onerror=()=>{};socket.onclose=()=>{if(generation!==liveGeneration)return;liveSocket=null;if(!authorized||document.hidden||!navigator.onLine)return;$('live').textContent='Tempo real reconectando · contingência ativa';liveRetryTimer=setTimeout(connectLive,3000);};}
  async function poll(){if(!authorized||pollBusy||document.hidden)return;if(!navigator.onLine){$('live').textContent='Offline · última consulta mantida';$('live').classList.add('offline');return;}window.CampoRoutePlanner?.poll?.();if(loadController)return;if(lastDataAt&&liveSocket?.readyState===1&&Date.now()-lastRevisionCheck<60000){if(Date.now()-lastDataAt>=30000)await presence();return;}pollBusy=true;try{const d=await api('/api/control/revision');lastRevisionCheck=Date.now();if(d.revision!==revision||Date.now()-lastDataAt>=60000){revision=d.revision;await load();await auxiliary();}else if(Date.now()-lastDataAt>=30000)await presence();}catch(e){feedback(e.message+' A contingência tentará novamente em 10 s.');}finally{pollBusy=false;}}
  function reviewDelete(list,options={}){

@@ -9,7 +9,9 @@
  const brl=value=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0}).format(value||0);
  const brl2=value=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',minimumFractionDigits:2,maximumFractionDigits:2}).format(value||0);
  const pct=(a,b)=>b?num(100*a/b,1)+'%':'—';
- const localDay=value=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco'}).format(value?new Date(value):new Date());
+ const dayFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco'}),dayCache=new Map();
+ // Cada data é convertida uma vez: são milhares de cadastros a cada atualização.
+ const localDay=value=>{if(!value)return dayFormat.format(new Date());let day=dayCache.get(value);if(day===undefined)dayCache.set(value,day=dayFormat.format(new Date(value)));return day;};
  const nextYear=Number(localDay().slice(0,4))+(Number(localDay().slice(5,7))>=2?1:0);
  const KEY='arbora.potencial.mo';
  const panel=document.createElement('article');panel.id='potencialMO';panel.className='panel coverage-projection potencial-mo';
@@ -73,7 +75,10 @@
  function loadLive(force=false){
   if(liveRequest||live&&!force||!window.CampoControl?.authorized())return liveRequest;
   liveError='';
-  liveRequest=window.CampoControl.api('/api/vera/live').then(result=>{live=result.records||[];}).catch(error=>{liveError=error.message;}).finally(()=>{liveRequest=null;render();window.dispatchEvent(new Event('gestao-live-data'));});
+  // O parque já trouxe os mesmos cadastros: não baixa de novo.
+  const shared=!force&&window.CampoParque?.liveRecords?.();
+  if(shared){live=shared;setTimeout(()=>window.dispatchEvent(new Event('gestao-live-data')));return Promise.resolve();}
+  liveRequest=window.CampoControl.api('/api/vera/live').then(result=>{live=result.records||[];}).catch(error=>{liveError=error.message;}).finally(()=>{liveRequest=null;if(onScreen)render();window.dispatchEvent(new Event('gestao-live-data'));});
   return liveRequest;
  }
  window.GestaoPotencialLive={get records(){return live;},get error(){return liveError;},load:force=>loadLive(force)};
@@ -186,8 +191,14 @@
   const url=URL.createObjectURL(new Blob(['﻿'+data.map(r=>r.map(cell).join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
   const link=document.createElement('a');link.href=url;link.download='arbora-potencial-mo-poda-'+localDay()+'.csv';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
  };
- window.addEventListener('gestao-vera-data',()=>render());
+ let onScreen=false;
+ window.addEventListener('gestao-vera-data',()=>{if(onScreen)render();});
+ window.addEventListener('campo-unified-data',()=>{
+  const shared=window.CampoParque?.liveRecords?.();
+  if(!shared||shared===live)return;
+  live=shared;liveError='';if(onScreen)render();window.dispatchEvent(new Event('gestao-live-data'));
+ });
  window.addEventListener('campo-control-logout',()=>{live=null;allPoints=null;signature='';view=null;$('pmoTree').innerHTML='';$('pmoSummary').innerHTML='';});
- const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)){ensure();render();}},{rootMargin:'300px'});
+ const observer=new IntersectionObserver(entries=>{onScreen=entries.at(-1).isIntersecting;if(onScreen){ensure();render();}},{rootMargin:'300px'});
  observer.observe(panel);
 })();

@@ -363,6 +363,12 @@
   }
   return cell.hasChildNodes()?cell:'—';
  }
+ // As milhares de chaves só entram na página quando o campo Chave é usado.
+ let feederKeys=[];
+ function fillFeederKeys(){
+  if(document.activeElement!==get('feederKey')){get('feederKeyList').replaceChildren();return;}
+  get('feederKeyList').replaceChildren(...feederKeys.map(value=>new Option(value,value)));
+ }
  function renderFeeders(){
   const target=get('feederCoverage'),totals=get('feederCoverageTotals'),note=get('feederCoverageNote');
   const sourcesNote=get('feederSourcesNote');
@@ -410,7 +416,7 @@
   const keySignature=result.keys.join('|');
   if(feederKeySignature!==keySignature){
    feederKeySignature=keySignature;
-   get('feederKeyList').replaceChildren(...result.keys.map(value=>new Option(value,value)));
+   feederKeys=result.keys;fillFeederKeys();
   }
   const selected=selector.value,setOptions=[...new Set([...result.conjuntos,...(selected&&selected!=='unassigned'?[selected]:[])])];
   const setSignature=setOptions.join('|');
@@ -767,7 +773,7 @@
   get('status').textContent=requestError||parts.join(' · ');
  }
  async function load(force=false){
-  if(!window.CampoControl?.authorized()||pending||(!force&&Date.now()-lastLoad<300000))return;
+  if(!window.CampoControl?.authorized()||pending||(!force&&Date.now()-lastLoad<900000))return;
   const current=generation;
   pending=true;
   get('reload').disabled=true;
@@ -804,6 +810,7 @@
   renderedTreeCounts=counts;
   if(ledger&&park)renderFeeders();
  });
+ get('feederKey').addEventListener('focus',fillFeederKeys);
  get('spanQuery').addEventListener('input',renderSpans);
  get('details').addEventListener('toggle',renderSpans);
  get('orderDetails').addEventListener('toggle',renderOrders);
