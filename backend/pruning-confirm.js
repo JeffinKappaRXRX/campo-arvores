@@ -29,6 +29,15 @@ function pruningPostsFromRows(rows,postId){
  for(const p of posts.values())if(!p.mo)p.mo=1;
  return posts;
 }
+// Ficha da árvore: última poda e vezes podado no poste. Cada dia com OS executada conta uma vez.
+function pruningPoleSummary(rows,post,postId){
+ const today=new Date(Date.now()-5*3600000).toISOString().slice(0,10),days=new Set();
+ for(const row of rows||[]){
+  const day=String(row?.[7]||'').slice(0,10);
+  if(row?.[5]==='executada'&&/^\d{4}-\d{2}-\d{2}$/.test(day)&&day<=today&&postId(row[0])===post)days.add(day);
+ }
+ return {post,last:[...days].sort().pop()||'',times:days.size};
+}
 // Pontos esperados de cada rota: poste do vão (spans[].poles) ou ponto a até 35 m da linha do vão.
 function pruningRoutePoints(routes,posts){
  const out=new Map(),add=(p,routeId,how)=>{if(!out.has(p.post))out.set(p.post,{...p,routes:[],how});const item=out.get(p.post);if(!item.routes.includes(routeId))item.routes.push(routeId);if(how==='poste')item.how='poste';};
@@ -163,6 +172,13 @@ async function pruningConfirmAPI(request,env){
   const db=await adminDb(env),postId=CampoVeraProgress.pruningPostId;
   if(path==='/api/field/pruning-points'){
    if(request.method!=='GET')throw sharedError('Use GET.',405);
+   const asked=url.searchParams.get('post');
+   if(asked!==null){
+    if(!actor&&!admin)throw sharedError('Entre com uma conta de inspetor.',403);
+    const post=postId(asked);if(!post)throw sharedError('ID do poste inválido.');
+    const data=await pruningDataset(env);
+    return json({pole:pruningPoleSummary(data.rows,post,postId),updatedAt:data.updatedAt});
+   }
    if(!actor)throw sharedError('Entre com uma conta de inspetor.',403);
    const routes=await pruningAssignedRoutes(db,actor);
    if(!routes.length)return json({points:[],routes:0,updatedAt:null});

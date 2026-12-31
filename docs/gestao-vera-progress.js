@@ -704,7 +704,7 @@
   return semPrevia.out;
  }
  let lastCoverage=[];
- window.GestaoVeraBridge={get coverage(){return lastCoverage;},get pruning(){return pruning;},get mapped(){return conferidos();},get park(){return park;},loadPruning:force=>{openPruning(force);},load:force=>load(force)};
+ window.GestaoVeraBridge={get coverage(){return lastCoverage;},get pruning(){return pruning;},get mapped(){return conferidos();},get park(){return park;},pruningHistory:()=>loadPruning().then(()=>pruning),loadPruning:force=>{openPruning(force);},load:force=>load(force)};
  function openPruning(force=false){
   void loadPruning(force);
   void loadPruningMapped(force);

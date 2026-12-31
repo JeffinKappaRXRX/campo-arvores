@@ -79,6 +79,7 @@ function showSharedTree(id){
   <h2 id="sharedTreeTitle">${esc(title)}</h2>
   <button type="button" class="secondary shared-close" id="closeSharedTree" aria-label="Fechar ficha da árvore" autofocus>×</button></div>
   ${summary?`<dl class="shared-tree-fields">${summary}</dl>`:'<p class="hint">Cadastro sem dados resumidos.</p>'}
+  <dl class="shared-tree-fields" id="treePoleHistory"></dl>
   ${pending?'<p class="hint">Exclusão aguardando análise.</p>':''}
   <details id="sharedTreeDetails"><summary>Mais detalhes</summary>
    <dl class="shared-tree-fields">${details}</dl>
@@ -94,6 +95,7 @@ function showSharedTree(id){
    photosMounted=true;void mountTreePhotoPreview(r);
   }
  });
+ window.CampoPolePruning?.mount(r,$('treePoleHistory'));
  window.CampoTreeHistory?.mount(r,disclosure.querySelector('.shared-actions'));
  if(!card.open){card.showModal();card.scrollTop=0;}
  if(expanded)disclosure.open=true;

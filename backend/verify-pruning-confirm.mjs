@@ -128,3 +128,12 @@ assert.equal(adminAway.body.answer.accuracy,null);
 assert.equal(adminAway.body.answer.reason,'Confirmação administrativa sem GPS');
 assert.equal((await call('test-no-admin-missing-flag',undefined,0,adminEnv,noTree)).status,422);
 console.log('PASS: confirmação remota somente para administrador autenticado, com auditoria e sem GPS residencial.');
+const poleEnv={...env,LOGIN_GUARD:{getWithMetadata:async()=>({metadata:{updatedAt:'u'},value:{rows:[
+ ['226-03563433','A','','','','executada',2,'2025-03-10'],['3563433','A','','','','executada',1,'2025-03-10'],
+ ['3563433','A','','','','executada',1,'2026-08-05'],['3563433','A','','','','pendente',1,'2026-09-01'],['1','A','','','','executada',1,'2026-10-01']]}})}};
+const pole=async(post,activeEnv=poleEnv)=>{const response=await context.pruningConfirmAPI(new Request('https://qa.invalid/api/field/pruning-points?post='+post),activeEnv);return {status:response.status,body:await response.json()};};
+assert.deepEqual((await pole('226-3563433')).body,{pole:{post:'3563433',last:'2026-08-05',times:2},updatedAt:'u'});
+assert.deepEqual((await pole('42')).body.pole,{post:'42',last:'',times:0});
+assert.equal((await pole('')).status,400);
+assert.equal((await pole('1',{...poleEnv,CAMPO_USER:undefined})).status,403);
+console.log('PASS: última poda e vezes podado por ID do poste, sem expor o restante da base.');
