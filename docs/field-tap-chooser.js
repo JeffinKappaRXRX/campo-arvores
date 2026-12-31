@@ -22,7 +22,7 @@
    if(typeof inspectionPinEntries!=='undefined')for(const entry of inspectionPinEntries.values()){
     const r=entry.record,d=px(Number(r.lat),Number(r.lon));if(d>RADIUS)continue;
     if(r._cluster)out.push({d,kind:'grupo',label:`🌳 Grupo de ${r._cluster.count} árvores · ampliar`,run:()=>fieldMap.fitBounds(r._cluster.bounds,{padding:[35,35],maxZoom:Math.min(22,fieldMap.getZoom()+3)})});
-    else out.push({d,kind:'arvore',label:`🌳 ${r.veraBase?'Atualizar':'Abrir'} árvore: ${r.species||'sem espécie'}${r.pole?' · poste '+r.pole:''}`,run:()=>{if(typeof sharedPin==='function')sharedPin(r);}});
+    else out.push({d,kind:'arvore',label:`🌳 Ver árvore: ${r.species||r.suggestedSpecies||'sem espécie'}${r.pole?' · poste '+r.pole:''}`,run:()=>{if(typeof sharedPin==='function')sharedPin(r);}});
    }
   }catch{}
   // Pontos de poda da rota

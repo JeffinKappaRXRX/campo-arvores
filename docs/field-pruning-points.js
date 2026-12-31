@@ -132,7 +132,7 @@
   if(!point||!here||typeof fieldMap==='undefined')return;
   guide=L.polyline([[here.lat,here.lon],[point.lat,point.lon]],{color:'#1565c0',weight:3,dashArray:'6 6',interactive:false}).addTo(fieldMap);
   const d=metres([here.lat,here.lon],[point.lat,point.lon]);
-  const busyHere=d<=ARRIVE&&pending(point)&&(formBusy()||Boolean($('sharedTreeCard')&&!$('sharedTreeCard').hidden));
+  const busyHere=d<=ARRIVE&&pending(point)&&(formBusy()||$('sharedTreeCard')?.open);
   $('pruningNext').textContent=busyHere?`📍 Você está no poste ${point.post} · toque na árvore laranja`:`➜ ${d<1000?Math.round(d)+' m':(d/1000).toFixed(1).replace('.',',')+' km'} ${bearing([here.lat,here.lon],[point.lat,point.lon])} · próximo`;
   if(d<=ARRIVE&&!arrived.has(point.post)&&pending(point)){
    arrived.add(point.post);
