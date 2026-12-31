@@ -60,7 +60,7 @@
  $('cards').addEventListener('click',e=>{const m=e.target.closest('.metric[data-shortcut]');if(m)shortcut(m.dataset.shortcut);});
  $('cards').addEventListener('keydown',e=>{const m=e.target.closest('.metric[data-shortcut]');if(m&&(e.key==='Enter'||e.key===' ')){e.preventDefault();shortcut(m.dataset.shortcut);}});
  const card=(label,value,note)=>`<div class="metric"><span>${esc(label)}</span><strong>${value}</strong><small>${note}</small></div>`;
- let asked=false;
+ let asked=false,drawnInputs=null;
  function render(){
   if(!window.CampoControl?.authorized?.()){box.hidden=true;return;}
   box.hidden=false;
@@ -72,6 +72,15 @@
    cards.push(card('Pontos pactuados','…','Carregando histórico MO PODA.'));
    $('pgCards').innerHTML=cards.join('');return;
   }
+  // Refaz as contas só quando algum dado, filtro ou o dia mudou.
+  const L=window.GestaoPotencialLive;
+  const inputs=[b.pruning,b.mapped,b.park,b.coverage,snap?.trees,snap?.catalogReady,A?.answers,L?.records,L?.error,window.CampoRouteSnapshot,localDay(),localStorage.getItem('arbora.gestao.controle.motoqueiros'),
+   multi?JSON.stringify(['pgPreset','pgSection','pgZone'].map(picked)):''];
+  if(drawnInputs&&inputs.every((value,i)=>value===drawnInputs[i])){
+   if(A?.at)$('pgUpdated').textContent='confirmações lidas às '+A.at.toLocaleTimeString('pt-BR',{timeZone:'America/Rio_Branco'})+' · atualiza sozinho';
+   return;
+  }
+  drawnInputs=null;
   const all=C.points(b.pruning.rows||[],b.mapped.trees,b.mapped.complete,C.blockMunicipalities(b.park?.totals||[]),A?.answers||null).filter(p=>p.post);
   setupFilters([...all,...trees.map(t=>({zone:t.zona}))]);
   const S=new Set(multi?picked('pgSection'):['1','2']),Z=new Set(multi?picked('pgZone'):[]);
@@ -108,6 +117,7 @@
    remoteNo?`${num(no.length-remoteNo)} com GPS no local · ${num(remoteNo)} pela administração`:'confirmados com GPS no local do poste'));
   $('pgCards').innerHTML=cards.join('');
   try{paintMoney(all,matches,recorte);}catch(error){$('pgMoneyNote').textContent='Não foi possível calcular valor e km: '+error.message;}
+  drawnInputs=inputs;if(multi)drawnInputs[drawnInputs.length-1]=JSON.stringify(['pgPreset','pgSection','pgZone'].map(picked));
   $('pgUpdated').textContent=A?.at?'confirmações lidas às '+A.at.toLocaleTimeString('pt-BR',{timeZone:'America/Rio_Branco'})+' · atualiza sozinho':'';
  }
  // ---------- valor por poste (R$ e US) e km percorrido ----------
@@ -115,7 +125,9 @@
  const brl=v=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0}).format(v||0);
  const brl2=v=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',minimumFractionDigits:2}).format(v||0);
  const km=m=>num((m||0)/1000,1)+' km';
- const localDay=v=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco'}).format(v?new Date(v):new Date());
+ const dayFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Rio_Branco'}),dayCache=new Map();
+ // Cada data é convertida uma vez: são milhares de cadastros a cada atualização.
+ const localDay=value=>{if(!value)return dayFormat.format(new Date());let day=dayCache.get(value);if(day===undefined)dayCache.set(value,day=dayFormat.format(new Date(value)));return day;};
  const MONTH=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
  function ctlSaved(){try{return JSON.parse(localStorage.getItem('arbora.gestao.controle.motoqueiros')||'{}');}catch{return {};}}
  function routeKm(actor){
@@ -164,7 +176,7 @@
  window.addEventListener('gestao-routes-data',()=>{clearTimeout(t);t=setTimeout(render,200);});
  let t=0;const later=()=>{clearTimeout(t);t=setTimeout(render,200);};
  for(const ev of ['gestao-vera-data','gestao-live-data','campo-unified-data'])window.addEventListener(ev,later);
- window.addEventListener('campo-control-logout',()=>{asked=false;$('pgCards').innerHTML='';box.hidden=true;});
+ window.addEventListener('campo-control-logout',()=>{asked=false;drawnInputs=null;$('pgCards').innerHTML='';box.hidden=true;});
  setInterval(()=>{if(!document.hidden)render();},15000);
  setTimeout(render,2500);
 })();

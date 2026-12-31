@@ -50,3 +50,5 @@
 @media(max-width:850px){.header-tree-total{order:-1;width:100%;text-align:left}.coverage-summary{grid-template-columns:repeat(2,1fr)}.coverage-summary strong{font-size:17px}}
 
 .marcos-vera{border:1px solid var(--line);border-radius:8px;margin:12px 0;padding:8px 12px 12px}.marcos-vera p{margin:6px 0}.marcos-vera ul{margin:6px 0;padding-left:20px}.marcos-vera details{margin:8px 0}.marcos-vera table button{padding:4px 8px}
+.tree-cluster{font-size:11px}.tree-cluster.pot-cluster{background:#ff8c1a;color:#2b1500;border-color:#3b1d00;border-style:dashed}.tree-cluster.conf-cluster{background:#1b8a3a;border-color:#fff}
+.gestao-multi .msel-lista{max-height:260px;overflow:auto}.gestao-multi .msel-lista label{display:flex;align-items:center;justify-content:flex-start;gap:8px;margin:0;padding:6px 4px;font-size:12px;text-align:left}.gestao-multi .msel-lista label span{flex:1;min-width:0;overflow-wrap:anywhere}.gestao-multi .msel-lista input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0;padding:0;flex:none}.gestao-multi .msel-lista small{padding:6px 4px;color:var(--muted)}
