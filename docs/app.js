@@ -100,6 +100,12 @@ async function init(){
  const context=await req('meta','readonly',s=>s.get('context'));
  if(draft){restore(draft);tell('Rascunho recuperado neste dispositivo.');}
  else if(context){$('inspector').value=context.inspector||'';$('feeder').value=context.feeder||'';}
+ // The saved network opens in its worker while the local record index is being read.
+ // Recovery mode keeps its existing sequential startup.
+ const loadSavedStreets=fieldMap&&typeof initOfflineStreets==='function'&&!fieldRecovery&&recoveryPhase!=='Ruas salvas';
+ const streetsBeforeNetwork=loadSavedStreets&&!navigator.onLine;
+ if(streetsBeforeNetwork)void runFieldMapStartup('Ruas salvas',initOfflineStreets);
+ const openingNetwork=fieldMap&&!fieldRecovery?runFieldMapStartup('Rede do aparelho',restoreFieldNetwork):null;
  $('sharepoint').value=(await req('meta','readonly',s=>s.get('sharepoint')))||DEFAULT_SHAREPOINT;
  records=await loadStartupRecords();
  fieldRestoring=false;
@@ -115,7 +121,8 @@ async function init(){
  void checkPlantServer();
  if(!fieldMap)return;
  void initStreetAutomation().catch(error=>{$('streetStatus').textContent=error.message;});
- if(typeof initOfflineStreets==='function'&&!fieldRecovery&&recoveryPhase!=='Ruas salvas'){
+ if(!fieldRecovery&&typeof startLiveGPS==='function')startLiveGPS();
+ if(loadSavedStreets&&!streetsBeforeNetwork){
   await runFieldMapStartup('Ruas salvas',initOfflineStreets);
  }
  if(fieldRecovery){
@@ -125,8 +132,7 @@ async function init(){
   if(typeof initSharedTrees==='function')await runFieldMapStartup('Mapa da equipe',initSharedTrees);
   return;
  }
- if(typeof startLiveGPS==='function')startLiveGPS();
- await runFieldMapStartup('Rede do aparelho',restoreFieldNetwork);
+ await openingNetwork;
  if(typeof initSharedTrees==='function')await runFieldMapStartup('Mapa da equipe',initSharedTrees);
 }
 function read(){const v={};for(const id of fields)v[id]=$(id).type==='checkbox'?$(id).checked:CampoDistanceUnits.isNetworkField(id)?CampoDistanceUnits.toMetres($(id).value):$(id).value;const poleCheck=window.CampoFieldPoleCheck;

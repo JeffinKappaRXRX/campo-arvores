@@ -201,12 +201,15 @@ function readViewportFeatures(refs){
  }
  return features;
 }
-function viewportPoles(m,indices,limit){
+function viewportPoles(m,indices,limit,preview){
  if(!indices.length||!limit)return {features:[],capped:false};
  const b=m.bounds,x=(b.east+b.west)/2,y=(b.north+b.south)/2;
  const nearest=' ORDER BY ((s.minx-?)*(s.minx-?)+(s.miny-?)*(s.miny-?)),r.id';
  const refs=rows(indexDb,viewportRefs+' AND r.layer IN ('+indices.join(',')+')'+nearest+' LIMIT '+(limit+1),[...viewportBind(b),x,x,y,y]);
- return {features:readViewportFeatures(refs.slice(0,limit)),capped:refs.length>limit};
+ const selected=refs.slice(0,limit);
+ const first=preview?readViewportFeatures(selected.splice(0,32)):[];
+ if(first.length)preview({type:'FeatureCollection',features:first});
+ return {features:[...first,...readViewportFeatures(selected)],capped:refs.length>limit};
 }
 function queryUnfiltered(m,limit){
  const selection=feederSelection(m,!m.strictFeeders),bind=[...viewportBind(m.bounds),...selection.bind];
@@ -220,12 +223,12 @@ function queryUnfiltered(m,limit){
  }
  return {features:readViewportFeatures(refs),capped};
 }
-function viewportCollection(m){
+function viewportCollection(m,preview){
  const limit=Number.isInteger(m.limit)?Math.max(100,Math.min(4000,m.limit)):4000;
  const poleLimit=Number.isInteger(m.poleLimit)?Math.max(0,Math.min(m.poleLimit,Math.floor(limit/2))):0;
  const active=visibleLayerIndices(m.visibleLayers);
  const poleLayers=poleLimit?active.filter(index=>String(currentLayers[index].classification).toUpperCase()==='POSTE'):[];
- const poles=viewportPoles(m,poleLayers,poleLimit);
+ const poles=viewportPoles(m,poleLayers,poleLimit,preview);
  const network=poleLayers.length?{...m,visibleLayers:active.filter(index=>!poleLayers.includes(index)).map(index=>currentLayers[index].table_name)}:m;
  const remaining=limit-poles.features.length;
  const result=network.search?.text||network.blocks?.length?queryFiltered(network,remaining):queryUnfiltered(network,remaining);
@@ -233,7 +236,8 @@ function viewportCollection(m){
 }
 function query(m){
  if(!indexDb)return;
- const result=viewportCollection(m);
+ const preview=m.previewPoles&&!m.context?collection=>postMessage({action:'view-poles',requestId:m.requestId,collection}):null;
+ const result=viewportCollection(m,preview);
  if(m.context)result.context=viewportCollection({...m,...m.context});
  postMessage({action:'view',requestId:m.requestId,...result});
 }

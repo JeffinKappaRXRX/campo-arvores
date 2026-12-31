@@ -50,8 +50,8 @@ for(let i=1;i<=60;i++){
  insertBounds.run(240+i,x,x,.5,.5);
  insertRef.run(240+i,1,i,'OUTRO');
 }
-const post=[];
-const context=vm.createContext({index,source,decodeGeometry,Uint8Array,importScripts(){},postMessage(message){post.push(message);}});
+const post=[],decodes=[];
+const context=vm.createContext({index,source,decodeGeometry(...args){decodes.push(args[0]);return decodeGeometry(...args);},Uint8Array,importScripts(){},postMessage(message){post.push(message);}});
 const script=fs.readFileSync(require('node:path').join(__dirname,'../docs/package-worker.js'),'utf8');
 vm.runInContext(script,context);
 vm.runInContext(`
@@ -67,7 +67,7 @@ function query(updates={}){
  vm.runInContext('query(input)',context);
  return post.pop();
 }
-const filtered=query();
+const filtered=query(),filteredDecodes=decodes.length;
 assert.equal(filtered.collection.features.length,120);
 assert.equal(filtered.collection.features.filter(feature=>feature.properties._class==='POSTE').length,60);
 assert(filtered.collection.features.filter(feature=>feature.properties._class==='MT').every(feature=>feature.properties.Name_Bloco==='B1'));
@@ -75,6 +75,19 @@ assert(filtered.capped);
 assert(query({blocks:[],poleLimit:2}).collection.features.some(feature=>feature.properties.Id==='P30'),'bounded query selects poles near the center');
 assert(query({visibleLayers:['spans']}).collection.features.every(feature=>feature.properties._class==='MT'));
 assert(query({poleLimit:0}).collection.features.every(feature=>feature.properties._class==='MT'));
+decodes.length=0;
+const full=query({previewPoles:true,requestId:10});
+const preview=post.shift();
+assert.equal(preview.action,'view-poles');
+assert.equal(preview.requestId,10);
+assert.equal(preview.collection.features.length,32);
+assert(preview.collection.features.every(feature=>feature.properties._class==='POSTE'));
+const ids=message=>Array.from(message.collection.features,feature=>feature.id);
+assert.deepEqual(ids(preview),ids(full).slice(0,32),'the first poles are kept in the final result');
+assert.deepEqual(ids(full).sort(),ids(filtered).sort(),'the view keeps the same features within the same budget');
+assert.equal(decodes.length,filteredDecodes,'preview adds no geometry decodes to the complete query');
+query({previewPoles:true,visibleLayers:['spans']});
+assert.equal(post.length,0,'hidden poles are not loaded for preview');
 const contextView=query({blocks:[],poleLimit:0,feeders:[],limit:400,
  context:{feeders:['F2'],strictFeeders:true}});
 assert.equal(contextView.collection.features.length,300);
