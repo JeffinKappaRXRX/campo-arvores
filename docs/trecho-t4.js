@@ -12,7 +12,7 @@
  function vizinho(lista,a,k,secao,alim){
   if(!trechos.size||!decididos.has(k)||!a.lat||!a.lon)return '';
   const kx=111320*Math.cos(a.lat*Math.PI/180);let melhor=300,s='';
-  for(const b of lista){const t=b!==a&&alim(b)===alim(a)?secao(b):'';if(!/^[123]$/.test(t))continue;const d=Math.hypot((b.lon-a.lon)*kx,(b.lat-a.lat)*110574);if(d<melhor){melhor=d;s=t;}}
+  for(const b of lista){const t=b!==a&&(!alim(a)||alim(b)===alim(a))?secao(b):'';if(!/^[123]$/.test(t))continue;const d=Math.hypot((b.lon-a.lon)*kx,(b.lat-a.lat)*110574);if(d<melhor){melhor=d;s=t;}}
   return s;
  }
  // Trecho de cada vão pelo cadastro da rede que o painel já carregou.
@@ -25,9 +25,10 @@
   return mudou;
  }
  // Pontos de poda: T1 e T2 são os pactuados e ficam como estão; muda só o que era T3 ou estava sem trecho.
- function pontos(lista){
+ // pacto: nas telas de meta, o poste que só agora foi ligado ao T1/T2 segue sem trecho, para não mudar o combinado.
+ function pontos(lista,{pacto=false}={}){
   for(const p of lista)if((p.section==='3'||p.section==='')&&p.post&&ehT4(p.post)){p.sectionBase=p.section;p.section='4';}
-  for(const p of lista)if(p.section===''){const s=trechoDe(p.post,'')||vizinho(lista,p,key(id(p.post),''),x=>x.sectionBase===undefined?x.section:'',x=>x.feeder);if(s){p.sectionBase='';p.section=s;}}
+  for(const p of lista)if(p.section===''){const s=trechoDe(p.post,'')||vizinho(lista,p,key(id(p.post),''),x=>x.sectionBase===undefined?x.section:'',x=>x.feeder);if(s){p.sectionBase='';p.novoT12=s==='1'||s==='2';if(!pacto||!p.novoT12)p.section=s;}}
   return lista;
  }
  function arvores(lista){

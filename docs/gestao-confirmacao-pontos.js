@@ -56,7 +56,7 @@
   const s=[b.pruning.rows?.length,b.mapped.trees?.size,b.park?.totals?.length,store.answers.size,store.history,store.routes.length,window.CampoT4?.versao||0].join('|');
   if(s===sig)return true;sig=s;
   const routes=new Map(store.routes.map(r=>[r.id,r]));
-  points=(window.CampoT4?.pontos||(list=>list))(C.points(b.pruning.rows||[],b.mapped.trees,b.mapped.complete,C.blockMunicipalities(b.park?.totals||[]),store.answers).filter(p=>p.post)).map(p=>{
+  points=(window.CampoT4?.pontos||(list=>list))(C.points(b.pruning.rows||[],b.mapped.trees,b.mapped.complete,C.blockMunicipalities(b.park?.totals||[]),store.answers).filter(p=>p.post),{pacto:true}).map(p=>{
    const a=p.answer,rs=(store.routePosts.get(p.post)||[]).map(id=>routes.get(id)).filter(Boolean),closed=rs.filter(r=>r.closed);
    const state=p.mapped>0?'com_arvore':a?.answer==='existe'?'existe':a?.answer==='nao_existe'?'sem_arvore':a?.answer==='nao_verificado'?'nao_verificado':closed.length?'passou':rs.length?'na_rota':'fora';
    const person=a?.actorName||(closed[0]||rs[0])?.assigneeName||'';

@@ -92,7 +92,7 @@
   if(!pruning||!mapped)return null;
   const answers=window.GestaoPruningAnswers?.answers||null;
   const sig=[pruning.rows?.length,mapped.trees?.size,mapped.complete,park?.totals?.length,answers?.size||0,window.CampoT4?.versao||0].join('|');
-  if(sig!==signature){signature=sig;allPoints=(window.CampoT4?.pontos||(list=>list))(C.points(pruning.rows||[],mapped.trees,mapped.complete,C.blockMunicipalities(park?.totals||[]),answers));}
+  if(sig!==signature){signature=sig;allPoints=(window.CampoT4?.pontos||(list=>list))(C.points(pruning.rows||[],mapped.trees,mapped.complete,C.blockMunicipalities(park?.totals||[]),answers),{pacto:true});}
   return allPoints;
  }
  function options(list){

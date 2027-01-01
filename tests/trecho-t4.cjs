@@ -15,5 +15,6 @@ global.GestaoVeraBridge={park:{ids:['77','78','79'],groupIds:[0,1,2],totals:[{se
 assert.equal(T.liga([['400','',['77','78']],['','77',['77']],['500','',['79']]]),true);
 const q=T.pontos([{post:'400',section:'',feeder:'A',lat:-10,lon:-68},{post:'500',section:'',feeder:'A',lat:-10,lon:-68.001},{post:'600',section:'3',feeder:'A',lat:-10,lon:-68.0012},{post:'700',section:'',feeder:'B',lat:-10,lon:-68.001}]);
 assert.deepEqual(q.map(x=>x.section),['1','3','3','']);assert.equal(q[0].sectionBase,'');
+assert.deepEqual(T.pontos([{post:'400',section:''},{post:'1',section:'1'}],{pacto:true}).map(x=>x.section+!!x.novoT12),['true','1false'],'meta pactuada não muda');
 assert.deepEqual(T.arvores([{poste:'',vao:'77',trecho:''},{poste:'400',vao:'',trecho:'T3'}]).map(x=>x.trecho),['T2','T3']);
 console.log('trecho-t4 OK');

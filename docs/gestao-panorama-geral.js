@@ -87,29 +87,33 @@
   const S=new Set(multi?picked('pgSection'):['1','2']),Z=new Set(multi?picked('pgZone'):[]);
   const P=multi?picked('pgPreset').filter(k=>PRESETS[k]):[];
   const matches=record=>inScope(record,P,S,Z);
-  const points=all.filter(matches);
+  // Poste ligado agora ao T1/T2 pelo vão da MT entra no total geral, mas não aumenta o pactuado dos recortes.
+  const geral=!P.length&&(!S.size||S.size===4),pactuado=p=>matches(p.novoT12&&!geral?{...p,section:''}:p);
+  const points=all.filter(pactuado),foraPacto=all.filter(p=>p.novoT12&&matches(p)&&!pactuado(p)).length;
   const pointByPost=new Map(all.map(p=>[p.post,p]));
   const mappedPosts=new Set();
-  let vera=0,novas=0,updates=0;
+  let vera=0,novas=0,updates=0,ligadas=0;
   for(const tree of trees){
    const post=C.postId(tree.poste),point=pointByPost.get(post);
-   if(!matches({section:sectionOf(point?.section)||tree.trecho,zone:zoneOf(point?.zone)||tree.zona}))continue;
+   const ligado=point?.sectionBase===''&&point.section!=='4';
+   if(!matches({section:(ligado&&sectionOf(tree.trecho))||sectionOf(point?.section)||tree.trecho,zone:zoneOf(point?.zone)||tree.zona}))continue;
+   if(tree.trechoBase===''&&tree.trecho!=='T4'&&(!point||point.sectionBase===''))ligadas++;
    if(tree.origem===CAMPO)novas++;
    else{vera++;if(tree.campoId)updates++;}
-   if(point&&matches(point))mappedPosts.add(post);
+   if(point&&pactuado(point))mappedPosts.add(post);
   }
   const recorte=P.length?P.map(k=>PRESETS[k].label).join(' + '):[S.size?[...S].sort().map(v=>'T'+v).join('+'):'todos os trechos',Z.size?[...Z].join('+'):''].filter(Boolean).join(' · ');
   for(const id of ['pgSection','pgZone']){const w=$(id)?.closest('.msel-campo');if(w){w.style.opacity=P.length?.45:'';w.title=P.length?'Recorte pronto marcado: ele vale no lugar deste filtro':'';}}
   const total=points.length,moTotal=points.reduce((s,p)=>s+p.mo,0);
   const parkReady=Boolean(snap?.catalogReady||trees.length);
   cards.push(card(`Parque mapeado · ${recorte}`,parkReady?num(vera+novas)+' registros':'…',
-   parkReady?`VERA ${num(vera)} + ${num(novas)} novos do campo · ${num(updates)} atualizados<br>${num(mappedPosts.size)} de ${num(total)} postes pactuados com árvore cadastrada`:'Carregando o parque VERA + campo.'));
+   parkReady?`VERA ${num(vera)} + ${num(novas)} novos do campo · ${num(updates)} atualizados<br>${num(mappedPosts.size)} de ${num(total)} postes pactuados com árvore cadastrada${ligadas&&!geral?`<br>inclui ${num(ligadas)} que estavam sem trecho`:''}`:'Carregando o parque VERA + campo.'));
   const yes=points.filter(p=>p.mapped>0||p.answer?.answer==='existe'),no=points.filter(p=>!(p.mapped>0)&&p.answer?.answer==='nao_existe');
   const resolved=yes.length+no.length,left=points.filter(p=>!(p.mapped>0)&&p.answer?.answer!=='existe'&&p.answer?.answer!=='nao_existe');
   const moLeft=left.reduce((s,p)=>s+p.mo,0),unk=left.filter(p=>p.answer?.answer==='nao_verificado').length;
   const yesField=yes.filter(p=>!(p.mapped>0)).length,treesField=yes.reduce((s,p)=>s+(p.mapped>0?p.mapped:Number(p.answer?.trees)||0),0);
   const fieldAll=points.filter(p=>p.answer?.answer==='existe').length,overlap=fieldAll-yesField;
-  cards.push(card(`Pontos pactuados · ${recorte}`,num(total)+' postes',`${num(moTotal)} MO PODA no histórico deste recorte`));
+  cards.push(card(`Pontos pactuados · ${recorte}`,num(total)+' postes',`${num(moTotal)} MO PODA no histórico deste recorte${foraPacto?`<br>+ ${num(foraPacto)} postes que estavam sem trecho, fora do pactuado`:''}`));
   cards.push(card('Falta detectar',num(left.length)+' postes',`${pct(left.length,total)} do potencial · ${num(moLeft)} MO${unk?` · ${num(unk)} para voltar`:''}`));
   cards.push(card('Avanço da confirmação',pct(resolved,total),`${num(resolved)} de ${num(total)} pontos resolvidos (cadastro no poste ou resposta do campo)`));
   cards.push(card('Existe de fato — SIM',`${num(yes.length)} <span style="font-size:15px">(${pct(yes.length,resolved)})</span>`,`${num(treesField)} árvores · ${num(yes.length-yesField)} com árvore cadastrada no poste${overlap?` (${num(overlap)} deles também confirmados no campo)`:''} + ${num(yesField)} só confirmados no campo · cada poste conta 1 vez`));
