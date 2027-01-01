@@ -178,7 +178,7 @@
   const rows=[...effectivePosts,...treeRows,...territorial.structures()];
   for(const name of ['polo','alim','chave'])copyOptions(name,rows.map(r=>String(r[name]||'')));
   populateConj(rows);
-  for(const [name,values] of [['perim',['RURAL','URBANO']],['trecho',['T1','T2','T3','T1+T2','T1+T2+T3']]]){
+  for(const [name,values] of [['perim',['RURAL','URBANO']],['trecho',['T1','T2','T3','T4','T1+T2','T1+T2+T3']]]){
    multi[name].set(values.map(value=>[value,value.replaceAll('+',' + ')]));
   }
   copyOptions('state',rows.flatMap(row=>[...CP.statuses(row)]));

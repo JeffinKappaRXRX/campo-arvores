@@ -53,10 +53,10 @@
  let open=new Set(),view=null,sig='',points=[];
  function build(){
   const b=window.GestaoVeraBridge;if(!b?.pruning||!b?.mapped)return false;
-  const s=[b.pruning.rows?.length,b.mapped.trees?.size,b.park?.totals?.length,store.answers.size,store.history,store.routes.length].join('|');
+  const s=[b.pruning.rows?.length,b.mapped.trees?.size,b.park?.totals?.length,store.answers.size,store.history,store.routes.length,window.CampoT4?.versao||0].join('|');
   if(s===sig)return true;sig=s;
   const routes=new Map(store.routes.map(r=>[r.id,r]));
-  points=C.points(b.pruning.rows||[],b.mapped.trees,b.mapped.complete,C.blockMunicipalities(b.park?.totals||[]),store.answers).filter(p=>p.post).map(p=>{
+  points=(window.CampoT4?.pontos||(list=>list))(C.points(b.pruning.rows||[],b.mapped.trees,b.mapped.complete,C.blockMunicipalities(b.park?.totals||[]),store.answers).filter(p=>p.post)).map(p=>{
    const a=p.answer,rs=(store.routePosts.get(p.post)||[]).map(id=>routes.get(id)).filter(Boolean),closed=rs.filter(r=>r.closed);
    const state=p.mapped>0?'com_arvore':a?.answer==='existe'?'existe':a?.answer==='nao_existe'?'sem_arvore':a?.answer==='nao_verificado'?'nao_verificado':closed.length?'passou':rs.length?'na_rota':'fora';
    const person=a?.actorName||(closed[0]||rs[0])?.assigneeName||'';
@@ -75,7 +75,7 @@
   const uniq=f=>[...new Set(points.map(f).filter(Boolean))].sort((a,b)=>String(a).localeCompare(String(b),'pt-BR'));
   set(multi.pole,'cpPole',uniq(p=>p.pole));
   const poles=picked('cpPole');set(multi.town,'cpTown',uniq(p=>!poles.length||poles.includes(p.pole)?p.municipality:''));
-  set(multi.section,'cpSection',['1','2','3'],v=>'T'+v);
+  set(multi.section,'cpSection',['1','2','3','4'],v=>v==='4'?'T4 (só BT)':'T'+v);
   set(multi.state,'cpState',STATES.map(s=>s[0]),v=>LABEL[v]);
   set(multi.person,'cpPerson',uniq(p=>p.person));
  }

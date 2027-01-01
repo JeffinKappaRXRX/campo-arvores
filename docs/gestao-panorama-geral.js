@@ -21,14 +21,14 @@
  // A lista dos filtros múltiplos fora do formulário principal precisa do mesmo visual (caixa pequena + texto ao lado).
  const css=document.createElement('style');css.textContent='#panoramaGeral .msel-lista{display:grid;gap:1px;max-height:260px;overflow:auto}#panoramaGeral .msel-lista label{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:5px;cursor:pointer;font-size:12px;font-weight:500;color:var(--ink);white-space:nowrap}#panoramaGeral .msel-lista label:hover{background:var(--soft)}#panoramaGeral .msel-lista input{width:15px;height:15px;min-height:0;margin:0;flex:none;padding:0}#panoramaGeral .msel-pop input[type=search]{margin:0 0 6px}#panoramaGeral .msel-campo{min-width:170px}';document.head.append(css);
  // Recortes prontos (nada marcado de início): somam os pontos de cada recorte marcado e, quando há algum, valem no lugar de Trecho/Perímetro.
- const sectionOf=value=>String(value??'').trim().toUpperCase().match(/^(?:T\s*)?([123])(?:\.0+)?$/)?.[1]||'';
+ const sectionOf=value=>String(value??'').trim().toUpperCase().match(/^(?:T\s*)?([1-4])(?:\.0+)?$/)?.[1]||'';
  const zoneOf=value=>{
   const zone=String(value??'').trim().toUpperCase();
   if(zone==='U'||zone.startsWith('URB'))return 'URBANO';
   if(zone==='R'||zone.startsWith('RUR'))return 'RURAL';
   return zone;
  };
- const PRESETS={t12:{label:'T1+T2 (total)',test:p=>p.section==='1'||p.section==='2'},t3u:{label:'T3 + Urbano',test:p=>p.section==='3'&&p.zone==='URBANO'}};
+ const PRESETS={t12:{label:'T1+T2 (total)',test:p=>p.section==='1'||p.section==='2'},t3u:{label:'T3 + Urbano',test:p=>p.section==='3'&&p.zone==='URBANO'},t4:{label:'T4 (só BT)',test:p=>p.section==='4'}};
  function inScope(record,P,S,Z){
   const point={section:sectionOf(record.section),zone:zoneOf(record.zone)};
   return P.length?P.some(id=>PRESETS[id].test(point)):(!S.size||S.has(point.section))&&(!Z.size||Z.has(point.zone));
@@ -42,7 +42,7 @@
   if(sig===zonesSig)return;
   const first=zonesSig===null;zonesSig=sig;
   multi.preset.set(Object.entries(PRESETS).map(([k,v])=>[k,v.label]),first?(saved.preset||[]):picked('pgPreset'));
-  multi.section.set([['1','T1'],['2','T2'],['3','T3']],first?(saved.section||['1','2']).map(sectionOf):picked('pgSection'));
+  multi.section.set([['1','T1'],['2','T2'],['3','T3'],['4','T4 (só BT)']],first?(saved.section||['1','2']).map(sectionOf):picked('pgSection'));
   multi.zone.set(zones.map(z=>[z,z]),(first?(saved.zone||[]).map(zoneOf):picked('pgZone')).filter(z=>zones.includes(z)));
  }
  box.addEventListener('change',()=>{try{localStorage.setItem(KEY,JSON.stringify({preset:picked('pgPreset'),section:picked('pgSection'),zone:picked('pgZone')}));}catch{}render();});
@@ -74,14 +74,15 @@
   }
   // Refaz as contas só quando algum dado, filtro ou o dia mudou.
   const L=window.GestaoPotencialLive;
-  const inputs=[b.pruning,b.mapped,b.park,b.coverage,snap?.trees,snap?.catalogReady,A?.answers,L?.records,L?.error,window.CampoRouteSnapshot,localDay(),localStorage.getItem('arbora.gestao.controle.motoqueiros'),
+  const inputs=[b.pruning,b.mapped,b.park,b.coverage,snap?.trees,snap?.catalogReady,A?.answers,window.CampoT4?.versao,L?.records,L?.error,window.CampoRouteSnapshot,localDay(),localStorage.getItem('arbora.gestao.controle.motoqueiros'),
    multi?JSON.stringify(['pgPreset','pgSection','pgZone'].map(picked)):''];
   if(drawnInputs&&inputs.every((value,i)=>value===drawnInputs[i])){
    if(A?.at)$('pgUpdated').textContent='confirmações lidas às '+A.at.toLocaleTimeString('pt-BR',{timeZone:'America/Rio_Branco'})+' · atualiza sozinho';
    return;
   }
   drawnInputs=null;
-  const all=C.points(b.pruning.rows||[],b.mapped.trees,b.mapped.complete,C.blockMunicipalities(b.park?.totals||[]),A?.answers||null).filter(p=>p.post);
+  const t4=window.CampoT4?.pontos||(list=>list);
+  const all=t4(C.points(b.pruning.rows||[],b.mapped.trees,b.mapped.complete,C.blockMunicipalities(b.park?.totals||[]),A?.answers||null).filter(p=>p.post));
   setupFilters([...all,...trees.map(t=>({zone:t.zona}))]);
   const S=new Set(multi?picked('pgSection'):['1','2']),Z=new Set(multi?picked('pgZone'):[]);
   const P=multi?picked('pgPreset').filter(k=>PRESETS[k]):[];
@@ -164,7 +165,7 @@
    card('Mês atual ('+label+')',num(monthN)+' postes',money(monthN)),
    card('Acumulado',num(totalN)+' postes',`${money(totalN)} · ${pct(totalN,contractPosts)} do contrato`),
    card('Total do contrato',brl(contractValue),`${num(contractPosts)} postes · ${num(contractPosts*cfg.usPerPost,1)} US · ${plan.months.length} meses × ${brl(cfg.monthly)}`),
-   card('Rede inspecionada · '+recorte,covTotal?pct(covDone,covTotal):'…',covTotal?`${km(covDone)} de ${km(covTotal)} (todo o histórico: VERA, SGM e rotas)`:'carregando cobertura da rede…'),
+   card('Rede inspecionada · '+recorte,covTotal?pct(covDone,covTotal):'…',covTotal?`${km(covDone)} de ${km(covTotal)} (todo o histórico: VERA, SGM e rotas)`:cov.length||!(window.GestaoVeraBridge?.coverage||[]).length||!recorte.includes('T4')?'carregando cobertura da rede…':'T4 é só baixa tensão: não tem km de rede MT'),
    card('Percorrido pelos motoqueiros',window.CampoRouteSnapshot?km(kmTeam):'…',window.CampoRouteSnapshot?`${km(kmTeamMonth)} em ${label}${covTotal?' · '+pct(kmTeam,covTotal)+' da rede do recorte':''}`:'carregando rotas…')
   ].join('');
   $('pgPeople').innerHTML=people.length?'<table><thead><tr><th>Motoqueiro</th><th>Postes '+esc(label)+'</th><th>R$ '+esc(label)+'</th><th>US '+esc(label)+'</th><th>Postes acumulado</th><th>R$ acumulado</th><th>US acumulado</th><th>Km '+esc(label)+'</th><th>Km acumulado</th><th>Dias com km</th><th>Km por dia</th></tr></thead><tbody>'+
@@ -175,7 +176,7 @@
  }
  window.addEventListener('gestao-routes-data',()=>{clearTimeout(t);t=setTimeout(render,200);});
  let t=0;const later=()=>{clearTimeout(t);t=setTimeout(render,200);};
- for(const ev of ['gestao-vera-data','gestao-live-data','campo-unified-data'])window.addEventListener(ev,later);
+ for(const ev of ['gestao-vera-data','gestao-live-data','campo-unified-data','campo-t4'])window.addEventListener(ev,later);
  window.addEventListener('campo-control-logout',()=>{asked=false;drawnInputs=null;$('pgCards').innerHTML='';box.hidden=true;});
  setInterval(()=>{if(!document.hidden)render();},15000);
  setTimeout(render,2500);
