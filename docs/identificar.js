@@ -19,19 +19,25 @@
   if(!certeza)r.note=junta(r.note,PROVAVEL);return r;
  }
  function marcaSem(t,sim){const r=limpa(t);r.note=String(t.note||'').replace(MARCA,'').replace(/ {2,}/g,' ').trim();if(sim)r.note=junta(r.note,SEM);return r;}
- // Junta duas vizinhas numa poda agrupada: fica a pior situação das duas (mais alta, mais perto da rede).
+ // Duas viram uma: fica a pior situação das duas (mais alta, mais perto da rede).
  const AGRUPADA=/\s*Poda agrupada: [^.]*\./g;
- function agrupa(fica,sai,troncos,nome){
-  const r=limpa(fica),n=v=>v===''||v===null||v===undefined||!Number.isFinite(Number(v))?null:Number(v);r.grouped='sim';if(nome)r.species=nome;
+ function une(fica,sai,nome){
+  const r=limpa(fica),n=v=>v===''||v===null||v===undefined||!Number.isFinite(Number(v))?null:Number(v);if(nome)r.species=nome;
   if(n(sai.height)!==null&&n(sai.height)>(n(r.height)??0))r.height=String(sai.height);
   for(const [rede,d] of [['mt','mtDistance'],['bt','btDistance']])if(fica[rede]&&sai[rede]&&n(sai[d])!==null&&(n(r[d])===null||n(sai[d])<n(r[d])))r[d]=String(sai[d]);
   if(sai.poda==='sim')r.poda='sim';
+  return r;
+ }
+ // A mesma árvore cadastrada duas vezes: o nome escolhido corrige o registro que fica.
+ function mesma(fica,sai,nome,certeza){const r=une(fica,sai,nome);if(nome){r.note=String(r.note||'').replace(FILA,'').replace(PROVAVEL,'').replace(/ {2,}/g,' ').trim();if(!certeza)r.note=junta(r.note,PROVAVEL);}return r;}
+ function agrupa(fica,sai,troncos,nome){
+  const r=une(fica,sai,nome);r.grouped='sim';
   r.note=junta(String(r.note||'').replace(AGRUPADA,'').trim(),'Poda agrupada: '+troncos+' troncos contados pela imagem, conferir em campo.');return r;
  }
  const mun=t=>String(t.municipality||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
  const google=t=>{const c=root.CampoRuaArvore.camera(t);return c?root.CampoRuaArvore.google(c):'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint='+t.lat+','+t.lon;};
  const naTela=t=>pendente(t)||marcada(t),parceira=t=>OUTRA.exec(String(t?.note||''))?.[1]||null;
- root.CampoIdentificar={pendente,marcada,naTela,parceira,agrupa,aba,comEspecie,marcaSem,mun};
+ root.CampoIdentificar={pendente,marcada,naTela,parceira,agrupa,mesma,aba,comEspecie,marcaSem,mun};
  if(typeof module!=='undefined')module.exports=root.CampoIdentificar;
  if(typeof document==='undefined'||!document.getElementById('tela'))return;
 
@@ -92,18 +98,21 @@
   if(salvando||!marcada(t)||!confirm('Excluir do ÁRBORA o registro '+t.id+' (poste '+t.pole+')?'))return;
   return resolve(()=>apaga(t),'Poste '+t.pole+': registro excluído.','Não excluiu: ');
  }
- // Primeiro grava a agrupada, depois exclui a que sobrou: se algo falhar no meio, nenhuma árvore se perde.
- function juntar(t,troncos,nome){
-  const o=todas.get(parceira(t))?.inteira,n=Number(troncos);if(salvando||!marcada(t)||!o)return;
-  if(!Number.isInteger(n)||n<2||n>200){$('estado').textContent='Informe quantos troncos tem o grupo (2 ou mais).';$('troncos').focus();return;}
-  if(!confirm('Juntar as duas numa poda agrupada de '+n+' troncos? O registro '+o.id+' fica e o '+t.id+' é excluído.'))return;
+ // Primeiro grava a que fica, depois exclui a que sobrou: se algo falhar no meio, nenhuma árvore se perde.
+ function unifica(t,muda,pergunta,msg){
+  const o=todas.get(parceira(t))?.inteira;if(salvando||!marcada(t)||!o||!confirm(pergunta(o)))return;
   return resolve(async()=>{
-   const d=await api('/api/shared/admin/import',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({rows:[{record:agrupa(o,t,n,nome),baseVersion:o.sharedVersion,operationId:crypto.randomUUID()}]})}),r=d.results?.[0];
+   const d=await api('/api/shared/admin/import',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({rows:[{record:muda(o),baseVersion:o.sharedVersion,operationId:crypto.randomUUID()}]})}),r=d.results?.[0];
    if(!r?.ok||!r.tree)throw Error(r?.error||'A árvore mudou em outro aparelho. Recarregue a página.');
    Object.assign(todas.get(o.id),{species:r.tree.species,height:r.tree.height,inteira:r.tree});if(naTela(r.tree))arvores.set(o.id,r.tree);else arvores.delete(o.id);
    await apaga(t);
-  },'Poste '+t.pole+': agrupada com '+n+' troncos.','Não terminou de juntar: ');
+  },'Poste '+t.pole+': '+msg,'Não terminou: ');
  }
+ function juntar(t,troncos,nome){
+  const n=Number(troncos);if(!Number.isInteger(n)||n<2||n>200){$('estado').textContent='Informe quantos troncos tem o grupo (2 ou mais).';$('troncos').focus();return;}
+  return unifica(t,o=>agrupa(o,t,n,nome),o=>'Juntar as duas numa poda agrupada de '+n+' troncos, como '+(nome||o.species||'sem espécie')+'? Fica um registro só.','agrupada com '+n+' troncos.');
+ }
+ const ehMesma=(t,nome,certeza)=>unifica(t,o=>mesma(o,t,nome,certeza),o=>'É a mesma árvore? Fica um registro só, como '+(nome||o.species||'sem espécie')+(nome&&o.species&&nome!==o.species?' (hoje está '+o.species+')':'')+'.','ficou um registro só.');
  // Lado a lado: a marcada e a que já estava cadastrada, com os dois pontos no satélite.
  let mapa=null;
  function compara(t,foto){
@@ -121,19 +130,21 @@
   if(c)foto=root.CampoRuaArvore.painel(c);else{foto=el('iframe');foto.title='Street View no poste';foto.src='https://www.google.com/maps?layer=c&cbll='+t.lat+','+t.lon+'&cbp=11,0,0,0,0&output=svembed';}
   const links=el('div','','id-botoes');if(!c){const a=el('a','Abrir no Google ↗','button-link');a.href=google(t);a.target='_blank';a.rel='noopener noreferrer';links.append(a);}
   if(/^https:\/\/drive\.google\.com\//.test(t.photoReference||'')){const a=el('a','Foto do levantamento (Drive) ↗','button-link');a.href=t.photoReference;a.target='_blank';a.rel='noopener noreferrer';links.append(a);}
-  const campo=el('label','Espécie','id-especie'),nome=el('input');nome.id='especie';nome.placeholder='Digite e escolha na lista';if(!pendente(t))nome.value=root.CampoEspecies.nome(t.species);campo.append(nome);root.CampoEspecies.ligarCampo(nome);
+  const campo=el('label','Espécie','id-especie'),nome=el('input');nome.id='especie';nome.placeholder='Digite e escolha na lista';if(!pendente(t)&&!parceira(t))nome.value=root.CampoEspecies.nome(t.species);if(marcada(t)&&parceira(t))nome.placeholder='Vazio mantém o nome da já cadastrada';campo.append(nome);root.CampoEspecies.ligarCampo(nome);
   const rap=el('div','','id-rapidas');for(const n of ['MANGUEIRA','FICUS','EMBAUBA','PALMEIRA','ALBIZIA','JAMBOLAO','SERINGUEIRA','INGA','GOIABEIRA','TREPADEIRA'])if(root.CampoEspecies.CATALOGO.includes(n)){const b=el('button',n);b.type='button';b.onclick=()=>{nome.value=n;};rap.append(b);}
   const mais=el('div','','id-rapidas'),pn=el('button','🌿 Identificar pelo Pl@ntNet'),rp=el('button','📍 Reposicionar'),sub=root.CampoIdentificarSub;pn.type=rp.type='button';mais.append(pn,rp);
   const quadro=foto.querySelector('iframe')||foto,usar=n=>{nome.value=n;nome.focus();},rua=sub.telaCheia(foto,quadro,usar);
   pn.onclick=()=>sub.plantnet({frame:quadro,usar});
   rp.onclick=()=>sub.reposicionar({t,outras:[...todas.values()].filter(o=>o.id!==t.id),salvar:muda=>mudaPonto(t,muda,nome.value)});
   const cert=el('label','','id-certeza'),ck=el('input');ck.type='checkbox';cert.append(ck,document.createTextNode('Tenho certeza (sem marcar, fica como provável, confirmar em campo)'));
-  const bot=el('div','','id-botoes'),ok=el('button','Salvar e ir para a próxima','primary'),sem=el('button',marcada(t)?(aba(t)==='repetida'?'É outra árvore, manter as duas':'Tem árvore sim, manter'):'Não tem árvore neste poste'),fora=el('button',aba(t)==='repetida'?'É a mesma, excluir esta':'Não tem árvore, excluir','danger'),pula=el('button','Pular');
-  for(const b of [ok,sem,fora,pula])b.type='button';fora.onclick=()=>void exclui(t);
+  const bot=el('div','','id-botoes'),ok=el('button','Salvar e ir para a próxima','primary'),sem=el('button',marcada(t)?(aba(t)==='repetida'?'É outra árvore, manter as duas':'Tem árvore sim, manter'):'Não tem árvore neste poste'),fora=el('button',aba(t)==='repetida'?(todas.has(parceira(t))?'É a mesma, deixar uma só':'Excluir esta'):'Não tem árvore, excluir','danger'),pula=el('button','Pular');
+  for(const b of [ok,sem,fora,pula])b.type='button';fora.onclick=()=>{if(!todas.has(parceira(t)))return void exclui(t);const n=escolhido();if(n!==null)void ehMesma(t,n,ck.checked);};
   const estado=el('p');estado.id='estado';estado.setAttribute('role','status');
   ok.onclick=()=>{const r=root.CampoEspecies.resolver(nome.value);if(r.situacao!=='ok'||!root.CampoEspecies.CATALOGO.includes(r.nome)){estado.textContent='Escolha um nome da lista do VERA.';nome.focus();return;}grava(t,comEspecie(t,r.nome,ck.checked),'Poste '+t.pole+': '+r.nome+' salvo.');};
   sem.onclick=()=>{const s=!marcada(t);grava(t,marcaSem(t,s),'Poste '+t.pole+(s?' marcado sem árvore. Nada foi apagado.':' mantido.'));};
-  pula.onclick=()=>{aberta=proxima();desenha();};const grupo=el('div','','id-grupo');if(marcada(t)&&todas.has(parceira(t))){const q=el('input'),l=el('label','Quantos troncos no grupo?'),j=el('button','Juntar as duas numa agrupada','primary');q.id='troncos';q.type='number';q.min='2';q.max='200';q.inputMode='numeric';l.append(q);j.type='button';j.onclick=()=>{const v=nome.value.trim(),e=root.CampoEspecies.resolver(v);if(v&&(e.situacao!=='ok'||!root.CampoEspecies.CATALOGO.includes(e.nome))){estado.textContent='Escolha um nome da lista do VERA ou deixe vazio para manter o da já cadastrada.';return;}void juntar(t,q.value,v&&!/^N[AÃ]O ESPECIFICAD/i.test(v)?e.nome:'');};grupo.append(l,j,el('small','Mesma espécie, copas encostadas, uma poda só.'));}
+  pula.onclick=()=>{aberta=proxima();desenha();};// Nome digitado na tela: '' mantém o da já cadastrada; null é nome fora da lista.
+  const escolhido=()=>{const v=nome.value.trim();if(!v||/^N[AÃ]O ESPECIFICAD/i.test(v))return '';const e=root.CampoEspecies.resolver(v);if(e.situacao==='ok'&&root.CampoEspecies.CATALOGO.includes(e.nome))return e.nome;estado.textContent='Escolha um nome da lista do VERA ou deixe vazio para manter o da já cadastrada.';nome.focus();return null;};
+  const grupo=el('div','','id-grupo');if(marcada(t)&&todas.has(parceira(t))){const q=el('input'),l=el('label','Quantos troncos no grupo?'),j=el('button','Juntar as duas numa agrupada','primary');q.id='troncos';q.type='number';q.min='2';q.max='200';q.inputMode='numeric';l.append(q);j.type='button';j.onclick=()=>{const n=escolhido();if(n!==null)void juntar(t,q.value,n);};grupo.append(l,j,el('small','Mesma espécie, copas encostadas, uma poda só.'));}
   bot.append(ok,sem,...(marcada(t)?[fora]:[]),pula);
   f.replaceChildren(el('h2','Poste '+t.pole),el('p',[t.feeder,mun(t),'altura '+t.height+' m','MT '+(t.mtDistance||'-')+' m','BT '+(t.btDistance||'-')+' m'].join(' · ')),parceira(t)&&marcada(t)?compara(t,rua):rua,links,campo,rap,mais,cert,...(grupo.childNodes.length?[grupo]:[]),bot,estado);
  }
