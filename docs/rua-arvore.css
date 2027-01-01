@@ -1,0 +1,9 @@
+.rua-arvore{width:100%;display:grid;gap:8px}
+.rua-arvore iframe{width:100%;height:min(62vh,520px);border:0;border-radius:8px;background:#111}
+.rua-arvore-barra{display:flex;flex-wrap:wrap;gap:8px}
+.rua-arvore-barra button,.rua-arvore-barra a{width:auto;min-height:41px;padding:9px 14px}
+.photos .rua-arvore-barra button{overflow:visible}
+.rua-arvore-barra [aria-pressed=true]{outline:2px solid #5d9265}
+#ruaArvoreDialog{width:min(960px,calc(100% - 12px));max-width:none;padding:12px;box-sizing:border-box}
+#ruaArvoreDialog iframe{height:min(70vh,760px)}
+#ruaArvoreDialog .tree-photo-header{margin-bottom:8px}

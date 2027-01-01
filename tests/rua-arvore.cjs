@@ -1,0 +1,3 @@
+const a=require('assert'),R=require('../docs/rua-arvore.js'),o={source:'street_view',panoId:'mUbUXBTpPg29_96bJttNXQ',panoLat:-10.31262,panoLon:-67.35674,heading:136,pitch:15,fov:50};
+const c=R.camera({origin:o});a.equal(c.heading,136);a.match(R.quadro(c),/^https:\/\/www\.google\.com\/maps\/embed\?pb=.*1smUbUXBTpPg29_96bJttNXQ!2m2!1d-10\.31262!2d-67\.35674!3f136!4f15!5f2\.1[0-9]+$/);a.match(R.google(c),/pano=mUbUXBTpPg29_96bJttNXQ&heading=136/);
+for(const x of [{source:'gps'},{panoId:'"><script>'},{panoLat:null},{heading:999},{fov:'x'}])a.equal(R.camera({origin:{...o,...x}}),null);a.equal(R.camera({}),null);a.equal(R.camera(null),null);console.log('PASS rua-arvore');
