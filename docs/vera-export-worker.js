@@ -1,6 +1,6 @@
 'use strict';
 const version=new URL(self.location.href).search;
-importScripts('vendor/fflate.js'+version,'exports.js'+version,'especies-vera.js'+version);
+importScripts('vendor/fflate.js'+version,'exports.js'+version,'especies-vera.js'+version,'vera-template.js'+version);
 
 const mimeExtensions={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
 const encoder=new TextEncoder();
@@ -24,8 +24,9 @@ function csvCell(value){
  return /[;"\r\n]/.test(text)?'"'+text.replaceAll('"','""')+'"':text;
 }
 
-async function exportPackage(params){
+async function exportPackage(params,context){
  const {headers,rows,unit,counts,driveAvailable}=await request('/api/control/export?'+params);
+ if(context)for(const row of rows)row.values=CampoVeraTemplate.completar(headers,row.values,row.id,context).row;
  const photoColumn=headers.indexOf('FOTO'),sheets=[
   {name:'Template VERA',headers,rows:[],links:[],dateColumns:new Set([headers.indexOf('DATA')])},
   {name:'Fotos',headers:['ID do cadastro','POSTE','Nome da foto','Arquivo no ZIP','Pasta ou foto na origem','Situação'],rows:[],links:[]}
@@ -135,6 +136,6 @@ async function exportPackage(params){
 }
 
 onmessage=async ({data})=>{
- try{postMessage(await exportPackage(data));}
+ try{postMessage(await exportPackage(data?.query??data,data?.context));}
  catch(error){postMessage({error:error.message});}
 };

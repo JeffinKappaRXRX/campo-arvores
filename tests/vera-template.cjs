@@ -1,0 +1,21 @@
+// Template do VERA: completar, conferir e separar só o que não foi. Dados fictícios.
+const assert=require('node:assert/strict'),T=require('../docs/vera-template.js'),E=require('../docs/especies-vera.js');
+assert.equal(T.data('25/08/2026 14:47:00'),'25/08/2026','a hora é o que fazia a data sair em branco');
+assert.equal(T.data('2026-12-31T03:00:00Z'),'30/12/2026');assert.equal(T.data('2026-12-31'),'31/12/2026');assert.equal(T.data('31/02/2026'),'');assert.equal(T.data(''),'');
+const trees=[{id:'10',data:'25/08/2026 14:47:00',poste:'100',alimentador:'AAA-01C1',lat:-9.9,lon:-67.8,especies:'OITI',altura:9,dap:20},...[7,8,9,10,11].map((h,i)=>({id:'m'+i,poste:'2'+i,alimentador:'B',lat:-9.8,lon:-67.7,especies:'MANGUEIRA',altura:h,dap:30+i}))];
+const ctx=JSON.parse(JSON.stringify(T.contexto(trees,[['226-00300','CCC-01C1','','','','executada',1,'2026-01-01',-9.7,-67.6,'1']],E.nome)));
+const H=[...T.COLUNAS,'ID DA ARVORE','NECESSITA DE PODA?','REDE MT PRESENTE'];
+const row=o=>H.map(h=>o[h]??'');
+const ok={ESPECIE:'OITI',LONGITUDE:-67.8,LATITUDE:-9.9,ALTURA:9,DATA:'01/12/2026',POSTE:'100','DT MT':50,DAP:20,ALIMENTADOR:'AAA-01C1','ID DA ARVORE':'1','NECESSITA DE PODA?':'Sim',OBSERVACAO:'sem acesso'};
+let r=T.completar(H,row({...ok,DATA:'','ID DA ARVORE':'10'}),'vera-10',ctx);assert.deepEqual(r.feito,['data']);assert.equal(r.row[5],'25/08/2026');assert.deepEqual(r.falta,[]);
+r=T.completar(H,row({...ok,ESPECIE:'MANGUEIRA',ALTURA:'',LATITUDE:'',LONGITUDE:'',POSTE:'300',ALIMENTADOR:''}),'x',ctx);
+assert.equal(r.row[4],9,'mediana da mesma espécie');assert.equal(r.row[3],-9.7);assert.equal(r.row[16],'CCC-01C1');assert.match(r.row[15],/sem acesso \| ESTIMADO: COORDENADA DO POSTE, ALTURA/);assert.deepEqual(r.falta,[]);
+const falta=o=>T.completar(H,row({...ok,...o}),'x',ctx).falta.join();
+assert.match(falta({ALTURA:200}),/fora da faixa/);assert.match(falta({'DT MT':''}),/nenhuma distância/);assert.match(falta({'DT MT':'','DT BT':0,'REDE MT PRESENTE':'Sim'}),/MT presente/);assert.match(falta({POSTE:''}),/poste/);assert.match(falta({LATITUDE:9.9}),/fora do Acre/);assert.equal(falta({'DT MT':0}),'','0 é copa encostada, não é vazio');
+const rel='\uFEFFID árvore;Poste;Latitude;Longitude;Observação\n1;100;="-9.900000";="-67.800000";sem acesso | ID DA ARVORE: 1 | NECESSITA DE PODA?: Sim\n';
+const R=T.lerRelatorio(rel,E.lerCsv);assert.deepEqual([...R.ids],['1']);assert.throws(()=>T.lerRelatorio('a;b\n1;2\n',E.lerCsv),/Relatório/);
+const s=T.separar(H,[{id:'vera-1',values:row(ok)},{id:'vera-2',values:row({...ok,'ID DA ARVORE':'2',LATITUDE:-9.95})},{id:'vera-3',values:row({...ok,'ID DA ARVORE':'3'})},{id:'vera-4',values:row({...ok,'ID DA ARVORE':'4',POSTE:''})}],R,ctx);
+assert.deepEqual([s.foram,s.prontas.length,s.repetidas.length,s.pendentes.length],[1,1,1,1],'nenhuma linha some');
+assert.equal(s.prontas[0].length,17);assert.equal(s.prontas[0][15],'sem acesso | ID DA ARVORE: 2 | NECESSITA DE PODA?: Sim');
+assert.match(T.csv(['A'],[[-9.5],['=1+1'],['-67.8']]),/-9\.5\r\n'=1\+1\r\n-67\.8/);
+console.log('Template VERA completo e só o que falta: OK.');

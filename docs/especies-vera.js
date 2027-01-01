@@ -105,6 +105,6 @@
    if(aviso)aviso(r);
   });
  }
- root.CampoEspecies={CATALOGO,resolver,nome,exibir,padronizarLinhas,padronizarCsv,ligarCampo};
+ root.CampoEspecies={CATALOGO,resolver,nome,exibir,padronizarLinhas,padronizarCsv,lerCsv,ligarCampo};
  if(typeof module!=='undefined')module.exports=root.CampoEspecies;
 })(typeof globalThis!=='undefined'?globalThis:self);
