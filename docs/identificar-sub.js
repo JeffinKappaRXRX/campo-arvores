@@ -29,7 +29,7 @@
  const botao=(text,fn,cls)=>{const b=el('button',text,cls);b.type='button';b.onclick=fn;return b;};
  function janela(titulo,ajuda){
   const d=el('dialog','','id-sub'),topo=el('div','','id-sub-topo');topo.append(el('h2',titulo),botao('Fechar',()=>d.close()));d.append(topo,el('p',ajuda));
-  d.addEventListener('close',()=>d.remove());document.body.append(d);d.showModal();return d;
+  d.addEventListener('close',()=>d.remove());(document.fullscreenElement||document.body).append(d);d.showModal();return d;
  }
 
  // ---------- Pl@ntNet ----------
@@ -38,7 +38,7 @@
  async function fotografa(frame){
   if(!navigator.mediaDevices?.getDisplayMedia)throw Error('Este navegador não deixa capturar a tela.');
   if(!tela?.active){tela=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:'browser'},audio:false,preferCurrentTab:true,selfBrowserSurface:'include'});}
-  frame.scrollIntoView({block:'center'});
+  if(!document.fullscreenElement)frame.scrollIntoView({block:'center'});
   const v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=tela;await v.play();await espera(450);
   const img=document.createElement('canvas'),q=frame.getBoundingClientRect(),k=v.videoWidth/innerWidth;
   // Se a pessoa escolheu outra janela, a proporção não bate: mostra tudo para ela enquadrar.
@@ -85,6 +85,14 @@
   return {mostra,d};
  }
 
+ // Tela cheia própria: na do Google nenhum botão nosso recebe clique. Aqui vão junto a barra e o Pl@ntNet.
+ function telaCheia(foto,frame,usar){
+  const box=el('div','','id-rua'),barra=foto===frame?el('div','','rua-arvore-barra'):foto.querySelector('.rua-arvore-barra');frame.allowFullscreen=false;frame.removeAttribute('allow');
+  const abre=botao('⛶',()=>document.fullscreenElement?document.exitFullscreen():box.requestFullscreen().catch(()=>{}),'id-expande');abre.title='Tela cheia';abre.setAttribute('aria-label','Tela cheia');
+  const pn=botao('🌿 Identificar pelo Pl@ntNet',()=>plantnet({frame,usar:async n=>{if(document.fullscreenElement)await document.exitFullscreen().catch(()=>{});usar(n);}}),'primary id-so-cheia');
+  box.append(foto,abre);if(foto===frame)box.append(barra);barra.append(pn);return box;
+ }
+
  // ---------- Reposicionar ----------
  let rede=null;
  function redeMT(){
@@ -125,5 +133,5 @@
   d.addEventListener('close',()=>{clearTimeout(tempo);mapa.remove();});
   return {move,mapa,d};
  }
- Object.assign(api,{plantnet,reposicionar,redeMT});
+ Object.assign(api,{plantnet,telaCheia,reposicionar,redeMT});
 })(typeof globalThis!=='undefined'?globalThis:self);

@@ -71,7 +71,8 @@
   const campo=el('label','Espécie','id-especie'),nome=el('input');nome.id='especie';nome.placeholder='Digite e escolha na lista';campo.append(nome);root.CampoEspecies.ligarCampo(nome);
   const rap=el('div','','id-rapidas');for(const n of ['MANGUEIRA','FICUS','EMBAUBA','PALMEIRA','ALBIZIA','JAMBOLAO','SERINGUEIRA','INGA','GOIABEIRA','TREPADEIRA'])if(root.CampoEspecies.CATALOGO.includes(n)){const b=el('button',n);b.type='button';b.onclick=()=>{nome.value=n;};rap.append(b);}
   const mais=el('div','','id-rapidas'),pn=el('button','🌿 Identificar pelo Pl@ntNet'),rp=el('button','📍 Reposicionar'),sub=root.CampoIdentificarSub;pn.type=rp.type='button';mais.append(pn,rp);
-  pn.onclick=()=>sub.plantnet({frame:foto.querySelector('iframe')||foto,usar:n=>{nome.value=n;nome.focus();}});
+  const quadro=foto.querySelector('iframe')||foto,usar=n=>{nome.value=n;nome.focus();},rua=sub.telaCheia(foto,quadro,usar);
+  pn.onclick=()=>sub.plantnet({frame:quadro,usar});
   rp.onclick=()=>sub.reposicionar({t,outras:[...todas.values()].filter(o=>o.id!==t.id),salvar:muda=>mudaPonto(t,muda,nome.value)});
   const cert=el('label','','id-certeza'),ck=el('input');ck.type='checkbox';cert.append(ck,document.createTextNode('Tenho certeza (sem marcar, fica como provável, confirmar em campo)'));
   const bot=el('div','','id-botoes'),ok=el('button','Salvar e ir para a próxima','primary'),sem=el('button',aba(t)==='sem'?'Tem árvore sim, voltar para a lista':'Não tem árvore neste poste'),pula=el('button','Pular');
@@ -80,7 +81,7 @@
   ok.onclick=()=>{const r=root.CampoEspecies.resolver(nome.value);if(r.situacao!=='ok'||!root.CampoEspecies.CATALOGO.includes(r.nome)){estado.textContent='Escolha um nome da lista do VERA.';nome.focus();return;}grava(t,comEspecie(t,r.nome,ck.checked),'Poste '+t.pole+': '+r.nome+' salvo.');};
   sem.onclick=()=>{const s=aba(t)!=='sem';grava(t,marcaSem(t,s),'Poste '+t.pole+(s?' marcado sem árvore. Nada foi apagado.':' voltou para a lista.'));};
   pula.onclick=()=>{aberta=proxima();desenha();};bot.append(ok,sem,pula);
-  f.replaceChildren(el('h2','Poste '+t.pole),el('p',[t.feeder,mun(t),'altura '+t.height+' m','MT '+(t.mtDistance||'-')+' m','BT '+(t.btDistance||'-')+' m'].join(' · ')),foto,links,campo,rap,mais,cert,bot,estado);
+  f.replaceChildren(el('h2','Poste '+t.pole),el('p',[t.feeder,mun(t),'altura '+t.height+' m','MT '+(t.mtDistance||'-')+' m','BT '+(t.btDistance||'-')+' m'].join(' · ')),rua,links,campo,rap,mais,cert,bot,estado);
  }
  $('municipio').onchange=()=>{filtros();desenha();};$('alimentador').onchange=desenha;$('busca').oninput=desenha;
  $('baixar').onclick=()=>{
