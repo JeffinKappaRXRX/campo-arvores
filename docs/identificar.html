@@ -1,8 +1,8 @@
 <!doctype html>
-<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ÁRBORA · Identificar espécies</title><link rel="stylesheet" href="gestao.css"><link rel="stylesheet" href="rua-arvore.css"><link rel="stylesheet" href="identificar.css"></head>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ÁRBORA · Identificar espécies</title><link rel="stylesheet" href="gestao.css"><link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="rua-arvore.css"><link rel="stylesheet" href="identificar.css"></head>
 <body class="identificar"><header class="id-topo"><div><span class="eyebrow">ÁRVORES DO STREET VIEW SEM ESPÉCIE</span><h1>Identificar espécies</h1></div><div class="id-acoes"><button type="button" id="baixar">↓ Baixar lista</button><a class="button-link" href="gestao.html">Voltar à Gestão</a></div></header>
 <p id="aviso" role="status">Carregando…</p>
 <div id="tela" hidden><div id="abas" class="id-abas" role="group" aria-label="Lista"></div>
 <div class="id-filtros"><label>Município<select id="municipio"></select></label><label>Alimentador<select id="alimentador"></select></label><label>Buscar poste<input id="busca" type="search" inputmode="numeric" autocomplete="off"></label></div>
 <div class="id-corpo"><div id="lista" class="id-lista"></div><section id="ficha" class="id-ficha"></section></div></div>
-<script src="config.js"></script><script src="api-client.js"></script><script src="especies-vera.js"></script><script src="rua-arvore.js"></script><script src="identificar.js"></script></body></html>
+<script src="config.js"></script><script src="api-client.js"></script><script src="especies-vera.js"></script><script src="rua-arvore.js"></script><script src="vendor/leaflet.js"></script><script src="identificar-sub.js"></script><script src="identificar.js"></script></body></html>

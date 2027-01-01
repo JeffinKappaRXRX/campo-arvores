@@ -14,3 +14,13 @@
 .id-rapidas,.id-botoes{display:flex;flex-wrap:wrap;gap:8px}.id-especie input{max-width:420px;font-size:16px}
 .id-certeza{display:flex;gap:8px;align-items:center;font-size:13px}.id-certeza input{min-height:0;width:18px;height:18px}
 @media(max-width:800px){.id-corpo{grid-template-columns:1fr}.id-lista{max-height:30vh}}
+
+.id-sub{width:min(1240px,calc(100% - 24px));padding:18px}.id-sub.capturando::backdrop{background:none;backdrop-filter:none}.id-sub[open]{display:grid;gap:12px}.id-sub p{margin:0}
+.id-sub-topo{display:flex;justify-content:space-between;align-items:center;gap:12px}.id-sub-topo h2{margin:0}
+.id-quadro{position:relative;justify-self:start;max-width:100%;touch-action:none;cursor:crosshair;user-select:none;line-height:0}.id-quadro p{line-height:1.6}.id-quadro canvas{max-width:100%;max-height:56vh;border-radius:8px}
+.id-marca{position:absolute;border:2px solid #fff;outline:2px solid #176348;background:#1763481f;pointer-events:none}
+.id-candidatos{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}.id-candidato{display:grid;justify-items:start;text-align:left;height:auto;gap:4px}.id-candidato small{font-weight:400;color:var(--muted)}.id-candidato img{width:58px;height:58px;object-fit:cover;border-radius:6px;margin-right:4px}
+.id-repos{display:grid;grid-template-columns:1fr 1fr;gap:12px}.id-repos>*{width:100%;height:min(56vh,540px);border:0;border-radius:8px;background:#111}.id-mapa{cursor:crosshair}
+.id-medidas{display:flex;flex-wrap:wrap;gap:12px}.id-medidas input{width:130px}
+.id-pino{background:#ffb300;border:3px solid #fff;border-radius:50%;box-shadow:0 0 0 2px #000a}
+@media(max-width:800px){.id-repos{grid-template-columns:1fr}.id-repos>*{height:38vh}}
