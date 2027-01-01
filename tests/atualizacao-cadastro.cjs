@@ -7,6 +7,7 @@ assert.equal(A.remedida(b,{...b,mtDistance:4.505}),false);
 assert.equal(A.remedida(b,{...b,mtDistance:'3'}),true);
 assert.equal(A.remedida(b,{...b,mt:false,mtDistance:''}),true);
 assert.equal(A.remedida(b,{...b,bt:true,btDistance:'0.5'}),false,'preencher lacuna é complemento');
+assert.equal(A.remedida({...b,at:true,atDistance:2},b),false,'rede que a lista não traz não conta');
 // Template: data da nova medição vence a do levantamento
 const T=require('../docs/vera-template.js'),H=T.COLUNAS,row=H.map(h=>({ID:'70',ESPECIE:'OITI',DATA:'05/09/2025',LATITUDE:-9.9,LONGITUDE:-67.8,ALTURA:6,POSTE:'1',DAP:15,'DT MT':3,ALIMENTADOR:'X'})[h]??'');
 const ctx=r=>T.contexto([{id:'70',data:r?'01/01/2027':'05/09/2025',remedida:r,poste:'1'}],[]),data=r=>T.completar(H,row,'vera-70',ctx(r)).row[H.indexOf('DATA')];

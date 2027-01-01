@@ -9,7 +9,7 @@
  // Distância que não existia e foi preenchida é complemento; só conta a que tinha valor e mudou (1 cm de folga do arredondamento).
  function remedida(antes,depois){
   if(!antes||!depois)return false;
-  return REDES.some(k=>{const a=medida(antes,k);if(a===null)return false;const d=medida(depois,k);return d===null||Math.abs(a-d)>.0101;});
+  return REDES.some(k=>{const a=medida(antes,k);if(a===null||depois[k]===undefined)return false;const d=medida(depois,k);return d===null||Math.abs(a-d)>.0101;});
  }
  const doLevantamento=t=>t&&Object.fromEntries(REDES.flatMap(k=>{const v=t['dist'+k.toUpperCase()];return [[k,tem(v)],[k+'Distance',tem(v)?v:'']];}));
  const rua=r=>r?.origin?.source==='street_view'?r.origin:r?.measurements?.streetView?.source==='street_view'?r.measurements.streetView:null;
