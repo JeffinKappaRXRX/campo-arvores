@@ -41,7 +41,7 @@
 .tree-position-picker{position:absolute;z-index:680;top:12px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;padding:8px 12px;border-radius:8px;background:#252039;color:#fff;box-shadow:0 2px 12px #0005}
 .tree-position-picker span{font-size:.9rem}
 
-.control-tree-group svg{width:23px;height:23px}.control-tree-group .risk-pin{width:100%;height:100%}
+.control-tree-group svg{width:23px;height:23px}.control-tree-pin.faixa-pin{background:#9a5b00}.control-tree-group .risk-pin{width:100%;height:100%}
 
 /* Projeção operacional da cobertura T1/T2 e total persistente do parque cadastrado. */
 .header-tree-total{display:grid;gap:1px;min-width:118px;padding:7px 12px;border:1px solid var(--line);border-radius:9px;background:var(--panel);text-align:right}.header-tree-total strong{font-size:18px;line-height:1;font-variant-numeric:tabular-nums}.header-tree-total small{font-size:9px;color:var(--muted)}

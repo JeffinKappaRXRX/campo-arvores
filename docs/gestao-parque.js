@@ -25,9 +25,9 @@
  function treeMarker(ll,options){if(!TreeMarker)TreeMarker=L.CircleMarker.extend({_updatePath(){const r=this._renderer;if(!r._drawing||this._empty())return;GestaoGrupos.stamp(r._ctx,this._point,this._radius,{grouped:this.options.grouped,fill:this.options.fillColor});}});return new TreeMarker(ll,options);}
  let mapMarkers=null,mapTreeQuery=null,mapFieldQuery=null,mapTimer=0;
  function parquePin(t){
-  const color=COLORS[t.classe]||'#8c9a92',strong=ORDER[t.classe]<=1,grouped=CampoTreeMapIcon.grouped(t,true);
+  const color=COLORS[t.classe]||'#8c9a92',strong=ORDER[t.classe]<=1,grouped=CampoTreeMapIcon.kind(t,true);
   return treeMarker([Number(t.lat),Number(t.lon)],{renderer,radius:strong?11:8,fillColor:color,grouped})
-   .bindTooltip((grouped?'Agrupamento de árvores · ':'')+esc(t.especies||'Árvore')+' · '+esc(t.classe)+' · '+esc(t.id),{className:'control-tree-tooltip'})
+   .bindTooltip(CampoTreeMapIcon.label(grouped)+esc(t.especies||'Árvore')+' · '+esc(t.classe)+' · '+esc(t.id),{className:'control-tree-tooltip'})
    .on('click',e=>{L.DomEvent.stopPropagation(e.originalEvent||e);openTree(t.id);});
  }
  function paintViewport(){

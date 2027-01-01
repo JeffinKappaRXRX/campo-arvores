@@ -9,7 +9,7 @@ const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/st
  let created=0,removed=0;
  const pinContext=vm.createContext({
   CampoMapViewport:require('../docs/map-viewport.js'),
-  CampoTreeMapIcon:{grouped:()=>false,svg:()=>'<svg/>'},
+  CampoTreeMapIcon:{grouped:()=>false,kind:()=>false,label:()=>'',svg:()=>'<svg/>'},
   CampoMapGuard:{begin(){},end(){}},FIELD_DETAIL_ZOOM:18,FIELD_POLE_ZOOM:16,FIELD_PIN_LIMIT:300,
   inspectionPinEntries:new Map(),inspectionPinGeneration:0,inspectionPinFrame:null,savedInspectionIcons:null,
   window:{},sharedReady:false,records:Array.from({length:15000},(_,i)=>({id:'tree'+i,lat:-9.9,lon:-67.8,species:'Tree'})),

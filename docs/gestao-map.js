@@ -73,10 +73,10 @@
    .on('click',e=>{L.DomEvent.stopPropagation(e.originalEvent||e);fit(p.bounds);});
   const key=(color||'')+'|'+grouped;
   if(!liveIcons.has(key)){
-   const svg=CampoTreeMapIcon.svg(grouped),html=color?'<span class="risk-pin" style="background:'+color+'">'+svg+'</span>':svg,size=grouped?28:21;
-   liveIcons.set(key,L.divIcon({className:'control-tree-pin'+(grouped?' control-tree-group':''),html,iconSize:[size,size],iconAnchor:[size/2,size/2]}));
+   const svg=CampoTreeMapIcon.svg(grouped),html=color?'<span class="risk-pin" style="background:'+color+'">'+svg+'</span>':svg,size=grouped===true?28:21;
+   liveIcons.set(key,L.divIcon({className:'control-tree-pin'+(grouped==='faixa'?' faixa-pin':grouped?' control-tree-group':''),html,iconSize:[size,size],iconAnchor:[size/2,size/2]}));
   }
-  const label=(grouped?'Agrupamento de árvores · ':'')+(p.species||'Árvore')+' · '+(p.pole||p.id);
+  const label=CampoTreeMapIcon.label(grouped)+(p.species||'Árvore')+' · '+(p.pole||p.id);
   return L.marker(at,{...pinOptions,icon:liveIcons.get(key),keyboard:true,title:label})
    .bindTooltip(escape(label),{className:'control-tree-tooltip'})
    .on('click',e=>{L.DomEvent.stopPropagation(e.originalEvent||e);void window.CampoControl.openRecord(p.id);});
@@ -116,7 +116,7 @@
   const wanted=new Map();
   for(const point of data.points){
    if(!point.count&&window.CampoParque?.liveVisible?.(point.id)===false)continue;
-   const color=point.count?null:window.CampoParque?.liveColor?.(point.id),grouped=!point.count&&CampoTreeMapIcon.grouped(point);
+   const color=point.count?null:window.CampoParque?.liveColor?.(point.id),grouped=!point.count&&CampoTreeMapIcon.kind(point);
    const key=point.count?'cluster:'+point.lat+':'+point.lon+':'+point.bounds.join(','):point.id;
    const signature=JSON.stringify([point.lat,point.lon,point.count,point.bounds,point.species,point.pole,color,grouped]);
    wanted.set(key,{point,color,grouped,signature});

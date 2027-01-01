@@ -9,7 +9,7 @@ function veraSetRows(trees,generation){veraBase=new Map(trees.filter(t=>t.lat!=n
 function veraBaseRows(){return veraBase.values();}
 function veraBaseRow(id){return veraBase.get(id)||null;}
 function veraPinIcon(r){
- const color=VERA_RISK_COLORS[r.classe]||VERA_RISK_COLORS['SEM RISCO'],grouped=CampoTreeMapIcon.grouped(r),key=color+'|'+grouped,size=grouped?28:23;
+ const color=VERA_RISK_COLORS[r.classe]||VERA_RISK_COLORS['SEM RISCO'],grouped=CampoTreeMapIcon.kind(r),key=color+'|'+grouped,size=grouped===true?28:23;
  if(!veraIcons.has(key))veraIcons.set(key,L.divIcon({className:'vera-tree-pin',html:CampoTreeMapIcon.svg(grouped,color,'#fff'),iconSize:[size,size],iconAnchor:[size/2,size/2]}));
  return veraIcons.get(key);
 }
