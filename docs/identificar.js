@@ -3,32 +3,37 @@
 (root=>{
  const PROVAVEL='Espécie provável pela imagem, confirmar em campo.',SEM='Sem árvore no poste pela imagem, avaliar exclusão.';
  const FILA=/\s*Falta espécie: [^.]*\./g,INTERNOS=['sharedVersion','sharedDeleted','deletionRequest','sharedUpdatedAt','sharedActor','lastInspector','createdBy'];
- const ABAS=[['isolada','Árvore isolada'],['conferir','Conferir se há árvore'],['mata','Mata'],['drive','Foto do Drive'],['sem','Marcadas sem árvore']];
+ const ABAS=[['isolada','Árvore isolada'],['conferir','Conferir se há árvore'],['mata','Mata'],['drive','Foto do Drive'],['sem','Marcadas sem árvore'],['repetida','Possíveis repetidas']];
+ // Frases que pedem avaliação de exclusão (sem árvore no poste ou repetida). Saem quando a árvore é mantida.
+ const MARCA=/\s*[^.]*avaliar exclusão[^.]*\./g,OUTRA=/(?:repetição|touceira) do registro (sv_\w+)/;
+ const marcada=t=>!!t&&!t.sharedDeleted&&String(t.id).startsWith('sv_')&&/avaliar exclusão/.test(String(t.note||''));
  const pendente=t=>!!t&&!t.sharedDeleted&&String(t.id).startsWith('sv_')&&/^(|N[AÃ]O ESPECIFICAD[AO])$/i.test(String(t.species||'').trim());
  function aba(t){
   const n=String(t.note||'');
-  return n.includes(SEM)?'sem':/Falta espécie: árvore isolada/.test(n)?'isolada':/Falta espécie: conferir/.test(n)?'conferir':/Falta espécie: ver pela foto/.test(n)||!root.CampoRuaArvore?.camera(t)?'drive':'mata';
+  return /avaliar exclusão/.test(n)?(OUTRA.test(n)?'repetida':'sem'):/Falta espécie: árvore isolada/.test(n)?'isolada':/Falta espécie: conferir/.test(n)?'conferir':/Falta espécie: ver pela foto/.test(n)||!root.CampoRuaArvore?.camera(t)?'drive':'mata';
  }
  const limpa=t=>{const r={...t};for(const k of INTERNOS)delete r[k];return r;};
  const junta=(n,x)=>(n.trim()+' '+x).trim();
  function comEspecie(t,nome,certeza){
-  const r=limpa(t);r.species=nome;r.note=String(t.note||'').replace(FILA,'').replace(SEM,'').replace(PROVAVEL,'').replace(/ {2,}/g,' ').trim();
+  const r=limpa(t);r.species=nome;r.note=String(t.note||'').replace(MARCA,'').replace(FILA,'').replace(PROVAVEL,'').replace(/ {2,}/g,' ').trim();
   if(!certeza)r.note=junta(r.note,PROVAVEL);return r;
  }
- function marcaSem(t,sim){const r=limpa(t);r.note=String(t.note||'').replace(SEM,'').replace(/ {2,}/g,' ').trim();if(sim)r.note=junta(r.note,SEM);return r;}
+ function marcaSem(t,sim){const r=limpa(t);r.note=String(t.note||'').replace(MARCA,'').replace(/ {2,}/g,' ').trim();if(sim)r.note=junta(r.note,SEM);return r;}
  const mun=t=>String(t.municipality||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
  const google=t=>{const c=root.CampoRuaArvore.camera(t);return c?root.CampoRuaArvore.google(c):'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint='+t.lat+','+t.lon;};
- root.CampoIdentificar={pendente,aba,comEspecie,marcaSem,mun};
+ const naTela=t=>pendente(t)||marcada(t),parceira=t=>OUTRA.exec(String(t?.note||''))?.[1]||null;
+ root.CampoIdentificar={pendente,marcada,naTela,parceira,aba,comEspecie,marcaSem,mun};
  if(typeof module!=='undefined')module.exports=root.CampoIdentificar;
  if(typeof document==='undefined'||!document.getElementById('tela'))return;
 
  const $=id=>document.getElementById(id),el=(tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e;};
- let arvores=new Map(),todas=new Map(),atual='isolada',aberta=null,feitas=0,salvando=false;
+ const pedida=new URLSearchParams(location.search).get('lista');
+ let arvores=new Map(),todas=new Map(),atual=ABAS.some(a=>a[0]===pedida)?pedida:'isolada',aberta=null,feitas=0,salvando=false;
  const api=async(u,o)=>{const r=await fetch(u,o),j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||'Erro '+r.status);return j;};
  async function carregar(){
   const s=await api('/api/auth/status');
   if(!s.admin){$('aviso').textContent='Entre primeiro na Gestão com a conta de administrador e depois abra esta tela de novo.';return;}
-  let after=0;for(let i=0;i<500;i++){const d=await api('/api/shared/changes?after='+after),itens=d.items||d.changes||[];for(const x of itens){const t=x.tree||x;if(t.sharedDeleted)todas.delete(t.id);else todas.set(t.id,{id:t.id,lat:Number(t.lat),lon:Number(t.lon),species:t.species,pole:t.pole});if(pendente(t))arvores.set(t.id,t);else arvores.delete(t.id);}const n=d.next??d.cursor??d.nextAfter??d.after;if(!itens.length||n===undefined||n===after)break;after=n;}
+  let after=0;for(let i=0;i<500;i++){const d=await api('/api/shared/changes?after='+after),itens=d.items||d.changes||[];for(const x of itens){const t=x.tree||x;if(t.sharedDeleted)todas.delete(t.id);else todas.set(t.id,{id:t.id,lat:Number(t.lat),lon:Number(t.lon),species:t.species,pole:t.pole,height:t.height,cam:root.CampoRuaArvore.camera(t)});if(naTela(t))arvores.set(t.id,t);else arvores.delete(t.id);}const n=d.next??d.cursor??d.nextAfter??d.after;if(!itens.length||n===undefined||n===after)break;after=n;}
   $('tela').hidden=false;filtros();desenha();
  }
  const daAba=()=>[...arvores.values()].filter(t=>aba(t)===atual);
@@ -36,7 +41,7 @@
  function opcoes(id,valores){const s=$(id),v=s.value;s.replaceChildren(new Option('Todos',''),...valores.map(x=>new Option(x,x)));if(valores.includes(v))s.value=v;}
  function filtros(){const l=daAba();opcoes('municipio',[...new Set(l.map(mun))].filter(Boolean).sort());const m=$('municipio').value;opcoes('alimentador',[...new Set(l.filter(t=>!m||mun(t)===m).map(t=>t.feeder))].filter(Boolean).sort());}
  function desenha(){
-  $('aviso').textContent='Faltam '+[...arvores.values()].filter(t=>aba(t)!=='sem').length+' árvores.'+(feitas?' Você já resolveu '+feitas+' agora.':'');
+  $('aviso').textContent='Faltam '+[...arvores.values()].filter(t=>pendente(t)&&!marcada(t)).length+' árvores.'+(feitas?' Você já resolveu '+feitas+' agora.':'');
   $('abas').replaceChildren(...ABAS.map(([k,n])=>{const b=el('button',n+' ('+[...arvores.values()].filter(t=>aba(t)===k).length+')');b.type='button';b.setAttribute('aria-pressed',String(k===atual));b.onclick=()=>{atual=k;aberta=null;$('municipio').value='';$('alimentador').value='';filtros();desenha();};return b;}));
   const l=visiveis();if(!l.some(t=>t.id===aberta))aberta=l[0]?.id||null;
   $('lista').replaceChildren(...(l.length?l.map(t=>{const b=el('button','Poste '+t.pole);b.type='button';b.append(el('small',[t.feeder,mun(t),t.height+' m'].join(' · ')));b.setAttribute('aria-current',String(t.id===aberta));b.onclick=()=>{aberta=t.id;desenha();};return b;}):[el('p','Nenhuma árvore nesta lista.')]));
@@ -49,7 +54,7 @@
   try{
    const d=await api('/api/shared/admin/import',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({rows:[{record:muda(limpa(t)),baseVersion:t.sharedVersion,operationId:crypto.randomUUID()}]})}),r=d.results?.[0];
    if(!r?.ok||!r.tree)throw Error(r?.error||'A árvore mudou em outro aparelho. Recarregue a página.');
-   if(pendente(r.tree))arvores.set(t.id,r.tree);else arvores.delete(t.id);todas.set(t.id,{id:t.id,lat:Number(r.tree.lat),lon:Number(r.tree.lon),species:r.tree.species,pole:r.tree.pole});
+   if(naTela(r.tree))arvores.set(t.id,r.tree);else arvores.delete(t.id);todas.set(t.id,{id:t.id,lat:Number(r.tree.lat),lon:Number(r.tree.lon),species:r.tree.species,pole:r.tree.pole,height:r.tree.height,cam:root.CampoRuaArvore.camera(r.tree)});
    salvando=false;desenha();const e=$('especie');if(e&&aberta===t.id)e.value=nome;$('estado').textContent='Ponto reposicionado. Agora escolha a espécie.';return '';
   }catch(e){salvando=false;return e.message;}
  }
@@ -59,29 +64,51 @@
   try{
    const d=await api('/api/shared/admin/import',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({rows:[{record,baseVersion:t.sharedVersion,operationId:crypto.randomUUID()}]})}),r=d.results?.[0];
    if(!r?.ok||!r.tree)throw Error(r?.error||'A árvore mudou em outro aparelho. Recarregue a página.');
-   if(pendente(r.tree))arvores.set(t.id,r.tree);else arvores.delete(t.id);feitas++;aberta=seguinte;salvando=false;filtros();desenha();$('aviso').textContent+=' '+msg;
+   if(naTela(r.tree))arvores.set(t.id,r.tree);else arvores.delete(t.id);feitas++;aberta=seguinte;salvando=false;filtros();desenha();$('aviso').textContent+=' '+msg;
   }catch(e){salvando=false;for(const b of $('ficha').querySelectorAll('button'))b.disabled=false;$('estado').textContent='Não salvou: '+e.message;}
  }
+ // Exclusão direta, só do que está marcado e só depois do "sim" da pessoa. O registro fica guardado na base como excluído.
+ async function exclui(t){
+  if(salvando||!marcada(t)||!confirm('Excluir do ÁRBORA o registro '+t.id+' (poste '+t.pole+')?'))return;
+  salvando=true;for(const b of $('ficha').querySelectorAll('button'))b.disabled=true;const seguinte=proxima();
+  try{
+   const {record:r}=await api('/api/control/tree?id='+encodeURIComponent(t.id));if(r.sharedVersion!==t.sharedVersion)throw Error('A árvore mudou em outro aparelho. Recarregue a página.');
+   const d=await api('/api/admin/universe/delete',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({records:[{id:t.id,version:r.updatedAt,archiveVersion:r.archiveVersion,sharedVersion:r.sharedVersion,sharedDataVersion:r.sharedDataVersion,labelRevision:r.adminLabelRevision}]})});
+   if(!d.deletedIds?.includes(t.id))throw Error('Exclusão não confirmada. Recarregue a página e confira.');
+   arvores.delete(t.id);todas.delete(t.id);feitas++;aberta=seguinte;salvando=false;filtros();desenha();$('aviso').textContent+=' Poste '+t.pole+': registro excluído.';
+  }catch(e){salvando=false;for(const b of $('ficha').querySelectorAll('button'))b.disabled=false;$('estado').textContent='Não excluiu: '+e.message;}
+ }
+ // Lado a lado: a marcada e a que já estava cadastrada, com os dois pontos no satélite.
+ let mapa=null;
+ function compara(t,foto){
+  const o=todas.get(parceira(t)),box=el('div','','id-par'),lado=(titulo,quadro)=>{const d=el('div');d.append(el('strong',titulo),quadro);return d;},fala=x=>(x.species||'sem espécie')+', '+x.height+' m';
+  box.append(lado('Esta, que pode ser repetida: '+fala(t),foto));
+  if(!o){box.append(el('p','A outra árvore não está mais na base.'));return box;}
+  box.append(lado('Já cadastrada: '+fala(o),o.cam?root.CampoRuaArvore.painel(o.cam):el('p','Sem imagem da rua.')));
+  const m=el('div','','id-mapa');box.append(m);setTimeout(()=>{if(!m.isConnected)return;const L=root.L;mapa=L.map(m).setView([(t.lat+o.lat)/2,(t.lon+o.lon)/2],20);L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}',{maxZoom:22,maxNativeZoom:20,attribution:'© Google'}).addTo(mapa);for(const [x,cor,n] of [[t,'#ffb300','Esta'],[o,'#176348','Já cadastrada']])L.circleMarker([x.lat,x.lon],{radius:8,color:'#fff',weight:2,fillColor:cor,fillOpacity:1}).bindTooltip(n,{permanent:true,direction:'top'}).addTo(mapa);},60);
+  return box;
+ }
  function ficha(){
+  mapa?.remove();mapa=null;
   const f=$('ficha'),t=arvores.get(aberta);if(!t){f.replaceChildren(el('p','Escolha uma lista acima.'));return;}
   const c=root.CampoRuaArvore.camera(t);let foto;
   if(c)foto=root.CampoRuaArvore.painel(c);else{foto=el('iframe');foto.title='Street View no poste';foto.src='https://www.google.com/maps?layer=c&cbll='+t.lat+','+t.lon+'&cbp=11,0,0,0,0&output=svembed';}
   const links=el('div','','id-botoes');if(!c){const a=el('a','Abrir no Google ↗','button-link');a.href=google(t);a.target='_blank';a.rel='noopener noreferrer';links.append(a);}
   if(/^https:\/\/drive\.google\.com\//.test(t.photoReference||'')){const a=el('a','Foto do levantamento (Drive) ↗','button-link');a.href=t.photoReference;a.target='_blank';a.rel='noopener noreferrer';links.append(a);}
-  const campo=el('label','Espécie','id-especie'),nome=el('input');nome.id='especie';nome.placeholder='Digite e escolha na lista';campo.append(nome);root.CampoEspecies.ligarCampo(nome);
+  const campo=el('label','Espécie','id-especie'),nome=el('input');nome.id='especie';nome.placeholder='Digite e escolha na lista';if(!pendente(t))nome.value=root.CampoEspecies.nome(t.species);campo.append(nome);root.CampoEspecies.ligarCampo(nome);
   const rap=el('div','','id-rapidas');for(const n of ['MANGUEIRA','FICUS','EMBAUBA','PALMEIRA','ALBIZIA','JAMBOLAO','SERINGUEIRA','INGA','GOIABEIRA','TREPADEIRA'])if(root.CampoEspecies.CATALOGO.includes(n)){const b=el('button',n);b.type='button';b.onclick=()=>{nome.value=n;};rap.append(b);}
   const mais=el('div','','id-rapidas'),pn=el('button','🌿 Identificar pelo Pl@ntNet'),rp=el('button','📍 Reposicionar'),sub=root.CampoIdentificarSub;pn.type=rp.type='button';mais.append(pn,rp);
   const quadro=foto.querySelector('iframe')||foto,usar=n=>{nome.value=n;nome.focus();},rua=sub.telaCheia(foto,quadro,usar);
   pn.onclick=()=>sub.plantnet({frame:quadro,usar});
   rp.onclick=()=>sub.reposicionar({t,outras:[...todas.values()].filter(o=>o.id!==t.id),salvar:muda=>mudaPonto(t,muda,nome.value)});
   const cert=el('label','','id-certeza'),ck=el('input');ck.type='checkbox';cert.append(ck,document.createTextNode('Tenho certeza (sem marcar, fica como provável, confirmar em campo)'));
-  const bot=el('div','','id-botoes'),ok=el('button','Salvar e ir para a próxima','primary'),sem=el('button',aba(t)==='sem'?'Tem árvore sim, voltar para a lista':'Não tem árvore neste poste'),pula=el('button','Pular');
-  for(const b of [ok,sem,pula])b.type='button';
+  const bot=el('div','','id-botoes'),ok=el('button','Salvar e ir para a próxima','primary'),sem=el('button',marcada(t)?(aba(t)==='repetida'?'É outra árvore, manter as duas':'Tem árvore sim, manter'):'Não tem árvore neste poste'),fora=el('button',aba(t)==='repetida'?'É a mesma, excluir esta':'Não tem árvore, excluir','danger'),pula=el('button','Pular');
+  for(const b of [ok,sem,fora,pula])b.type='button';fora.onclick=()=>void exclui(t);
   const estado=el('p');estado.id='estado';estado.setAttribute('role','status');
   ok.onclick=()=>{const r=root.CampoEspecies.resolver(nome.value);if(r.situacao!=='ok'||!root.CampoEspecies.CATALOGO.includes(r.nome)){estado.textContent='Escolha um nome da lista do VERA.';nome.focus();return;}grava(t,comEspecie(t,r.nome,ck.checked),'Poste '+t.pole+': '+r.nome+' salvo.');};
-  sem.onclick=()=>{const s=aba(t)!=='sem';grava(t,marcaSem(t,s),'Poste '+t.pole+(s?' marcado sem árvore. Nada foi apagado.':' voltou para a lista.'));};
-  pula.onclick=()=>{aberta=proxima();desenha();};bot.append(ok,sem,pula);
-  f.replaceChildren(el('h2','Poste '+t.pole),el('p',[t.feeder,mun(t),'altura '+t.height+' m','MT '+(t.mtDistance||'-')+' m','BT '+(t.btDistance||'-')+' m'].join(' · ')),rua,links,campo,rap,mais,cert,bot,estado);
+  sem.onclick=()=>{const s=!marcada(t);grava(t,marcaSem(t,s),'Poste '+t.pole+(s?' marcado sem árvore. Nada foi apagado.':' mantido.'));};
+  pula.onclick=()=>{aberta=proxima();desenha();};bot.append(ok,sem,...(marcada(t)?[fora]:[]),pula);
+  f.replaceChildren(el('h2','Poste '+t.pole),el('p',[t.feeder,mun(t),'altura '+t.height+' m','MT '+(t.mtDistance||'-')+' m','BT '+(t.btDistance||'-')+' m'].join(' · ')),parceira(t)&&marcada(t)?compara(t,rua):rua,links,campo,rap,mais,cert,bot,estado);
  }
  $('municipio').onchange=()=>{filtros();desenha();};$('alimentador').onchange=desenha;$('busca').oninput=desenha;
  $('baixar').onclick=()=>{

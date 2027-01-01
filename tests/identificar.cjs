@@ -5,7 +5,13 @@ assert(I.pendente(t));assert(!I.pendente({...t,species:'FICUS'}));assert(!I.pend
 assert.equal(I.aba(t),'isolada');assert.equal(I.aba({...t,note:'x'}),'mata');assert.equal(I.aba({...t,note:'x',origin:null}),'drive');
 const p=I.comEspecie(t,'FICUS',false);assert.equal(p.note,'[STREET VIEW 08/2026] Prévia. Espécie provável pela imagem, confirmar em campo.');assert.equal(p.sharedVersion,undefined);assert.equal(p.mtDistance,'1');assert.equal(p.updatedAt,'x');
 assert.equal(I.comEspecie(p,'FICUS',true).note,'[STREET VIEW 08/2026] Prévia.');
-const s=I.marcaSem(t,true);assert.equal(I.aba(s),'sem');assert.equal(I.aba(I.marcaSem(s,false)),'isolada');assert.equal(I.mun({municipality:'Mâncio Lima'}),'MANCIO LIMA');console.log('identificar OK');
+const s=I.marcaSem(t,true);assert.equal(I.aba(s),'sem');assert.equal(I.aba(I.marcaSem(s,false)),'isolada');assert.equal(I.mun({municipality:'Mâncio Lima'}),'MANCIO LIMA');
+const dup={...t,species:'MANGUEIRA',note:'[STREET VIEW 08/2026] Prévia. Copa perto. Possível repetição do registro sv_1_9, avaliar exclusão.'};
+assert(I.marcada(dup)&&I.naTela(dup)&&!I.pendente(dup));assert.equal(I.aba(dup),'repetida');assert.equal(I.parceira(dup),'sv_1_9');
+assert.equal(I.marcaSem(dup,false).note,'[STREET VIEW 08/2026] Prévia. Copa perto.');assert(!I.naTela(I.marcaSem(dup,false)));
+const vazio={...t,note:'Prévia. Conferido de novo em 01/01/2027: só mato baixo no pé do poste pela imagem, avaliar exclusão.'};assert.equal(I.aba(vazio),'sem');assert.equal(I.marcaSem(vazio,false).note,'Prévia.');assert.equal(I.comEspecie(vazio,'FICUS',true).note,'Prévia.');
+const tou={...t,note:'A. Conferido de novo em 01/01/2027: mesma touceira do registro sv_1_8, avaliar exclusão por repetição. B.'};assert.equal(I.aba(tou),'repetida');assert.equal(I.parceira(tou),'sv_1_8');assert.equal(I.marcaSem(tou,false).note,'A. B.');
+assert(!I.marcada({...dup,sharedDeleted:true}));console.log('identificar OK');
 const S=require('../docs/identificar-sub.js');
 // Poste 8340311: a câmera tem que virar para a mangueira (sudeste), e não para a árvore do fundo.
 const cam={lat:-10.9373188,lon:-69.5665157},m=S.mira(cam,{lat:-10.93743,lon:-69.566436},12);
