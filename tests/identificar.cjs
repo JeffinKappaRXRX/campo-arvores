@@ -11,7 +11,9 @@ assert(I.marcada(dup)&&I.naTela(dup)&&!I.pendente(dup));assert.equal(I.aba(dup),
 assert.equal(I.marcaSem(dup,false).note,'[STREET VIEW 08/2026] Prévia. Copa perto.');assert(!I.naTela(I.marcaSem(dup,false)));
 const vazio={...t,note:'Prévia. Conferido de novo em 01/01/2027: só mato baixo no pé do poste pela imagem, avaliar exclusão.'};assert.equal(I.aba(vazio),'sem');assert.equal(I.marcaSem(vazio,false).note,'Prévia.');assert.equal(I.comEspecie(vazio,'FICUS',true).note,'Prévia.');
 const tou={...t,note:'A. Conferido de novo em 01/01/2027: mesma touceira do registro sv_1_8, avaliar exclusão por repetição. B.'};assert.equal(I.aba(tou),'repetida');assert.equal(I.parceira(tou),'sv_1_8');assert.equal(I.marcaSem(tou,false).note,'A. B.');
-assert(!I.marcada({...dup,sharedDeleted:true}));console.log('identificar OK');
+assert(!I.marcada({...dup,sharedDeleted:true}));const g=I.agrupa({...t,id:'sv_1_9',species:'FICUS',height:'6.5',mt:true,bt:true,mtDistance:'2',btDistance:'2',poda:'nao',grouped:'nao',note:'A.'},{...dup,height:'7',mt:true,bt:false,mtDistance:'1.5',btDistance:'',poda:'sim'},4,'');
+assert.deepEqual([g.id,g.species,g.grouped,g.height,g.mtDistance,g.btDistance,g.poda,g.note,g.sharedVersion],['sv_1_9','FICUS','sim','7','1.5','2','sim','A. Poda agrupada: 4 troncos contados pela imagem, conferir em campo.',undefined]);
+assert.equal(I.agrupa(g,dup,5,'APUI').note,'A. Poda agrupada: 5 troncos contados pela imagem, conferir em campo.');console.log('identificar OK');
 const S=require('../docs/identificar-sub.js');
 // Poste 8340311: a câmera tem que virar para a mangueira (sudeste), e não para a árvore do fundo.
 const cam={lat:-10.9373188,lon:-69.5665157},m=S.mira(cam,{lat:-10.93743,lon:-69.566436},12);

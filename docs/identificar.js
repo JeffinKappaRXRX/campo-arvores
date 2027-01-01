@@ -19,10 +19,19 @@
   if(!certeza)r.note=junta(r.note,PROVAVEL);return r;
  }
  function marcaSem(t,sim){const r=limpa(t);r.note=String(t.note||'').replace(MARCA,'').replace(/ {2,}/g,' ').trim();if(sim)r.note=junta(r.note,SEM);return r;}
+ // Junta duas vizinhas numa poda agrupada: fica a pior situação das duas (mais alta, mais perto da rede).
+ const AGRUPADA=/\s*Poda agrupada: [^.]*\./g;
+ function agrupa(fica,sai,troncos,nome){
+  const r=limpa(fica),n=v=>v===''||v===null||v===undefined||!Number.isFinite(Number(v))?null:Number(v);r.grouped='sim';if(nome)r.species=nome;
+  if(n(sai.height)!==null&&n(sai.height)>(n(r.height)??0))r.height=String(sai.height);
+  for(const [rede,d] of [['mt','mtDistance'],['bt','btDistance']])if(fica[rede]&&sai[rede]&&n(sai[d])!==null&&(n(r[d])===null||n(sai[d])<n(r[d])))r[d]=String(sai[d]);
+  if(sai.poda==='sim')r.poda='sim';
+  r.note=junta(String(r.note||'').replace(AGRUPADA,'').trim(),'Poda agrupada: '+troncos+' troncos contados pela imagem, conferir em campo.');return r;
+ }
  const mun=t=>String(t.municipality||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase();
  const google=t=>{const c=root.CampoRuaArvore.camera(t);return c?root.CampoRuaArvore.google(c):'https://www.google.com/maps/@?api=1&map_action=pano&viewpoint='+t.lat+','+t.lon;};
  const naTela=t=>pendente(t)||marcada(t),parceira=t=>OUTRA.exec(String(t?.note||''))?.[1]||null;
- root.CampoIdentificar={pendente,marcada,naTela,parceira,aba,comEspecie,marcaSem,mun};
+ root.CampoIdentificar={pendente,marcada,naTela,parceira,agrupa,aba,comEspecie,marcaSem,mun};
  if(typeof module!=='undefined')module.exports=root.CampoIdentificar;
  if(typeof document==='undefined'||!document.getElementById('tela'))return;
 
@@ -33,7 +42,7 @@
  async function carregar(){
   const s=await api('/api/auth/status');
   if(!s.admin){$('aviso').textContent='Entre primeiro na Gestão com a conta de administrador e depois abra esta tela de novo.';return;}
-  let after=0;for(let i=0;i<500;i++){const d=await api('/api/shared/changes?after='+after),itens=d.items||d.changes||[];for(const x of itens){const t=x.tree||x;if(t.sharedDeleted)todas.delete(t.id);else todas.set(t.id,{id:t.id,lat:Number(t.lat),lon:Number(t.lon),species:t.species,pole:t.pole,height:t.height,cam:root.CampoRuaArvore.camera(t)});if(naTela(t))arvores.set(t.id,t);else arvores.delete(t.id);}const n=d.next??d.cursor??d.nextAfter??d.after;if(!itens.length||n===undefined||n===after)break;after=n;}
+  let after=0;for(let i=0;i<500;i++){const d=await api('/api/shared/changes?after='+after),itens=d.items||d.changes||[];for(const x of itens){const t=x.tree||x;if(t.sharedDeleted)todas.delete(t.id);else todas.set(t.id,{id:t.id,lat:Number(t.lat),lon:Number(t.lon),species:t.species,pole:t.pole,height:t.height,cam:root.CampoRuaArvore.camera(t),inteira:t});if(naTela(t))arvores.set(t.id,t);else arvores.delete(t.id);}const n=d.next??d.cursor??d.nextAfter??d.after;if(!itens.length||n===undefined||n===after)break;after=n;}
   $('tela').hidden=false;filtros();desenha();
  }
  const daAba=()=>[...arvores.values()].filter(t=>aba(t)===atual);
@@ -54,7 +63,7 @@
   try{
    const d=await api('/api/shared/admin/import',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({rows:[{record:muda(limpa(t)),baseVersion:t.sharedVersion,operationId:crypto.randomUUID()}]})}),r=d.results?.[0];
    if(!r?.ok||!r.tree)throw Error(r?.error||'A árvore mudou em outro aparelho. Recarregue a página.');
-   if(naTela(r.tree))arvores.set(t.id,r.tree);else arvores.delete(t.id);todas.set(t.id,{id:t.id,lat:Number(r.tree.lat),lon:Number(r.tree.lon),species:r.tree.species,pole:r.tree.pole,height:r.tree.height,cam:root.CampoRuaArvore.camera(r.tree)});
+   if(naTela(r.tree))arvores.set(t.id,r.tree);else arvores.delete(t.id);todas.set(t.id,{id:t.id,lat:Number(r.tree.lat),lon:Number(r.tree.lon),species:r.tree.species,pole:r.tree.pole,height:r.tree.height,cam:root.CampoRuaArvore.camera(r.tree),inteira:r.tree});
    salvando=false;desenha();const e=$('especie');if(e&&aberta===t.id)e.value=nome;$('estado').textContent='Ponto reposicionado. Agora escolha a espécie.';return '';
   }catch(e){salvando=false;return e.message;}
  }
@@ -68,15 +77,32 @@
   }catch(e){salvando=false;for(const b of $('ficha').querySelectorAll('button'))b.disabled=false;$('estado').textContent='Não salvou: '+e.message;}
  }
  // Exclusão direta, só do que está marcado e só depois do "sim" da pessoa. O registro fica guardado na base como excluído.
- async function exclui(t){
-  if(salvando||!marcada(t)||!confirm('Excluir do ÁRBORA o registro '+t.id+' (poste '+t.pole+')?'))return;
+ async function apaga(t){
+  const {record:r}=await api('/api/control/tree?id='+encodeURIComponent(t.id));if(r.sharedVersion!==t.sharedVersion)throw Error('A árvore mudou em outro aparelho. Recarregue a página.');
+  const d=await api('/api/admin/universe/delete',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({records:[{id:t.id,version:r.updatedAt,archiveVersion:r.archiveVersion,sharedVersion:r.sharedVersion,sharedDataVersion:r.sharedDataVersion,labelRevision:r.adminLabelRevision}]})});
+  if(!d.deletedIds?.includes(t.id))throw Error('Exclusão não confirmada. Recarregue a página e confira.');
+  arvores.delete(t.id);todas.delete(t.id);
+ }
+ async function resolve(acao,msg,falhou){
   salvando=true;for(const b of $('ficha').querySelectorAll('button'))b.disabled=true;const seguinte=proxima();
-  try{
-   const {record:r}=await api('/api/control/tree?id='+encodeURIComponent(t.id));if(r.sharedVersion!==t.sharedVersion)throw Error('A árvore mudou em outro aparelho. Recarregue a página.');
-   const d=await api('/api/admin/universe/delete',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({records:[{id:t.id,version:r.updatedAt,archiveVersion:r.archiveVersion,sharedVersion:r.sharedVersion,sharedDataVersion:r.sharedDataVersion,labelRevision:r.adminLabelRevision}]})});
-   if(!d.deletedIds?.includes(t.id))throw Error('Exclusão não confirmada. Recarregue a página e confira.');
-   arvores.delete(t.id);todas.delete(t.id);feitas++;aberta=seguinte;salvando=false;filtros();desenha();$('aviso').textContent+=' Poste '+t.pole+': registro excluído.';
-  }catch(e){salvando=false;for(const b of $('ficha').querySelectorAll('button'))b.disabled=false;$('estado').textContent='Não excluiu: '+e.message;}
+  try{await acao();feitas++;aberta=seguinte;salvando=false;filtros();desenha();$('aviso').textContent+=' '+msg;}
+  catch(e){salvando=false;for(const b of $('ficha').querySelectorAll('button'))b.disabled=false;$('estado').textContent=falhou+e.message;}
+ }
+ function exclui(t){
+  if(salvando||!marcada(t)||!confirm('Excluir do ÁRBORA o registro '+t.id+' (poste '+t.pole+')?'))return;
+  return resolve(()=>apaga(t),'Poste '+t.pole+': registro excluído.','Não excluiu: ');
+ }
+ // Primeiro grava a agrupada, depois exclui a que sobrou: se algo falhar no meio, nenhuma árvore se perde.
+ function juntar(t,troncos,nome){
+  const o=todas.get(parceira(t))?.inteira,n=Number(troncos);if(salvando||!marcada(t)||!o)return;
+  if(!Number.isInteger(n)||n<2||n>200){$('estado').textContent='Informe quantos troncos tem o grupo (2 ou mais).';$('troncos').focus();return;}
+  if(!confirm('Juntar as duas numa poda agrupada de '+n+' troncos? O registro '+o.id+' fica e o '+t.id+' é excluído.'))return;
+  return resolve(async()=>{
+   const d=await api('/api/shared/admin/import',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({rows:[{record:agrupa(o,t,n,nome),baseVersion:o.sharedVersion,operationId:crypto.randomUUID()}]})}),r=d.results?.[0];
+   if(!r?.ok||!r.tree)throw Error(r?.error||'A árvore mudou em outro aparelho. Recarregue a página.');
+   Object.assign(todas.get(o.id),{species:r.tree.species,height:r.tree.height,inteira:r.tree});if(naTela(r.tree))arvores.set(o.id,r.tree);else arvores.delete(o.id);
+   await apaga(t);
+  },'Poste '+t.pole+': agrupada com '+n+' troncos.','Não terminou de juntar: ');
  }
  // Lado a lado: a marcada e a que já estava cadastrada, com os dois pontos no satélite.
  let mapa=null;
@@ -107,8 +133,9 @@
   const estado=el('p');estado.id='estado';estado.setAttribute('role','status');
   ok.onclick=()=>{const r=root.CampoEspecies.resolver(nome.value);if(r.situacao!=='ok'||!root.CampoEspecies.CATALOGO.includes(r.nome)){estado.textContent='Escolha um nome da lista do VERA.';nome.focus();return;}grava(t,comEspecie(t,r.nome,ck.checked),'Poste '+t.pole+': '+r.nome+' salvo.');};
   sem.onclick=()=>{const s=!marcada(t);grava(t,marcaSem(t,s),'Poste '+t.pole+(s?' marcado sem árvore. Nada foi apagado.':' mantido.'));};
-  pula.onclick=()=>{aberta=proxima();desenha();};bot.append(ok,sem,...(marcada(t)?[fora]:[]),pula);
-  f.replaceChildren(el('h2','Poste '+t.pole),el('p',[t.feeder,mun(t),'altura '+t.height+' m','MT '+(t.mtDistance||'-')+' m','BT '+(t.btDistance||'-')+' m'].join(' · ')),parceira(t)&&marcada(t)?compara(t,rua):rua,links,campo,rap,mais,cert,bot,estado);
+  pula.onclick=()=>{aberta=proxima();desenha();};const grupo=el('div','','id-grupo');if(marcada(t)&&todas.has(parceira(t))){const q=el('input'),l=el('label','Quantos troncos no grupo?'),j=el('button','Juntar as duas numa agrupada','primary');q.id='troncos';q.type='number';q.min='2';q.max='200';q.inputMode='numeric';l.append(q);j.type='button';j.onclick=()=>{const v=nome.value.trim(),e=root.CampoEspecies.resolver(v);if(v&&(e.situacao!=='ok'||!root.CampoEspecies.CATALOGO.includes(e.nome))){estado.textContent='Escolha um nome da lista do VERA ou deixe vazio para manter o da já cadastrada.';return;}void juntar(t,q.value,v&&!/^N[AÃ]O ESPECIFICAD/i.test(v)?e.nome:'');};grupo.append(l,j,el('small','Mesma espécie, copas encostadas, uma poda só.'));}
+  bot.append(ok,sem,...(marcada(t)?[fora]:[]),pula);
+  f.replaceChildren(el('h2','Poste '+t.pole),el('p',[t.feeder,mun(t),'altura '+t.height+' m','MT '+(t.mtDistance||'-')+' m','BT '+(t.btDistance||'-')+' m'].join(' · ')),parceira(t)&&marcada(t)?compara(t,rua):rua,links,campo,rap,mais,cert,...(grupo.childNodes.length?[grupo]:[]),bot,estado);
  }
  $('municipio').onchange=()=>{filtros();desenha();};$('alimentador').onchange=desenha;$('busca').oninput=desenha;
  $('baixar').onclick=()=>{

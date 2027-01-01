@@ -32,3 +32,4 @@
 .id-rua:has(.capturando) .rua-arvore-barra,.id-rua:has(.capturando) .id-expande{visibility:hidden}body:has(>.capturando) .id-expande{visibility:hidden}
 .id-par{display:grid;grid-template-columns:1fr 1fr;gap:12px}.id-par>div{display:grid;gap:6px;min-width:0;align-content:start}.id-par iframe{height:min(42vh,420px)}.id-par>.id-mapa{grid-column:1/-1;height:260px;border-radius:8px;background:#111;cursor:grab}
 @media(max-width:1000px){.id-par{grid-template-columns:1fr}}
+.id-grupo{display:flex;flex-wrap:wrap;gap:10px;align-items:end;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--soft)}.id-grupo label{display:grid;gap:5px;font-size:12px;font-weight:650}.id-grupo input{width:120px}.id-grupo small{color:var(--muted);align-self:center}
