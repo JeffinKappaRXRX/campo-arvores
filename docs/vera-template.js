@@ -27,17 +27,17 @@
  const mediana=l=>{if(!l.length)return null;const s=[...l].sort((a,b)=>a-b);return Math.round(s[Math.floor(s.length/2)]*10)/10;};
  // Só dados simples: o mesmo contexto serve à tela e ao worker do ZIP.
  function contexto(arvores,podas,especie=v=>v){
-  const datas={},postes={},alturas={},daps={},todasA=[],todosD=[];
+  const datas={},atualizadas={},postes={},alturas={},daps={},todasA=[],todosD=[];
   for(const row of podas||[]){const p=poste(row?.[0]);if(p&&!postes[p]&&noAcre(numero(row[8]),numero(row[9])))postes[p]=[numero(row[8]),numero(row[9]),texto(row[1])];}
   for(const t of arvores||[]){
-   const d=data(t.data);if(d)datas[idBase(t.id)]=d;
+   const d=data(t.data);if(d)datas[idBase(t.id)]=d;if(d&&t.remedida)atualizadas[idBase(t.id)]=d;
    const p=poste(t.poste);if(p&&t.alimentador){if(!postes[p])postes[p]=[numero(t.lat),numero(t.lon),texto(t.alimentador)];else if(!postes[p][2])postes[p][2]=texto(t.alimentador);}
    const e=chave(especie(t.especies)),h=numero(t.altura??t.raw?.height),dap=numero(t.dap);
    if(h>0&&h<=ALTURA_MAX){(alturas[e]||=[]).push(h);todasA.push(h);}
    if(dap>1&&dap<=DAP_MAX){(daps[e]||=[]).push(dap);todosD.push(dap);}
   }
   const resumo=(o,geral)=>{const r={'*':mediana(geral)};for(const k in o)if(o[k].length>=5)r[k]=mediana(o[k]);return r;};
-  return {datas,postes,alturas:resumo(alturas,todasA),daps:resumo(daps,todosD)};
+  return {datas,atualizadas,postes,alturas:resumo(alturas,todasA),daps:resumo(daps,todosD)};
  }
  // Devolve a linha completa, o que foi preenchido e o que ainda impede o envio.
  function completar(headers,row,id,ctx){
@@ -45,6 +45,8 @@
   const poe=(nome,v)=>{if(at(nome)>=0)out[at(nome)]=v;};
   const base=idBase(pega('ID DA ARVORE')||id),p=poste(pega('POSTE')),info=p&&ctx?.postes?.[p]||null,especie=chave(pega('ESPECIE'));
   let d=data(pega('DATA'));if(!d&&ctx?.datas?.[base]){d=ctx.datas[base];feito.push('data');}
+  // Distância remedida em campo: vale a data da atualização, não a do levantamento antigo.
+  if(ctx?.atualizadas?.[base])d=ctx.atualizadas[base];
   if(d)poe('DATA',d);else falta.push('sem data do levantamento');
   let lat=numero(pega('LATITUDE')),lon=numero(pega('LONGITUDE'));
   if((lat===null||lon===null)&&info&&noAcre(info[0],info[1])){[lat,lon]=info;poe('LATITUDE',lat);poe('LONGITUDE',lon);feito.push('coordenada do poste');estimado.push('COORDENADA DO POSTE');}

@@ -4,7 +4,7 @@
 (root=>{
  const num=(v,a,b)=>v!==null&&v!==''&&Number.isFinite(Number(v))&&Number(v)>=a&&Number(v)<=b?Number(v):null;
  function camera(record){
-  const o=record?.origin;if(!o||o.source!=='street_view'||!/^[\w-]{20,70}$/.test(o.panoId||''))return null;
+  const o=record?.origin?.source==='street_view'?record.origin:record?.measurements?.streetView;if(!o||o.source!=='street_view'||!/^[\w-]{20,70}$/.test(o.panoId||''))return null;
   const lat=num(o.panoLat,-90,90),lon=num(o.panoLon,-180,180),heading=num(o.heading,0,360),pitch=num(o.pitch,-90,90),fov=num(o.fov,15,100);
   return [lat,lon,heading,pitch,fov].includes(null)?null:{pano:o.panoId,lat,lon,heading,pitch,fov};
  }

@@ -25,7 +25,7 @@
   if(!text(r.feeder))add('feeder','Alimentador / localidade');
   if(!numeric(r.lat)||Math.abs(Number(r.lat))>90)add('lat','Latitude válida');
   if(!numeric(r.lon)||Math.abs(Number(r.lon))>180)add('lon','Longitude válida');
-  if(!String(r.id||r.editing||'').startsWith('vera-')&&!r.photos?.some(p=>typeof p?.original==='string'&&text(p.original)))
+  if(!/^(vera-|sv_)/.test(String(r.id||r.editing||''))&&!r.photos?.some(p=>typeof p?.original==='string'&&text(p.original)))
    add('photos','Ao menos uma foto');
   if(!positive(r.height))add('height','Altura da árvore');
   const network=selectedNetworks(r);

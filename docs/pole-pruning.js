@@ -29,10 +29,13 @@
   return out;
  }
  // Árvore do levantamento VERA: createdAt seria o dia da atualização em campo, não o do levantamento.
+ // A exceção é a distância remedida em campo: aí vale a data da nova medição.
+ const remedida=(base,record)=>!record.veraBase&&!record.baseline&&Boolean(record.createdAt)&&Boolean(globalThis.CampoAtualizacao?.remedida(base,record));
  function created(record){
   const vera=record.veraBase||record.baseline||String(record.id||'').startsWith('vera-');
   if(!vera)return dateBR(record.createdAt)||dateBR(record.sourceDate)||String(record.sourceYear||'');
   const base=typeof veraBaseRow==='function'?veraBaseRow(record.id):null;
+  if(base&&remedida(base,record))return dateBR(record.createdAt);
   return dateBR(record.sourceDate||record.data)||String(record.ano||record.sourceYear||base?.ano||'');
  }
  // ---------- fontes ----------
@@ -102,9 +105,9 @@
  function once(post){if(!waiting.has(post))waiting.set(post,lookup(post).finally(()=>waiting.delete(post)));return waiting.get(post);}
  async function survey(id){
   if(surveys.has(id))return surveys.get(id);
-  if(!navigator.onLine)return '';
+  if(!navigator.onLine)return null;
   const data=await json('/api/shared/history?id='+encodeURIComponent(id)+'&offset=0');
-  const bases=(data.snapshots||[]).filter(s=>s.kind==='baseline'),base=(bases.find(s=>s.sourceId===id)||bases[0])?.record,value=dateBR(base?.sourceDate);
+  const bases=(data.snapshots||[]).filter(s=>s.kind==='baseline'),value=(bases.find(s=>s.sourceId===id)||bases[0])?.record||null;
   if(surveys.size>200)surveys.clear();surveys.set(id,value);return value;
  }
  // ---------- ficha ----------
@@ -115,7 +118,7 @@
    const add=(label,value)=>{const item=make(label,value);root.append(item.box);return item;};
    const known=created(record),vera=String(record.id||'').startsWith('vera-')||record.veraBase||record.baseline;
    const date=add(LABELS.created,known||'Não informada');
-   if(vera&&!/^\d{2}\//.test(known)&&record.id)void survey(String(record.id).startsWith('vera-')?record.id:'vera-'+record.id).then(value=>{if(value)date.value.textContent=value;}).catch(()=>{});
+   if(vera&&!/^\d{2}\//.test(known)&&record.id)void survey(String(record.id).startsWith('vera-')?record.id:'vera-'+record.id).then(base=>{const value=base&&(remedida(base,record)?dateBR(record.createdAt):dateBR(base.sourceDate));if(value)date.value.textContent=value;}).catch(()=>{});
    const post=postId(record.pole||record.poste),last=add(LABELS.last,post?'Consultando…':'Sem ID do poste'),times=add(LABELS.times,post?'Consultando…':'Sem ID do poste');
    if(!post)return;
    const paint=value=>{

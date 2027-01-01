@@ -2,7 +2,7 @@
 window.CampoManagementEdit=(()=>{
  const fields=[['species','Espécie','text'],['height','Altura · m','number'],['dap','DAP · cm','number'],['circ','CAP · cm','number'],['mt','Rede MT presente','bool'],['mtDistance','Distância da copa à MT · cm','distance'],['bt','Rede BT presente','bool'],['btDistance','Distância da copa à BT · cm','distance'],['at','Rede AT presente','bool'],['atDistance','Distância da copa à AT · cm','distance'],['noNetwork','Sem rede próxima','bool'],['pole','ID do poste','text'],['span','ID do vão','text'],['spanNetwork','Rede do vão','network'],['feeder','Alimentador','text'],['lat','Latitude','coordinate'],['lon','Longitude','coordinate'],['poda','Necessita poda','choice'],['projection','Em projeção','choice'],['position','Posição em relação à rede','text'],['grouped','Vegetação agrupada','choice'],['treeSite','Local da árvore','site'],['os','OS','text'],['address','Endereço','text'],['note','Observação','note']];
  const dialog=document.createElement('dialog');dialog.id='managementEdit';dialog.className='tree-history-dialog';
- dialog.innerHTML='<form id="managementEditForm"><div class="dialog-head"><h2>Editar árvore e anexar fotos</h2><button type="button" id="managementEditClose">Voltar</button></div><p>Correção do mesmo cadastro. A data e o tempo do levantamento, as fotos anteriores e o histórico são preservados.</p><div id="managementEditFields" class="management-edit-fields"></div><p id="managementEditExisting"></p><label>Adicionar fotos do PC<input id="managementEditPhotos" type="file" accept="image/jpeg,image/png,image/webp" multiple></label><p class="small">Até 12 fotos no cadastro, incluindo as existentes. Arquivos de até 20 MB são convertidos em cópias JPEG de até 1.280 px; guarde os originais no PC.</p><div id="managementEditPreviews" class="management-edit-previews"></div><p id="managementEditStatus" role="status" aria-live="polite"></p><div class="selection-actions"><button id="managementEditSave" type="submit">Salvar alterações</button><button id="managementEditReload" type="button">Reabrir versão atual</button></div></form>';
+ dialog.innerHTML='<form id="managementEditForm"><div class="dialog-head"><h2>Editar árvore e anexar fotos</h2><button type="button" id="managementEditClose">Voltar</button></div><p>Correção do mesmo cadastro. Sem mexer nas distâncias, a data e as fotos antigas continuam. Se mudar a distância da MT, BT ou AT, anexe 3 fotos novas: o cadastro passa a valer com a data de hoje e o anterior fica no histórico.</p><div id="managementEditFields" class="management-edit-fields"></div><p id="managementEditExisting"></p><label>Adicionar fotos do PC<input id="managementEditPhotos" type="file" accept="image/jpeg,image/png,image/webp" multiple></label><p class="small">Até 12 fotos no cadastro, incluindo as existentes. Arquivos de até 20 MB são convertidos em cópias JPEG de até 1.280 px; guarde os originais no PC.</p><div id="managementEditPreviews" class="management-edit-previews"></div><p id="managementEditStatus" role="status" aria-live="polite"></p><div class="selection-actions"><button id="managementEditSave" type="submit">Salvar alterações</button><button id="managementEditReload" type="button">Reabrir versão atual</button></div></form>';
  document.body.append(dialog);const $=id=>document.getElementById(id),api=(...args)=>window.CampoControl.api(...args);
  const actions=$('managementEditSave').parentElement;
  const reposition=document.createElement('button'),remove=document.createElement('button');
@@ -11,7 +11,7 @@ window.CampoManagementEdit=(()=>{
  remove.textContent='Excluir cadastro';
  remove.className='danger';
  actions.append(reposition,remove);
- let snapshot=null,uploads=[],busy=false,picking=false,serial=0,retry=null,initial={};
+ let snapshot=null,uploads=[],busy=false,picking=false,serial=0,retry=null,atualizacao=null,initial={};
  const field=key=>dialog.querySelector('[data-edit-field="'+key+'"]');
  function disabled(value){for(const el of dialog.querySelectorAll('input,select,textarea,button'))el.disabled=value;}
  function format(r,f){const v=r[f[0]];if(v===undefined||v===null||v==='')return '';return f[2]==='distance'?String(Math.round(Number(v)*10000)/100):f[2]==='bool'?(v===true||v==='sim'?'sim':'nao'):String(v);}
@@ -114,13 +114,21 @@ window.CampoManagementEdit=(()=>{
  $('managementEditForm').onsubmit=async event=>{
   event.preventDefault();if(busy||!snapshot||!window.CampoControl.authorized())return;
   const token=serial;
-  if(!retry){const values={};for(const f of fields){const value=dialog.querySelector('[data-edit-field="'+f[0]+'"]').value;if(value!==initial[f[0]])values[f[0]]=f[2]==='distance'&&value!==''?Number(value)/100:f[2]==='bool'?value==='sim':value;}
+  if(!retry){atualizacao=null;const values={};for(const f of fields){const value=dialog.querySelector('[data-edit-field="'+f[0]+'"]').value;if(value!==initial[f[0]])values[f[0]]=f[2]==='distance'&&value!==''?Number(value)/100:f[2]==='bool'?value==='sim':value;}
    if(Object.hasOwn(values,'span'))values.spanNetwork=dialog.querySelector('[data-edit-field="spanNetwork"]').value;
    if(!Object.keys(values).length&&!uploads.length){$('managementEditStatus').textContent='Nenhuma alteração para salvar.';return;}
+   const A=window.CampoAtualizacao,nova={...snapshot.record,...values};
+   if(A?.remedida(snapshot.record,nova)){
+    if(uploads.length<A.FOTOS){$('managementEditStatus').textContent='Você mudou a distância da rede. Anexe '+A.FOTOS+' fotos novas ('+uploads.length+' de '+A.FOTOS+') para salvar a atualização.';return;}
+    if(snapshot.version||snapshot.record.id.startsWith('vera-')){
+     const agora=new Date().toISOString(),antigas=(snapshot.record.photos||[]).filter(p=>p.assetId&&!/^base_/.test(p.assetId));
+     atualizacao={record:{...nova,createdAt:agora,updatedAt:agora,photos:[...uploads.map(p=>({id:p.assetId,assetId:p.assetId,name:p.name,receivedAt:agora,phase:'current'})),...antigas].slice(0,12)},uploads,baseVersion:snapshot.version,operationId:crypto.randomUUID()};
+    }
+   }
    retry={id:snapshot.record.id,version:snapshot.version,baselineToken:snapshot.baselineToken,operationId:crypto.randomUUID(),values,uploads};
   }
   busy=true;disabled(true);$('managementEditStatus').textContent='Salvando e preservando o histórico…';
-  try{const result=await api('/api/control/edit',retry);if(token!==serial)return;retry=null;busy=false;dialog.close();void window.CampoControl.load();void window.CampoQualityAdmin?.refresh();void window.CampoParque?.refresh?.();window.dispatchEvent(new CustomEvent('campo-record-edited',{detail:{id:result.tree.id}}));if(result.tree.id.startsWith('vera-'))void window.CampoTreeHistory?.open(result.tree.id);else void window.CampoControl.openRecord(result.tree.id);
+  try{if(atualizacao&&!atualizacao.actor)atualizacao.actor=(await api('/api/auth/status')).user?.name||'Administrador';const result=atualizacao?await api('/api/shared/save',atualizacao):await api('/api/control/edit',retry);if(token!==serial)return;retry=null;busy=false;dialog.close();void window.CampoControl.load();void window.CampoQualityAdmin?.refresh();void window.CampoParque?.refresh?.();window.dispatchEvent(new CustomEvent('campo-record-edited',{detail:{id:result.tree.id}}));if(result.tree.id.startsWith('vera-'))void window.CampoTreeHistory?.open(result.tree.id);else void window.CampoControl.openRecord(result.tree.id);
   }catch(e){if(token!==serial)return;$('managementEditStatus').textContent=e.message+(e.status>=400&&e.status<500?' Os campos e anexos foram mantidos.':' Não foi possível confirmar. Clique em Tentar novamente para conferir o mesmo envio, sem duplicar.');if(e.status>=400&&e.status<500)retry=null;
   }finally{busy=false;if(token===serial){disabled(Boolean(retry));$('managementEditClose').disabled=false;$('managementEditSave').disabled=false;$('managementEditSave').textContent=retry?'Tentar novamente':'Salvar alterações';}}
  };
