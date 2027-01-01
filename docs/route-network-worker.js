@@ -125,7 +125,7 @@ function onlyLowVoltage(data,itens){
  const poles=data.polesMT??=new Set(data.rows.flatMap(row=>[row[7],row[8]].filter(Boolean).map(assetId)));
  const open=itens.filter(([,post,span])=>!(post&&poles.has(post))&&!(span&&data.ids.has(span))),cells=new Map(),near=new Map();
  for(const item of open){
-  const x=Math.round(item[4]*1e6),y=Math.round(item[3]*1e6);near.set(item,Infinity);
+  const x=Math.round(item[4]*1e6),y=Math.round(item[3]*1e6);near.set(item,[Infinity,'']);
   for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const k=(Math.floor(x/1000)+i)+','+(Math.floor(y/1000)+j);if(!cells.has(k))cells.set(k,[]);cells.get(k).push(item);}
  }
  if(open.length)for(let n=0;n<data.rows.length;n++){
@@ -134,15 +134,25 @@ function onlyLowVoltage(data,itens){
   if(!found.size)continue;
   const xy=data.rows[n][10];
   for(const item of found){
-   const ky=.110574,kx=.11132*Math.cos(item[3]*Math.PI/180);let m=near.get(item);
+   const ky=.110574,kx=.11132*Math.cos(item[3]*Math.PI/180);let [m,quem]=near.get(item);
    for(let i=0;i+3<xy.length;i+=2){
     const ax=(xy[i]-item[4]*1e6)*kx,ay=(xy[i+1]-item[3]*1e6)*ky,dx=(xy[i+2]-xy[i])*kx,dy=(xy[i+3]-xy[i+1])*ky,u=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1)));
-    m=Math.min(m,Math.hypot(ax+u*dx,ay+u*dy));
+    const d=Math.hypot(ax+u*dx,ay+u*dy);if(d<m){m=d;quem=assetId(data.rows[n][0]);}
    }
-   near.set(item,m);
+   near.set(item,[m,quem]);
   }
  }
- return open.filter(item=>near.get(item)>=6).map(item=>item[0]);
+ const t4=open.filter(item=>near.get(item)[0]>=6).map(item=>item[0]);
+ // Vão da MT de cada um (dele mesmo, do poste ou o que passa junto): é ele que diz o trecho de quem está sem.
+ const vaos=[],postes=new Map();
+ for(const item of itens){
+  const [k,post,span]=item;
+  if(span&&data.ids.has(span))vaos.push([k,[span]]);
+  else if(post&&poles.has(post)){const l=[];vaos.push([k,l]);if(!postes.has(post))postes.set(post,[]);postes.get(post).push(l);}
+  else if(near.get(item)[0]<6)vaos.push([k,[near.get(item)[1]]]);
+ }
+ if(postes.size)for(const row of data.rows)for(const post of new Set([row[7],row[8]].filter(Boolean).map(assetId)))for(const l of postes.get(post)||[])l.push(assetId(row[0]));
+ return {t4,vaos};
 }
 self.onmessage=async({data:request})=>{
  try{
