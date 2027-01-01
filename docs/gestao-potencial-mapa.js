@@ -44,7 +44,7 @@
  const style=document.createElement('style');style.textContent=`
  .pot-header{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline;margin:0 0 8px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--soft);font-size:12px}
  .pot-header b{font-size:15px;font-variant-numeric:tabular-nums}.pot-header .pot-pct{color:var(--green);font-weight:700}
- .pot-menu{max-height:min(78vh,720px);overflow:auto;min-width:340px}
+ .pot-menu{max-height:min(calc(100% - 75px),720px);overflow:auto;min-width:min(340px,calc(100% - 24px))}
  .pot-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
  .pot-filters label{font-size:11px}.pot-actions{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
  .pot-icon{display:inline-block;width:16px;height:16px;vertical-align:middle}
@@ -115,8 +115,8 @@
  function options(){
   const add=(map,key,label)=>{if(!key)return;const old=map.get(key);if(!old||old===old.toUpperCase()&&label&&label!==label.toUpperCase())map.set(key,label||key);};
   const sets={pole:new Map(),town:new Map(),section:new Map(),zone:new Map(),feeder:new Map(),block:new Map()};
-  for(const p of points){add(sets.pole,p.pole);add(sets.town,upper(p.municipality),p.municipality);add(sets.section,p.section,'T'+p.section);add(sets.zone,p.zone,p.zone==='URBANO'?'Urbano':p.zone==='RURAL'?'Rural':p.zone);add(sets.feeder,p.feeder);if(p.block)add(sets.block,p.block);}
-  for(const t of unifiedTrees()){const r=treeTerritory(t);add(sets.pole,r.pole);add(sets.town,upper(r.town),r.town);if(r.section)add(sets.section,r.section,'T'+r.section);if(r.zone)add(sets.zone,r.zone,r.zone==='URBANO'?'Urbano':r.zone==='RURAL'?'Rural':r.zone);add(sets.feeder,r.feeder);if(r.block)add(sets.block,r.block);}
+  for(const p of points){add(sets.pole,p.pole);add(sets.town,upper(p.municipality),p.municipality);add(sets.section,p.section,'T'+p.section+(p.section==='4'?' (só BT)':''));add(sets.zone,p.zone,p.zone==='URBANO'?'Urbano':p.zone==='RURAL'?'Rural':p.zone);add(sets.feeder,p.feeder);if(p.block)add(sets.block,p.block);}
+  for(const t of unifiedTrees()){const r=treeTerritory(t);add(sets.pole,r.pole);add(sets.town,upper(r.town),r.town);if(r.section)add(sets.section,r.section,'T'+r.section+(r.section==='4'?' (só BT)':''));if(r.zone)add(sets.zone,r.zone,r.zone==='URBANO'?'Urbano':r.zone==='RURAL'?'Rural':r.zone);add(sets.feeder,r.feeder);if(r.block)add(sets.block,r.block);}
   const f=current(),sel=key=>picked('pot'+{pole:'Pole',town:'Town',section:'Section',zone:'Zone',feeder:'Feeder',block:'Block'}[key]);
   for(const key of Object.keys(sets)){
    let entries=[...sets[key]];

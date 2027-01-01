@@ -73,7 +73,14 @@ const GestaoMulti = (() => {
    filter();
    const pop=menu.querySelector('.msel-pop'); pop.classList.remove('align-end');
    if(pop.getBoundingClientRect().right>window.innerWidth-12)pop.classList.add('align-end');
-   query.focus();
+   // Lista curta (ex.: T1 a T4) dispensa a busca; no painel do mapa, rola o painel até a lista aparecer inteira.
+   query.hidden=entries.length<=8;
+   const box=menu.closest('.map-popover');
+   if(box){
+    const area=box.getBoundingClientRect(),falta=pop.getBoundingClientRect().bottom-area.bottom+10;
+    if(falta>0)box.scrollTop+=Math.min(falta,Math.max(0,menu.getBoundingClientRect().top-area.top-10));
+   }
+   if(!query.hidden)query.focus({preventScroll:true});
   });
   select.addEventListener('change',paint);
   const control={set(pairs,values=selected(select)){
