@@ -17,5 +17,7 @@ const R=T.lerRelatorio(rel,E.lerCsv);assert.deepEqual([...R.ids],['1']);assert.t
 const s=T.separar(H,[{id:'vera-1',values:row(ok)},{id:'vera-2',values:row({...ok,'ID DA ARVORE':'2',LATITUDE:-9.95})},{id:'vera-3',values:row({...ok,'ID DA ARVORE':'3'})},{id:'vera-4',values:row({...ok,'ID DA ARVORE':'4',POSTE:''})}],R,ctx);
 assert.deepEqual([s.foram,s.prontas.length,s.repetidas.length,s.pendentes.length],[1,1,1,1],'nenhuma linha some');
 assert.equal(s.prontas[0].length,17);assert.equal(s.prontas[0][15],'sem acesso | ID DA ARVORE: 2 | NECESSITA DE PODA?: Sim');
+const pv=T.separar(H,[{id:'sv_9_1',values:row({...ok,'ID DA ARVORE':'sv_9_1',LATITUDE:-9.95})},{id:'vera-5',values:row({...ok,'ID DA ARVORE':'5',POSTE:'999'})}],R,ctx,new Set(['sv_9_1']));
+assert.deepEqual([pv.prontas.length,pv.previas.length,pv.repetidas.length],[0,1,1],'prévia fica de fora e repetida aparece mesmo em outro poste');assert.match(pv.repetidas[0][0],/outro poste \(100\)/);
 assert.match(T.csv(['A'],[[-9.5],['=1+1'],['-67.8']]),/-9\.5\r\n'=1\+1\r\n-67\.8/);
 console.log('Template VERA completo e só o que falta: OK.');

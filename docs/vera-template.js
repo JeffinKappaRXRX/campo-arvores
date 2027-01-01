@@ -79,20 +79,22 @@
   if(!ids.size)throw Error('Nenhum ID do ÁRBORA na coluna Observação deste relatório.');
   return {ids,pontos,total,semId};
  }
- // linhas: [{id,values}] do pacote da API. Nada é descartado calado: tudo cai em prontas, pendentes ou repetidas.
- function separar(headers,linhas,relatorio,ctx){
-  const prontas=[],pendentes=[],repetidas=[],preenchidos={},motivos={};let foram=0;
+ // linhas: [{id,values}] do pacote da API. Nada é descartado calado: tudo cai em prontas, pendentes, repetidas ou prévias.
+ // foraPrevias: IDs das prévias do Street View que ficam para depois da conferência em campo.
+ function separar(headers,linhas,relatorio,ctx,foraPrevias=new Set()){
+  const pontos=[...relatorio.pontos].flatMap(([p,l])=>l.map(([a,b])=>[a,b,p])),prontas=[],pendentes=[],repetidas=[],previas=[],preenchidos={},motivos={};let foram=0;
   for(const linha of linhas){
    const r=completar(headers,linha.values,linha.id,ctx);
    if(relatorio.ids.has(r.id)||relatorio.ids.has(idBase(linha.id))){foram++;continue;}
    const v=n=>{const i=headers.indexOf(n);return i<0?'':r.row[i];};
    const final=COLUNAS.map(n=>n==='OBSERVACAO'?observacao(headers,r.row):v(n));
-   const perto=r.poste&&r.lat!==null&&(relatorio.pontos.get(r.poste)||[]).some(([a,b])=>Math.hypot((a-r.lat)*110540,(b-r.lon)*109600)<1);
+   if(foraPrevias.has(linha.id)||foraPrevias.has(r.id)){previas.push(['prévia do Street View, sem conferência em campo',r.id,...final]);continue;}
+   const igual=r.lat===null?null:pontos.find(([a,b])=>Math.hypot((a-r.lat)*110540,(b-r.lon)*109600)<1);
    if(r.falta.length){for(const f of r.falta)motivos[f]=(motivos[f]||0)+1;pendentes.push([r.falta.join('; '),r.id,...final]);}
-   else if(perto)repetidas.push(['mesmo poste e menos de 1 m de uma árvore que já está no VERA',r.id,...final]);
+   else if(igual)repetidas.push([(igual[2]===r.poste?'mesmo poste':'outro poste ('+igual[2]+')')+' e menos de 1 m de uma árvore que já está no VERA',r.id,...final]);
    else{prontas.push(final);for(const f of r.feito)preenchidos[f]=(preenchidos[f]||0)+1;}
   }
-  return {prontas,pendentes,repetidas,foram,preenchidos,motivos};
+  return {prontas,pendentes,repetidas,previas,foram,preenchidos,motivos};
  }
  const celula=v=>{let t=texto(v);if(typeof v!=='number'&&/^[=+@]|^-(?!\d)/.test(t))t="'"+t;return /[;"\r\n]/.test(t)?'"'+t.replaceAll('"','""')+'"':t;};
  const csv=(headers,rows)=>'\uFEFF'+[headers,...rows].map(l=>l.map(celula).join(';')).join('\r\n')+'\r\n';

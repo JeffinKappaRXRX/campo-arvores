@@ -257,18 +257,20 @@
    if(!response.ok||!data?.rows)throw Error(data?.error||'Não foi possível ler os cadastros.');
    if(!authorized)return;
    const names=CampoEspecies.padronizarLinhas(data.headers,data.rows.map(r=>r.values)).rows;
-   const result=CampoVeraTemplate.separar(data.headers,data.rows.map((r,i)=>({id:r.id,values:names[i]})),report,context);
+   const fora=$('missingPreviews').checked?[]:(window.CampoParque?.unifiedSnapshot?.()?.trees||[]).filter(CampoParqueRegistros.previa).map(t=>String(t.campoId||t.id));
+   const result=CampoVeraTemplate.separar(data.headers,data.rows.map((r,i)=>({id:r.id,values:names[i]})),report,context,new Set(fora));
    const day=new Date().toLocaleDateString('en-CA',{timeZone:'America/Rio_Branco'}),extra=['MOTIVO','ID DA ARVORE',...CampoVeraTemplate.COLUNAS];
    missingFiles=[
     ['Baixar template só do que falta',result.prontas,CampoVeraTemplate.COLUNAS,'arbora-template-vera-so-o-que-falta-'+day+'.csv'],
     ['Baixar o que precisa de correção',result.pendentes,extra,'arbora-vera-corrigir-antes-'+day+'.csv'],
-    ['Baixar possíveis repetidas',result.repetidas,extra,'arbora-vera-possiveis-repetidas-'+day+'.csv']
+    ['Baixar possíveis repetidas',result.repetidas,extra,'arbora-vera-possiveis-repetidas-'+day+'.csv'],
+    ['Baixar prévias do Street View',result.previas,extra,'arbora-vera-previas-street-view-'+day+'.csv']
    ];
    const species=CampoVeraTemplate.COLUNAS.indexOf('ESPECIE'),unnamed=result.prontas.filter(r=>r[species]==='NAO ESPECIFICADO').length;
    const list=(title,object)=>{const keys=Object.keys(object);if(!keys.length)return;const p=document.createElement('p');p.className='small';p.textContent=title+keys.sort((a,b)=>object[b]-object[a]).map(k=>k+' ('+fmt(object[k])+')').join(' · ');box.append(p);};
    for(const [text,rows,headers,name] of missingFiles){if(!rows.length)continue;const b=document.createElement('button');b.type='button';b.textContent=text+' ('+fmt(rows.length)+')';b.onclick=()=>downloadExport(new Blob([CampoVeraTemplate.csv(headers,rows)],{type:'text/csv;charset=utf-8'}),name);box.append(b);}
    list('Preenchido na extração: ',result.preenchidos);list('Motivos para corrigir antes: ',result.motivos);
-   status.textContent=[fmt(data.rows.length)+' no ÁRBORA',fmt(result.foram)+' já estão no VERA',fmt(result.prontas.length)+' prontas para enviar',fmt(result.pendentes.length)+' para corrigir antes',fmt(result.repetidas.length)+' possíveis repetidas',...(unnamed?[fmt(unnamed)+' prontas ainda sem espécie']:[]),...(report.semId?[fmt(report.semId)+' linhas do relatório sem ID do ÁRBORA']:[])].join(' · ')+'.';
+   status.textContent=[fmt(data.rows.length)+' no ÁRBORA',fmt(result.foram)+' já estão no VERA',fmt(result.prontas.length)+' prontas para enviar',fmt(result.pendentes.length)+' para corrigir antes',fmt(result.repetidas.length)+' possíveis repetidas',...(result.previas.length?[fmt(result.previas.length)+' prévias do Street View ficaram de fora']:[]),...(unnamed?[fmt(unnamed)+' prontas ainda sem espécie']:[]),...(report.semId?[fmt(report.semId)+' linhas do relatório sem ID do ÁRBORA']:[])].join(' · ')+'.';
   }catch(e){status.textContent=e.message;}
   finally{exportBusy(false);}
  }
