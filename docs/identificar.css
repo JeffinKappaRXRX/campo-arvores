@@ -24,3 +24,4 @@
 .id-medidas{display:flex;flex-wrap:wrap;gap:12px}.id-medidas input{width:130px}
 .id-pino{background:#ffb300;border:3px solid #fff;border-radius:50%;box-shadow:0 0 0 2px #000a}
 @media(max-width:800px){.id-repos{grid-template-columns:1fr}.id-repos>*{height:38vh}}
+@media(min-width:900px){.id-pn{grid-template-columns:auto minmax(280px,1fr)}.id-pn>*{grid-column:1/-1}.id-pn>.id-quadro{grid-column:1;grid-row:3/7}.id-pn>.id-candidatos,.id-pn>.id-botoes,.id-pn>p[role=status]{grid-column:2;align-self:start}.id-pn .id-candidatos{max-height:44vh;overflow:auto}.id-pn .id-quadro canvas{max-width:min(760px,58vw)}}

@@ -80,7 +80,7 @@
   document.addEventListener('paste',cola);d.addEventListener('close',()=>{document.removeEventListener('paste',cola);if(img)img.width=img.height=0;});
   acoes.append(ok,botao('Capturar de novo',captura),botao('Escolher foto',()=>arq.click()));d.append(area,acoes,estado,lista,arq);
   // A janela sai da frente enquanto a imagem da rua é capturada.
-  d.style.visibility='hidden';d.classList.add('capturando');
+  d.style.visibility='hidden';d.classList.add('id-pn','capturando');
   fotografa(frame).then(mostra).catch(()=>{area.replaceChildren(el('p','Sem captura da tela. Use Win + Shift + S na árvore e cole aqui com Ctrl + V, ou escolha uma foto.'));}).finally(()=>{d.style.visibility='';d.classList.remove('capturando');});
   return {mostra,d};
  }
