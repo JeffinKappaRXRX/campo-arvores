@@ -27,6 +27,7 @@
  <label class="map-check"><input id="potShow" type="checkbox"> Mostrar árvores potenciais (MO PODA ainda sem cadastro)</label>
  <label class="map-check"><input id="potConf" type="checkbox" checked> Mostrar confirmações de campo (✓ tem árvore · ✕ não existe · ? não conseguiu ver)</label>
  <label class="map-check"><input id="potVera" type="checkbox" checked> Aplicar os filtros abaixo também ao parque VERA (mapa, contagem e lista)</label>
+ <label class="map-check"><input id="potLink" type="checkbox" checked> Seguir o Painel geral (recorte pronto, trecho e perímetro)</label>
  <div class="pot-filters">
   <label>Polo<select id="potPole"></select></label>
   <label>Cidade<select id="potTown"></select></label>
@@ -65,6 +66,7 @@
  const picked=id=>[...$(id).selectedOptions].map(option=>option.value).filter(Boolean);
  $('potShow').checked=Boolean(saved.show);$('potConf').checked=saved.conf!==false;
  if(saved.vera===false)$('potVera').checked=false;
+ if(saved.link===false)$('potLink').checked=false;
  $('potPosts').value=saved.posts||'';
  let restore={pole:saved.pole||[],town:saved.town||[],section:saved.section||[],zone:saved.zone||[],feeder:saved.feeder||[],block:saved.block||[]};
 
@@ -102,13 +104,17 @@
   try{Object.defineProperty(t,'__potTerr',{value:terr,configurable:true,writable:true});}catch{}
   return terr;
  }
+ // Vinculado: trecho e perímetro vêm do Painel geral; o recorte pronto marcado lá vale no lugar deles.
+ const painel=()=>$('potLink').checked?window.GestaoPanorama?.filtro?.()||null:null;
+ const recorte=(id,point)=>Boolean(window.GestaoPanorama?.PRESETS?.[id]?.test(point));
  function current(){
+  const P=painel(),livre=P&&!P.preset.length;
   const posts=new Set(String($('potPosts').value||'').split(/[\s,;]+/).map(C.postId).filter(Boolean));
-  return {pole:new Set(picked('potPole').map(upper)),town:new Set(picked('potTown').map(upper)),section:new Set(picked('potSection')),zone:new Set(picked('potZone')),feeder:new Set(picked('potFeeder')),block:new Set(picked('potBlock')),posts};
+  return {pole:new Set(picked('potPole').map(upper)),town:new Set(picked('potTown').map(upper)),section:new Set(P?livre?P.section:[]:picked('potSection')),zone:new Set(P?livre?P.zone:[]:picked('potZone')),scope:new Set(P?.preset||[]),feeder:new Set(picked('potFeeder')),block:new Set(picked('potBlock')),posts};
  }
- const active=f=>f.pole.size||f.town.size||f.section.size||f.zone.size||f.feeder.size||f.block.size||f.posts.size;
+ const active=f=>f.scope.size||f.pole.size||f.town.size||f.section.size||f.zone.size||f.feeder.size||f.block.size||f.posts.size;
  function matchTerr(f,{pole,town,section,zone,feeder,block,post}){
-  return (!f.pole.size||f.pole.has(upper(pole)))&&(!f.town.size||f.town.has(upper(town)))&&(!f.section.size||f.section.has(section))&&
+  return (!f.scope.size||[...f.scope].some(id=>recorte(id,{section,zone})))&&(!f.pole.size||f.pole.has(upper(pole)))&&(!f.town.size||f.town.has(upper(town)))&&(!f.section.size||f.section.has(section))&&
    (!f.zone.size||f.zone.has(zone))&&(!f.feeder.size||f.feeder.has(feeder))&&(!f.block.size||f.block.has(block))&&(!f.posts.size||f.posts.has(post));
  }
  const pointTerr=p=>({pole:p.pole,town:p.municipality,section:p.section,zone:p.zone,feeder:p.feeder,block:p.block,post:p.post});
@@ -126,16 +132,22 @@
    if(key==='block'&&f.feeder.size){const ok=new Set(points.filter(p=>f.feeder.has(p.feeder)).map(p=>p.block));entries=entries.filter(([value])=>ok.has(value));}
    entries.sort((a,b)=>collator.compare(a[1],b[1]));
    const keep=(sel(key).length?sel(key):restore[key]||[]).filter(value=>sets[key].has(value));
-   multi[key].set(entries,keep);
+   const P=painel();
+   multi[key].set(entries,P&&(key==='section'||key==='zone')?P.preset.length?[]:P[key].filter(value=>sets[key].has(value)):keep);
   }
+  mostraVinculo();
   restore={};
+ }
+ function mostraVinculo(){
+  const P=painel();
+  for(const id of ['potSection','potZone']){const w=$(id).closest('.msel-campo');if(w){w.style.opacity=P?.55:'';w.title=P?'Segue o Painel geral. Mudar aqui desvincula o mapa.':'';}}
  }
  function treeFilter(){
   if(!$('potVera').checked)return null;
   const f=current();if(!active(f))return null;
   return t=>matchTerr(f,treeTerritory(t));
  }
- function persist(){try{localStorage.setItem(KEY,JSON.stringify({show:$('potShow').checked,conf:$('potConf').checked,vera:$('potVera').checked,posts:$('potPosts').value,pole:picked('potPole'),town:picked('potTown'),section:picked('potSection'),zone:picked('potZone'),feeder:picked('potFeeder'),block:picked('potBlock')}));}catch{}}
+ function persist(){try{localStorage.setItem(KEY,JSON.stringify({link:$('potLink').checked,show:$('potShow').checked,conf:$('potConf').checked,vera:$('potVera').checked,posts:$('potPosts').value,pole:picked('potPole'),town:picked('potTown'),section:picked('potSection'),zone:picked('potZone'),feeder:picked('potFeeder'),block:picked('potBlock')}));}catch{}}
 
  // ---------- números do cabeçalho ----------
  // Km da rede já inspecionada (rotas e vistorias, mesma conta da projeção de cobertura) x rede total do recorte.
@@ -161,12 +173,14 @@
   const yes=answered.filter(p=>p.answer.answer==='existe'),no=answered.filter(p=>p.answer.answer==='nao_existe'),unk=answered.filter(p=>p.answer.answer==='nao_verificado');
   const confTrees=yes.reduce((s,p)=>s+(Number(p.answer.trees)||0),0),todayN=answered.filter(p=>p.answer.createdAt&&Number.isFinite(Date.parse(p.answer.createdAt))&&rioBrancoDate.format(new Date(p.answer.createdAt))===today).length;
   const filterLine=on?`<span class="pot-filter-on" style="flex-basis:100%;background:#fff3cd;color:#5d3200;border-radius:8px;padding:4px 10px">⚠ Filtro ativo: ${escHtml(describeFilter()||'recorte')} <button type="button" class="secondary" id="potHeaderClear">Limpar filtros</button></span>`:'';
-  header.innerHTML=filterLine+`<span>${on?'Filtro':'Geral'} · Parque mapeado <b>${num(mapped)}</b> árvores <span class="small">(${num(vera)} registros VERA + ${num(treeList.length-vera)} do campo)</span></span>
+  const vinculo=`<label class="small" style="flex-basis:100%;display:flex;align-items:center;gap:6px;margin:0;cursor:pointer"><input id="potLinkTop" type="checkbox" style="width:auto;margin:0"${$('potLink').checked?' checked':''}> Mapa segue o Painel geral (recorte, trecho e perímetro)</label>`;
+  header.innerHTML=vinculo+filterLine+`<span>${on?'Filtro':'Geral'} · Parque mapeado <b>${num(mapped)}</b> árvores <span class="small">(${num(vera)} registros VERA + ${num(treeList.length-vera)} do campo)</span></span>
   <span>Parque potencial <b>${num(mo)}</b> MO em ${num(todo.length)} postes</span>
   <span>Avanço VERA <b class="pot-pct">${num(pct,1)}%</b> <span class="small">mapeado ÷ (mapeado + potencial)</span></span>
   <span>Rede inspecionada ${km.ready?(km.withDone?`<b>${num(km.done,1)} km</b> de ${num(km.total,1)} km <b class="pot-pct">${num(km.total?100*km.done/km.total:0,1)}%</b>`:`<span class="small">calculando · rede ${num(km.total,1)} km</span>`):'<span class="small">aguardando cadastro de vãos</span>'}</span>
   <span>Confirmações de campo <b>${num(answered.length)}</b> pontos <span class="small">(✓ ${num(yes.length)} com ${num(confTrees)} árvores · ✕ ${num(no.length)} não existe · ? ${num(unk.length)} a voltar)</span> · hoje <b>${num(todayN)}</b></span>`;
   $('potHeaderClear')?.addEventListener('click',()=>$('potClear')?.click());
+  $('potLinkTop').onchange=event=>{$('potLink').checked=event.target.checked;refresh();};
  }
  function escHtml(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 
@@ -230,6 +244,7 @@
  function describeFilter(){
   const f=current(),parts=[];
   const list=(label,id)=>{const v=picked(id);if(v.length)parts.push(label+': '+(v.length>3?v.slice(0,3).join(', ')+' +'+(v.length-3):v.join(', ')));};
+  if(f.scope.size)parts.push('Recorte: '+[...f.scope].map(id=>window.GestaoPanorama.PRESETS[id].label).join(' + '));
   list('Polo','potPole');list('Cidade','potTown');list('Trecho','potSection');list('Zona','potZone');list('Alimentador','potFeeder');list('Chave','potBlock');
   if(f.posts.size)parts.push(f.posts.size+' poste(s) por ID');
   return parts.join(' · ');
@@ -353,10 +368,16 @@
   if(open){ensure();refresh();}
  };
  for(const id of ['mapMenuToggle','parqueToggle','mapSearchToggle'])$(id)?.addEventListener('click',()=>{menu.hidden=true;tool.setAttribute('aria-expanded','false');});
- menu.addEventListener('change',event=>{if(event.target.closest('#potSelection'))return;refresh();});
+ menu.addEventListener('change',event=>{
+  if(event.target.closest('#potSelection'))return;
+  // Escolheu trecho ou perímetro no próprio mapa: o mapa passa a ter filtro próprio.
+  if(['potSection','potZone'].includes(event.target.id))$('potLink').checked=false;
+  refresh();
+ });
+ window.addEventListener('gestao-panorama-filtro',()=>{if($('potLink').checked)refresh();});
  $('potPosts').addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(refresh,400);});
  $('potPolygon').onclick=startDrawing;
- $('potClear').onclick=()=>{for(const [key,id] of [['pole','potPole'],['town','potTown'],['section','potSection'],['zone','potZone'],['feeder','potFeeder'],['block','potBlock']])multi[key].set([...$(id).options].filter(o=>o.value).map(o=>[o.value,o.textContent]),[]);$('potPosts').value='';restore={};refresh();};
+ $('potClear').onclick=()=>{$('potLink').checked=false;for(const [key,id] of [['pole','potPole'],['town','potTown'],['section','potSection'],['zone','potZone'],['feeder','potFeeder'],['block','potBlock']])multi[key].set([...$(id).options].filter(o=>o.value).map(o=>[o.value,o.textContent]),[]);$('potPosts').value='';restore={};refresh();};
  $('potReload').onclick=()=>{sources=null;ensure(true);$('potStatus').textContent='Atualizando pontos MO PODA e conferência dos cadastros…';};
  $('potFit').onclick=()=>{
   if(!map||!build())return;const f=current(),ll=[];

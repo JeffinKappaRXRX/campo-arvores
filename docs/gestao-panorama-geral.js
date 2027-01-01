@@ -45,7 +45,9 @@
   multi.section.set([['1','T1'],['2','T2'],['3','T3'],['4','T4 (só BT)']],first?(saved.section||['1','2']).map(sectionOf):picked('pgSection'));
   multi.zone.set(zones.map(z=>[z,z]),(first?(saved.zone||[]).map(zoneOf):picked('pgZone')).filter(z=>zones.includes(z)));
  }
- box.addEventListener('change',()=>{try{localStorage.setItem(KEY,JSON.stringify({preset:picked('pgPreset'),section:picked('pgSection'),zone:picked('pgZone')}));}catch{}render();});
+ // O mapa segue estes filtros (enquanto estiver vinculado).
+ window.GestaoPanorama={PRESETS,filtro:()=>{const l=(id,k)=>multi&&zonesSig!==null?picked(id):saved[k]||[];return {preset:l('pgPreset','preset').filter(k=>PRESETS[k]),section:l('pgSection','section').map(sectionOf).filter(Boolean),zone:l('pgZone','zone').map(zoneOf).filter(Boolean)};}};
+ box.addEventListener('change',()=>{try{localStorage.setItem(KEY,JSON.stringify({preset:picked('pgPreset'),section:picked('pgSection'),zone:picked('pgZone')}));}catch{}render();window.dispatchEvent(new Event('gestao-panorama-filtro'));});
  // Cartões do panorama: "Necessitam poda" e "Árvores a identificar" viram atalhos de filtro da tabela de cadastros.
  const SHORTCUT={'Necessitam poda':'poda','Árvores a identificar':'identification','Pendentes de preenchimento':'missing'};
  function decorate(){for(const m of document.querySelectorAll('#cards .metric')){const key=SHORTCUT[m.querySelector('span')?.textContent?.trim()];if(!key||m.dataset.shortcut)continue;m.dataset.shortcut=key;m.style.cursor='pointer';m.title='Clique para filtrar a tabela de cadastros';m.setAttribute('role','button');m.tabIndex=0;}}

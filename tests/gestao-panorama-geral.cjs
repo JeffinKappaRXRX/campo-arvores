@@ -57,6 +57,10 @@ const note=()=>$('pgCards').querySelector('.metric small').textContent;
   pick('pgSection',[]);
   pick('pgZone',[]);
   assert.deepEqual(counts(),['6 registros','4 postes']);
+  // O mapa lê o mesmo filtro e é avisado quando ele muda.
+  let avisos=0;w.addEventListener('gestao-panorama-filtro',()=>avisos++);pick('pgPreset',['t3u']);
+  assert.equal([...w.GestaoPanorama.filtro().preset].join(),'t3u');assert.equal(avisos,1);
+  assert.equal(w.GestaoPanorama.PRESETS.t3u.test({section:'3',zone:'URBANO'}),true);
   console.log('PASS mesmos filtros de trecho, perímetro e recortes no parque e nos pontos pactuados, com postes distintos.');
  }finally{dom.window.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
