@@ -257,7 +257,7 @@
    if(!response.ok||!data?.rows)throw Error(data?.error||'Não foi possível ler os cadastros.');
    if(!authorized)return;
    const names=CampoEspecies.padronizarLinhas(data.headers,data.rows.map(r=>r.values)).rows;
-   const fora=$('missingPreviews').checked?[]:(window.CampoParque?.unifiedSnapshot?.()?.trees||[]).filter(CampoParqueRegistros.previa).map(t=>String(t.campoId||t.id));
+   const fora=$('missingPreviews').checked?[]:CampoVeraTemplate.previasDaRua(window.CampoParque?.unifiedSnapshot?.()?.trees);
    const result=CampoVeraTemplate.separar(data.headers,data.rows.map((r,i)=>({id:r.id,values:names[i]})),report,context,new Set(fora));
    const day=new Date().toLocaleDateString('en-CA',{timeZone:'America/Rio_Branco'}),extra=['MOTIVO','ID DA ARVORE',...CampoVeraTemplate.COLUNAS];
    missingFiles=[

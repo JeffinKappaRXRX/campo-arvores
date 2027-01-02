@@ -80,6 +80,8 @@
   return {ids,pontos,total,semId};
  }
  // linhas: [{id,values}] do pacote da API. Nada é descartado calado: tudo cai em prontas, pendentes, repetidas ou prévias.
+ // Ficha do Street View só conta como conferida se alguém da equipe a atualizou e ela tem foto própria: correção feita na Gestão não é conferência em campo.
+ const previasDaRua=trees=>(trees||[]).filter(t=>/^sv_/.test(String(t.id))&&(t.levantamento==='Street View (prévia)'||!t.photoAsset)).map(t=>String(t.id));
  // foraPrevias: IDs das prévias do Street View que ficam para depois da conferência em campo.
  function separar(headers,linhas,relatorio,ctx,foraPrevias=new Set()){
   const pontos=[...relatorio.pontos].flatMap(([p,l])=>l.map(([a,b])=>[a,b,p])),prontas=[],pendentes=[],repetidas=[],previas=[],preenchidos={},motivos={};let foram=0;
@@ -88,7 +90,7 @@
    if(relatorio.ids.has(r.id)||relatorio.ids.has(idBase(linha.id))){foram++;continue;}
    const v=n=>{const i=headers.indexOf(n);return i<0?'':r.row[i];};
    const final=COLUNAS.map(n=>n==='OBSERVACAO'?observacao(headers,r.row):v(n));
-   if(foraPrevias.has(linha.id)||foraPrevias.has(r.id)){previas.push(['prévia do Street View, sem conferência em campo',r.id,...final]);continue;}
+   if(foraPrevias.has(linha.id)||foraPrevias.has(r.id)){previas.push(['Street View, sem conferência em campo',r.id,...final]);continue;}
    const igual=r.lat===null?null:pontos.find(([a,b])=>Math.hypot((a-r.lat)*110540,(b-r.lon)*109600)<1);
    if(r.falta.length){for(const f of r.falta)motivos[f]=(motivos[f]||0)+1;pendentes.push([r.falta.join('; '),r.id,...final]);}
    else if(igual)repetidas.push([(igual[2]===r.poste?'mesmo poste':'outro poste ('+igual[2]+')')+' e menos de 1 m de uma árvore que já está no VERA',r.id,...final]);
@@ -98,6 +100,6 @@
  }
  const celula=v=>{let t=texto(v);if(typeof v!=='number'&&/^[=+@]|^-(?!\d)/.test(t))t="'"+t;return /[;"\r\n]/.test(t)?'"'+t.replaceAll('"','""')+'"':t;};
  const csv=(headers,rows)=>'\uFEFF'+[headers,...rows].map(l=>l.map(celula).join(';')).join('\r\n')+'\r\n';
- const api={COLUNAS,PEDIR,data,contexto,completar,observacao,lerRelatorio,separar,csv};
+ const api={COLUNAS,PEDIR,data,contexto,completar,observacao,lerRelatorio,separar,previasDaRua,csv};
  root.CampoVeraTemplate=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:self);
