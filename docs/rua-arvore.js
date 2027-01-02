@@ -25,12 +25,15 @@
   box.append(frame,bar);buttons[inicio].onclick();return box;
  }
  // Panorâmica e zoom lado a lado na ficha. O toque em cada uma abre grande.
- function fotos(c,abre,doc=document,quais=[0,2]){
+ function fotos(c,abre,doc=document,quais=[0,2],nome=''){
   const box=doc.createElement('div');box.className='rua-fotos';const todas=vistas(c);
   for(const i of quais){
    const [text,fov]=todas[i],tile=doc.createElement('div'),frame=doc.createElement('iframe'),b=doc.createElement('button');tile.className='rua-foto';
    frame.title='Street View: '+text;frame.tabIndex=-1;frame.referrerPolicy='no-referrer-when-downgrade';frame.src=quadro(c,fov);
-   b.type='button';b.textContent=text+' · ampliar';b.setAttribute('aria-label','Ampliar: '+text);b.onclick=()=>abre(i);tile.append(frame,b);box.append(tile);
+   b.type='button';b.textContent=text+' · ampliar';b.setAttribute('aria-label','Ampliar: '+text);b.onclick=()=>abre(i);tile.append(frame);
+   // A câmera foi salva apontada para a árvore: o centro do quadro é ela.
+   if(i===0){const alvo=doc.createElement('span');alvo.className='rua-alvo';alvo.textContent=nome||'Esta árvore';tile.append(alvo);}
+   tile.append(b);box.append(tile);
   }
   return box;
  }

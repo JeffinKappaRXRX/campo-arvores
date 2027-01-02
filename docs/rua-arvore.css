@@ -14,3 +14,5 @@
 .rua-foto button:focus-visible{outline:3px solid #9fe0b5;outline-offset:-3px}
 .tree-street>small{display:block;margin-top:5px}
 .tree-photo-open[hidden]{display:none!important}
+.rua-alvo{position:absolute;left:50%;top:50%;width:84px;height:84px;margin:-42px 0 0 -42px;border:3px solid #ffb300;border-radius:50%;box-shadow:0 0 0 2px #000a,inset 0 0 0 2px #000a;pointer-events:none;display:flex;justify-content:center;align-items:flex-end;color:#fff;font-size:.72rem;font-weight:700;line-height:1;white-space:nowrap}
+.rua-alvo{text-shadow:0 0 4px #000,0 0 4px #000,0 0 2px #000;padding-bottom:0;text-indent:0}
