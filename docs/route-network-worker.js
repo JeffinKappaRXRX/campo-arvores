@@ -120,10 +120,45 @@ function routeFilter(data,{feeders=[],blocks=[],sections=[],zone='',bounds,featu
  return {features:matches.filter((_,i)=>i%step===0).map(row=>feature(data,row)),total,capped:total>limit,extent,
   reference:{count:total,measured:measuredCount,metres:cadastral/1000},missing:blocks.filter(code=>!found.has(code))};
 }
+// T4: nem o poste nem o vão são da MT e nenhum vão MT passa a menos de 6 m. Devolve as chaves dos itens.
+function onlyLowVoltage(data,itens){
+ const poles=data.polesMT??=new Set(data.rows.flatMap(row=>[row[7],row[8]].filter(Boolean).map(assetId)));
+ const open=itens.filter(([,post,span])=>!(post&&poles.has(post))&&!(span&&data.ids.has(span))),cells=new Map(),near=new Map();
+ for(const item of open){
+  const x=Math.round(item[4]*1e6),y=Math.round(item[3]*1e6);near.set(item,[Infinity,'']);
+  for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const k=(Math.floor(x/1000)+i)+','+(Math.floor(y/1000)+j);if(!cells.has(k))cells.set(k,[]);cells.get(k).push(item);}
+ }
+ if(open.length)for(let n=0;n<data.rows.length;n++){
+  const b=n*4,found=new Set();
+  for(let x=Math.floor(data.bbox[b]/1000);x<=Math.floor(data.bbox[b+2]/1000);x++)for(let y=Math.floor(data.bbox[b+1]/1000);y<=Math.floor(data.bbox[b+3]/1000);y++)for(const item of cells.get(x+','+y)||[])found.add(item);
+  if(!found.size)continue;
+  const xy=data.rows[n][10];
+  for(const item of found){
+   const ky=.110574,kx=.11132*Math.cos(item[3]*Math.PI/180);let [m,quem]=near.get(item);
+   for(let i=0;i+3<xy.length;i+=2){
+    const ax=(xy[i]-item[4]*1e6)*kx,ay=(xy[i+1]-item[3]*1e6)*ky,dx=(xy[i+2]-xy[i])*kx,dy=(xy[i+3]-xy[i+1])*ky,u=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1)));
+    const d=Math.hypot(ax+u*dx,ay+u*dy);if(d<m){m=d;quem=assetId(data.rows[n][0]);}
+   }
+   near.set(item,[m,quem]);
+  }
+ }
+ const t4=open.filter(item=>near.get(item)[0]>=6).map(item=>item[0]);
+ // Vão da MT de cada um (dele mesmo, do poste ou o que passa junto): é ele que diz o trecho de quem está sem.
+ const vaos=[],postes=new Map();
+ for(const item of itens){
+  const [k,post,span]=item;
+  if(span&&data.ids.has(span))vaos.push([k,[span]]);
+  else if(post&&poles.has(post)){const l=[];vaos.push([k,l]);if(!postes.has(post))postes.set(post,[]);postes.get(post).push(l);}
+  else if(near.get(item)[0]<6)vaos.push([k,[near.get(item)[1]]]);
+ }
+ if(postes.size)for(const row of data.rows)for(const post of new Set([row[7],row[8]].filter(Boolean).map(assetId)))for(const l of postes.get(post)||[])l.push(assetId(row[0]));
+ return {t4,vaos};
+}
 self.onmessage=async({data:request})=>{
  try{
   const data=await network(request.adminSession);
   const result=request.action==='catalogue'?{feeders:data.feeders,count:data.rows.length}:
+   request.action==='t4'?onlyLowVoltage(data,request.itens):
    request.action==='network-details'?networkDetails(data,request):routeFilter(data,request);
   self.postMessage({id:request.id,data:result});
  }catch(error){self.postMessage({id:request.id,error:error.message});}

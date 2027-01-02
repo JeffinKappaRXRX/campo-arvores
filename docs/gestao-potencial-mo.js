@@ -91,8 +91,8 @@
   const pruning=b.pruning,mapped=b.mapped,park=b.park;
   if(!pruning||!mapped)return null;
   const answers=window.GestaoPruningAnswers?.answers||null;
-  const sig=[pruning.rows?.length,mapped.trees?.size,mapped.complete,park?.totals?.length,answers?.size||0].join('|');
-  if(sig!==signature){signature=sig;allPoints=C.points(pruning.rows||[],mapped.trees,mapped.complete,C.blockMunicipalities(park?.totals||[]),answers);}
+  const sig=[pruning.rows?.length,mapped.trees?.size,mapped.complete,park?.totals?.length,answers?.size||0,window.CampoT4?.versao||0].join('|');
+  if(sig!==signature){signature=sig;allPoints=(window.CampoT4?.pontos||(list=>list))(C.points(pruning.rows||[],mapped.trees,mapped.complete,C.blockMunicipalities(park?.totals||[]),answers),{pacto:true});}
   return allPoints;
  }
  function options(list){
@@ -102,7 +102,7 @@
   const towns=[...new Set(list.filter(point=>!keepPoles.length||keepPoles.includes(point.pole)).map(point=>point.municipality).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const keepTowns=(picked('pmoTown').length?picked('pmoTown'):chosen.towns).filter(value=>towns.includes(value));
   town.set(towns.map(value=>[value,value]),keepTowns);
-  section.set([['1','T1'],['2','T2'],['3','T3']],picked('pmoSection').length?picked('pmoSection'):chosen.sections);
+  section.set([['1','T1'],['2','T2'],['3','T3'],['4','T4 (só BT)']],picked('pmoSection').length?picked('pmoSection'):chosen.sections);
   const actors=[...new Set((live||[]).map(record=>String(record.actor||'').trim()).filter(name=>name&&!/^(administrador|levantamento)/i.test(name)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   let keepPeople=picked('pmoPeople');
   if(!keepPeople.length)keepPeople=(chosen.people||actors.filter(name=>/LUCIVALDO|HERLEN/i.test(name))).filter(name=>actors.includes(name));

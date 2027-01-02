@@ -4,6 +4,15 @@
 .rua-arvore-barra button,.rua-arvore-barra a{width:auto;min-height:41px;padding:9px 14px}
 .photos .rua-arvore-barra button{overflow:visible}
 .rua-arvore-barra [aria-pressed=true]{outline:2px solid #5d9265}
-#ruaArvoreDialog{width:min(960px,calc(100% - 12px));max-width:none;padding:12px;box-sizing:border-box}
-#ruaArvoreDialog iframe{height:min(70vh,760px)}
+#ruaArvoreDialog{width:min(1500px,calc(100% - 12px));max-width:none;padding:12px;box-sizing:border-box}
+#ruaArvoreDialog iframe{height:calc(100dvh - 250px)}
 #ruaArvoreDialog .tree-photo-header{margin-bottom:8px}
+.rua-fotos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:8px}
+.rua-foto{position:relative;overflow:hidden;aspect-ratio:16/9;border-radius:10px;background:#111}
+.rua-foto iframe{position:absolute;left:0;top:0;width:200%;height:200%;border:0;transform:scale(.5);transform-origin:0 0;pointer-events:none}
+.rua-foto button{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:6px 8px!important;display:flex;align-items:flex-start;justify-content:flex-start;border:0;border-radius:10px;background:linear-gradient(#000a,#0000 38%)!important;color:#fff!important;box-shadow:none!important;font-size:.78rem;font-weight:700;text-align:left;cursor:zoom-in}
+.rua-foto button:focus-visible{outline:3px solid #9fe0b5;outline-offset:-3px}
+.tree-street>small{display:block;margin-top:5px}
+.tree-photo-open[hidden]{display:none!important}
+.rua-alvo{position:absolute;left:50%;top:50%;width:84px;height:84px;margin:-42px 0 0 -42px;border:3px solid #ffb300;border-radius:50%;box-shadow:0 0 0 2px #000a,inset 0 0 0 2px #000a;pointer-events:none;display:flex;justify-content:center;align-items:flex-end;color:#fff;font-size:.72rem;font-weight:700;line-height:1;white-space:nowrap}
+.rua-alvo{text-shadow:0 0 4px #000,0 0 4px #000,0 0 2px #000;padding-bottom:0;text-indent:0}
