@@ -5,7 +5,7 @@
 .photos .rua-arvore-barra button{overflow:visible}
 .rua-arvore-barra [aria-pressed=true]{outline:2px solid #5d9265}
 #ruaArvoreDialog{width:min(1500px,calc(100% - 12px));max-width:none;padding:12px;box-sizing:border-box}
-#ruaArvoreDialog iframe{height:calc(100dvh - 210px)}
+#ruaArvoreDialog iframe{height:calc(100dvh - 250px)}
 #ruaArvoreDialog .tree-photo-header{margin-bottom:8px}
 .rua-fotos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:8px}
 .rua-foto{position:relative;overflow:hidden;aspect-ratio:16/9;border-radius:10px;background:#111}
